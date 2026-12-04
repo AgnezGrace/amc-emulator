@@ -22,6 +22,25 @@ function pay(till: Register) {
   assert.equal(till.state.phase, 'served');
 }
 
+test('the same six shelf prices apply to every shift and restored receipt', () => {
+  const prices = { Susu: 350, Roti: 400, Apel: 125, Telur: 275, Jeruk: 150, Mi: 200 };
+  assert.deepEqual(Object.fromEntries(GOODS.map(item => [item.name, item.price])), prices);
+
+  for (const seed of [0, 42, 987654]) {
+    const till = new Register(newShift(seed));
+    for (let customer = 1; customer <= SHIFT_LENGTH; customer++) {
+      const restored = new Register(till.serialize());
+      const expected = restored.ticket.lines.reduce((sum, line) =>
+        sum + prices[GOODS[line.product].name] * line.quantity, 0);
+      assert.equal(till.ticket.total, expected);
+      assert.equal(restored.ticket.total, expected);
+      scanOrder(till);
+      pay(till);
+      till.act({ kind: 'next' });
+    }
+  }
+});
+
 test('USD orders use distinct products and every change amount can be made in cents', () => {
   assert.equal(money(25), '$0.25');
   assert.equal(money(500), '$5.00');
