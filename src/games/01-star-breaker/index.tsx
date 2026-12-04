@@ -6,11 +6,13 @@ import type {
 } from '../../types/amc';
 import { amcAudio } from '../../core/audioSynth';
 import {
+  ALPHA_DASH_TIME,
   createStarBreakerState,
   deserializeStarBreaker,
   resetStarBreakerState,
   serializeStarBreaker,
   stepStarBreaker,
+  type EnemyEntity,
   type PowerUpKind,
   type StarBreakerSoundEvents,
 } from './engine';
@@ -21,6 +23,7 @@ import {
   PLAYER_FRAMES,
   SCOUT_FRAMES,
   drawSprite,
+  getAlphaSprite,
   getStarBreakerSheet,
   type SpriteKey,
 } from './spriteAtlas';
@@ -87,10 +90,51 @@ function playSoundEvents(sounds: StarBreakerSoundEvents): void {
   if (sounds.waveClear) amcAudio.select();
 }
 
+// The two ships use the same 202 × 250 frame and on-screen width.
+const FIGHTER_WIDTH = 0.155;
+
+function drawAlpha(ctx: CanvasRenderingContext2D, enemy: EnemyEntity, x: number, y: number, width: number) {
+  const sprite = getAlphaSprite();
+  const dodge = enemy.dodge;
+  const elapsed = dodge?.elapsed ?? Infinity;
+  const bank = dodge && elapsed < ALPHA_DASH_TIME
+    ? -Math.sign(dodge.toX - dodge.fromX) * Math.sin(Math.PI * elapsed / ALPHA_DASH_TIME) * 0.3
+    : 0;
+
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(bank);
+  ctx.scale(width / 202, width / 202);
+  ctx.globalAlpha = enemy.flash > 0 ? 0.65 : 1;
+  if (sprite) {
+    // The first 41 rows contain only exhaust. Shorten the jets at their nozzles.
+    const pulse = 0.7 + Math.sin(enemy.phase * 11) * 0.1;
+    const thrust = elapsed < ALPHA_DASH_TIME ? 1 : Math.min(pulse, 0.15 + (elapsed - ALPHA_DASH_TIME) * 0.9);
+    const flameHeight = 41 * thrust;
+    ctx.drawImage(sprite, 0, 0, 202, 41, -101, -84 - flameHeight, 202, flameHeight);
+    ctx.drawImage(sprite, 0, 41, 202, 209, -101, -84, 202, 209);
+  } else {
+    ctx.fillStyle = '#C4B5E8';
+    ctx.beginPath();
+    ctx.moveTo(-92, -44);
+    ctx.lineTo(-55, -80);
+    ctx.lineTo(55, -80);
+    ctx.lineTo(92, -44);
+    ctx.lineTo(36, 105);
+    ctx.lineTo(22, 0);
+    ctx.lineTo(-22, 0);
+    ctx.lineTo(-36, 105);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
 function createStarBreakerEngine(saved?: Record<string, unknown>): AmcGameEngine {
   const state = createStarBreakerState();
   const stars = createStarfield(56);
   getStarBreakerSheet();
+  getAlphaSprite();
 
   if (saved) {
     deserializeStarBreaker(state, saved);
@@ -254,7 +298,9 @@ function createStarBreakerEngine(saved?: Record<string, unknown>): AmcGameEngine
           ctx.fill();
         }
 
-        if (sheet) {
+        if (e.kind === 'alpha') {
+          drawAlpha(ctx, e, ex, ey, unit * FIGHTER_WIDTH);
+        } else if (sheet) {
           const animIdx = Math.floor(state.elapsed * 7 + e.id) % 3;
           const key =
             e.kind === 'carrier'
@@ -376,7 +422,7 @@ function createStarBreakerEngine(saved?: Record<string, unknown>): AmcGameEngine
       if (state.invuln <= 0 || Math.floor(state.invuln * 18) % 2 === 0) {
         const sx = state.px * width;
         const sy = state.py * height;
-        const shipW = unit * 0.155;
+        const shipW = unit * FIGHTER_WIDTH;
 
         if (sheet && state.beamBurstTimer > 0) {
           const burstAlpha = Math.min(1, state.beamBurstTimer / 0.25);

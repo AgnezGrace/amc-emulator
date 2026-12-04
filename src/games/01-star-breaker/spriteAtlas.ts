@@ -128,30 +128,21 @@ export const EXPLOSION_FRAMES: readonly SpriteKey[] = [
   'exp5',
 ];
 
-let cachedImage: HTMLImageElement | null = null;
-let imageReady = false;
-
-export function getStarBreakerSheet(): HTMLImageElement | null {
-  if (typeof Image === 'undefined') {
-    return null;
-  }
-  if (!cachedImage) {
-    const img = new Image();
-    img.decoding = 'async';
-    img.onload = () => {
-      imageReady = img.naturalWidth > 0 && img.naturalHeight > 0;
-    };
-    img.onerror = () => {
-      imageReady = false;
-    };
-    img.src = STAR_BREAKER_SHEET_URL;
-    cachedImage = img;
-    if (img.complete && img.naturalWidth > 0) {
-      imageReady = true;
+function spriteLoader(url: string) {
+  let image: HTMLImageElement | null = null;
+  return (): HTMLImageElement | null => {
+    if (typeof Image === 'undefined') return null;
+    if (!image) {
+      image = new Image();
+      image.decoding = 'async';
+      image.src = url;
     }
-  }
-  return imageReady ? cachedImage : null;
+    return image.complete && image.naturalWidth > 0 ? image : null;
+  };
 }
+
+export const getStarBreakerSheet = spriteLoader(STAR_BREAKER_SHEET_URL);
+export const getAlphaSprite = spriteLoader('/assets/star-breaker/alpha.png');
 
 export interface DrawSpriteOptions {
   rotation?: number;

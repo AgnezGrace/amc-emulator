@@ -1,6 +1,6 @@
 import { hasAnyJustPressed, type AmcInputState } from '../../types/amc';
 
-export type EnemyKind = 'scout' | 'diver' | 'carrier';
+export type EnemyKind = 'scout' | 'diver' | 'carrier' | 'alpha';
 export type PowerUpKind = 'power' | 'speed' | 'shield' | 'heal';
 export type ProjectileVisual =
   | 'shot1'
@@ -15,6 +15,7 @@ export type ProjectileVisual =
 export interface EnemyEntity {
   id: number;
   rowIndex: number;
+  dodge?: { fromX: number; toX: number; elapsed: number };
   x: number;
   y: number;
   vx: number;
@@ -411,13 +412,14 @@ export function spawnWave(
     { kind: 'scout', count: cols, y: 0.365, dir: 1 },
   ];
 
+  const alphaColumn = waveNum >= 4 ? Math.min(cols - 1, Math.floor(rng() * cols)) : -1;
   const baseSpeed = 0.095 + Math.min(0.11, waveNum * 0.012);
   for (let r = 0; r < rowConfigs.length; r += 1) {
     const cfg = rowConfigs[r];
     const span = cfg.count <= 2 ? 0.44 : 0.66;
     const startX = 0.5 - span / 2;
     const stepX = cfg.count > 1 ? span / (cfg.count - 1) : 0;
-    const hp =
+    const rowHp =
       cfg.kind === 'carrier'
         ? 3 + Math.floor(waveNum / 3)
         : cfg.kind === 'diver'
@@ -425,16 +427,20 @@ export function spawnWave(
           : 1;
 
     for (let c = 0; c < cfg.count; c += 1) {
+      const isAlpha = cfg.kind === 'scout' && c === alphaColumn;
+      const x = startX + c * stepX;
+      const hp = isAlpha ? 2 : rowHp;
       state.enemies.push({
         id: state.nextEnemyId++,
-        rowIndex: r,
-        x: startX + c * stepX,
-        y: cfg.y,
+        rowIndex: isAlpha ? -1 : r,
+        dodge: isAlpha ? { fromX: x, toX: x, elapsed: ALPHA_RECHARGE } : undefined,
+        x,
+        y: cfg.y + (isAlpha ? 0.08 : 0),
         vx: baseSpeed * cfg.dir,
         vy: 0,
         hp,
         maxHp: hp,
-        kind: cfg.kind,
+        kind: isAlpha ? 'alpha' : cfg.kind,
         fireCd: 1.5 + rng() * 2.2,
         telegraph: 0,
         flash: 0,
@@ -589,6 +595,54 @@ function applyPowerUp(
     }
   }
   state.highScore = Math.max(state.highScore, state.score);
+}
+
+const ENEMY_SCORE: Record<EnemyKind, number> = { scout: 80, diver: 120, alpha: 150, carrier: 180 };
+
+export const ALPHA_DASH_TIME = 0.18;
+const ALPHA_RECHARGE = ALPHA_DASH_TIME + 1.1;
+const ALPHA_DASH_DISTANCE = 0.16;
+
+function moveAlpha(enemy: EnemyEntity, shots: readonly ProjectileEntity[], dt: number): void {
+  const dodge = enemy.dodge;
+  if (!dodge) return;
+
+  if (dodge.elapsed >= ALPHA_RECHARGE) {
+    let soonest = 0.24;
+    let crossingX: number | undefined;
+    for (const shot of shots) {
+      if (!shot.active || !shot.friendly || shot.vy >= 0) continue;
+      const time = (enemy.y - shot.y) / shot.vy;
+      if (time <= 0 || time >= soonest) continue;
+      const shotX = shot.x + shot.vx * time;
+      const patrolX = enemy.x + enemy.vx * time;
+      if (Math.abs(shotX - patrolX) > enemy.radius + shot.radius) continue;
+      soonest = time;
+      crossingX = shotX;
+    }
+    if (crossingX !== undefined) {
+      let direction = Math.sign(enemy.x - crossingX) || Math.sign(enemy.vx);
+      if (enemy.x + direction * ALPHA_DASH_DISTANCE < 0.09 ||
+          enemy.x + direction * ALPHA_DASH_DISTANCE > 0.91) direction *= -1;
+      dodge.fromX = enemy.x;
+      dodge.toX = enemy.x + direction * ALPHA_DASH_DISTANCE;
+      dodge.elapsed = 0;
+    }
+  }
+
+  const elapsed = dodge.elapsed;
+  dodge.elapsed = Math.min(ALPHA_RECHARGE, elapsed + dt);
+  if (elapsed < ALPHA_DASH_TIME) {
+    const t = Math.min(1, dodge.elapsed / ALPHA_DASH_TIME);
+    enemy.x = dodge.fromX + (dodge.toX - dodge.fromX) * t * (2 - t);
+  } else if (dodge.elapsed >= ALPHA_DASH_TIME + 0.32) {
+    // Hold the landing briefly, then drift while the engines recharge.
+    enemy.x += enemy.vx * dt;
+    if (enemy.x <= 0.09 || enemy.x >= 0.91) {
+      enemy.x = Math.max(0.09, Math.min(0.91, enemy.x));
+      enemy.vx *= -1;
+    }
+  }
 }
 
 export function stepStarBreaker(
@@ -796,7 +850,9 @@ export function stepStarBreaker(
     e.flash = Math.max(0, e.flash - safeDt);
     e.phase += safeDt * 3.4;
 
-    if (e.rowIndex >= 0) {
+    if (e.kind === 'alpha') {
+      moveAlpha(e, state.projectiles, safeDt);
+    } else if (e.rowIndex >= 0) {
       if (rowHitLeft.has(e.rowIndex) || rowHitRight.has(e.rowIndex)) {
         e.vx *= -1;
         e.y += 0.022;
@@ -1002,7 +1058,7 @@ export function stepStarBreaker(
           }
 
           if (e.hp <= 0) {
-            const pts = e.kind === 'carrier' ? 180 : e.kind === 'diver' ? 120 : 80;
+            const pts = ENEMY_SCORE[e.kind];
             state.score += pts;
             state.highScore = Math.max(state.highScore, state.score);
             spawnExplosion(state, e.x, e.y, e.kind === 'carrier' ? 1.25 : 0.95);

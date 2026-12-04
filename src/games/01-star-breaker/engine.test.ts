@@ -123,3 +123,70 @@ describe('Star Breaker sprite atlas and simulation', () => {
     assert.equal(restored.shieldActive, true);
   });
 });
+
+describe('Alpha in the regular formation', () => {
+  function encounter(column = 0.5) {
+    const state = createStarBreakerState();
+    state.wave = 4;
+    spawnWave(state, state.wave, () => column);
+    const alpha = state.enemies.find(enemy => enemy.kind === 'alpha')!;
+    return { state, alpha };
+  }
+
+  it('replaces one front-row scout from wave four, including on an old wave save', () => {
+    const state = createStarBreakerState();
+    for (const wave of [1, 2, 3, 4, 5, 6, 7, 8, 9]) {
+      spawnWave(state, wave, () => 0.5);
+      const hasAlpha = wave >= 4 && wave % 3 !== 0;
+      assert.equal(state.enemies.filter(e => e.kind === 'alpha').length, hasAlpha ? 1 : 0);
+      if (hasAlpha) assert.equal(state.enemies.filter(e => e.kind === 'scout').length, 4);
+      assert.equal(state.boss.active, wave % 3 === 0);
+    }
+    assert.ok(deserializeStarBreaker(state, { wave: 4, score: 2700 }));
+    assert.equal(state.enemies.filter(e => e.kind === 'alpha').length, 1);
+  });
+
+  it('dodges an incoming shot, then takes ordinary damage where it lands', () => {
+    const { state, alpha } = encounter();
+    const startX = alpha.x;
+    const input = createInput();
+    Object.assign(state.projectiles[0], {
+      active: true, friendly: true, x: startX, y: alpha.y + 0.21, vx: 0, vy: -1,
+    });
+    for (let frame = 0; frame < 16; frame++) stepStarBreaker(state, 1 / 60, input);
+    assert.ok(Math.abs(alpha.x - startX) > 0.14);
+    assert.equal(alpha.hp, 2);
+    const landingX = alpha.x;
+    for (let hit = 0; hit < 2; hit++) {
+      Object.assign(state.projectiles[1], {
+        active: true, friendly: true, x: landingX, y: alpha.y + 0.025, vx: 0, vy: -1,
+      });
+      stepStarBreaker(state, 1 / 60, input, () => 0.99);
+      assert.equal(alpha.x, landingX);
+    }
+    assert.ok(!state.enemies.includes(alpha));
+    assert.equal(state.score, 150);
+  });
+
+  it('ignores harmless shots and dodges inward at either edge', () => {
+    for (const direction of [-1, 1]) {
+      const { state, alpha } = encounter();
+      const input = createInput();
+      const shot = state.projectiles[0];
+      for (const [friendly, vx, vy] of [[false, 0, -1], [true, 0, 1], [true, 1, -1]] as const) {
+        Object.assign(shot, { active: true, friendly, x: alpha.x, y: alpha.y + 0.21, vx, vy });
+        const wasX = alpha.x;
+        stepStarBreaker(state, 1 / 60, input);
+        assert.ok(Math.abs(alpha.x - wasX) < 0.005);
+        assert.equal(alpha.dodge?.fromX, alpha.dodge?.toX);
+      }
+      alpha.x = direction < 0 ? 0.10 : 0.90;
+      alpha.vx = direction * 0.12;
+      const startX = alpha.x;
+      Object.assign(shot, { active: true, friendly: true, x: startX, y: alpha.y + 0.21, vx: 0, vy: -1 });
+      for (let frame = 0; frame < 16; frame++) stepStarBreaker(state, 1 / 60, input);
+      assert.ok((startX - alpha.x) * direction > 0.14);
+      assert.ok(alpha.x >= 0.09 && alpha.x <= 0.91);
+    }
+  });
+});
