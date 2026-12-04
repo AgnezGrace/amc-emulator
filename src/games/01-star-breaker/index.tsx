@@ -7,6 +7,7 @@ import type {
 import { amcAudio } from '../../core/audioSynth';
 import {
   ALPHA_DASH_TIME,
+  LASER_HALF_WIDTH,
   createStarBreakerState,
   deserializeStarBreaker,
   resetStarBreakerState,
@@ -128,6 +129,24 @@ function drawAlpha(ctx: CanvasRenderingContext2D, enemy: EnemyEntity, x: number,
     ctx.fill();
   }
   ctx.restore();
+}
+
+function drawLaser(ctx: CanvasRenderingContext2D, x: number, startY: number, endY: number, halfWidth: number) {
+  const length = startY - endY;
+  if (length <= 0) return;
+  const glowWidth = halfWidth * 2.6;
+  const glow = ctx.createLinearGradient(x - glowWidth, 0, x + glowWidth, 0);
+  glow.addColorStop(0, 'rgba(0, 110, 255, 0)');
+  glow.addColorStop(0.3, 'rgba(0, 128, 255, 0.46)');
+  glow.addColorStop(0.43, '#18D9FF');
+  glow.addColorStop(0.5, '#EAFEFF');
+  glow.addColorStop(0.57, '#18D9FF');
+  glow.addColorStop(0.7, 'rgba(0, 128, 255, 0.46)');
+  glow.addColorStop(1, 'rgba(0, 110, 255, 0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(x - glowWidth, endY, glowWidth * 2, length);
+  ctx.fillStyle = '#EAFEFF';
+  ctx.fillRect(x - halfWidth * 0.32, endY, halfWidth * 0.64, length);
 }
 
 function createStarBreakerEngine(saved?: Record<string, unknown>): AmcGameEngine {
@@ -281,6 +300,10 @@ function createStarBreakerEngine(saved?: Record<string, unknown>): AmcGameEngine
         }
       }
 
+      if (state.laserEndY !== null) {
+        drawLaser(ctx, state.px * width, state.py * height, state.laserEndY * height, LASER_HALF_WIDTH * width);
+      }
+
       for (const e of state.enemies) {
         const ex = e.x * width;
         const ey = e.y * height;
@@ -398,8 +421,6 @@ function createStarBreakerEngine(saved?: Record<string, unknown>): AmcGameEngine
             drawSprite(ctx, sheet, 'shot3', px, py, unit * 0.105);
           } else if (p.visual === 'shot2') {
             drawSprite(ctx, sheet, 'shot2', px, py, unit * 0.078);
-          } else if (p.visual === 'shotLaser') {
-            drawSprite(ctx, sheet, 'shotLaser', px, py, unit * 0.056, unit * 0.16);
           } else if (p.visual === 'shotMissile') {
             const angle = Math.atan2(p.vy, p.vx) + Math.PI / 2;
             drawSprite(ctx, sheet, 'shotMissile', px, py, unit * 0.055, undefined, {
@@ -419,7 +440,8 @@ function createStarBreakerEngine(saved?: Record<string, unknown>): AmcGameEngine
         }
       }
 
-      if (state.invuln <= 0 || Math.floor(state.invuln * 18) % 2 === 0) {
+      const blink = state.invuln > 0 && Math.floor(state.invuln * 18) % 2 !== 0;
+      if (!blink || state.laserEndY !== null) {
         const sx = state.px * width;
         const sy = state.py * height;
         const shipW = unit * FIGHTER_WIDTH;
@@ -448,7 +470,10 @@ function createStarBreakerEngine(saved?: Record<string, unknown>): AmcGameEngine
                     ? 3
                     : 2
                   : 3;
-          drawSprite(ctx, sheet, PLAYER_FRAMES[frameIdx], sx, sy + unit * 0.014, shipW, undefined, {
+          // Bank around the nose while firing so the beam stays attached to the cannon.
+          const noseOffsetX = state.laserEndY !== null ? Math.sin(state.bank) * shipW * 0.58 : 0;
+          drawSprite(ctx, sheet, PLAYER_FRAMES[frameIdx], sx - noseOffsetX, sy + unit * 0.014, shipW, undefined, {
+            alpha: blink ? 0.65 : 1,
             rotation: state.bank,
           });
         } else {

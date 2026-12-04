@@ -7,7 +7,6 @@ export type ProjectileVisual =
   | 'shot2'
   | 'shot3'
   | 'shot5'
-  | 'shotLaser'
   | 'shotMissile'
   | 'vfxCrescent'
   | 'shotOrb';
@@ -109,6 +108,7 @@ export interface StarBreakerState {
   lives: number;
   powerLevel: 1 | 2 | 3 | 4;
   weaponMode: 0 | 1;
+  laserEndY: number | null;
   shieldActive: boolean;
   overdriveTimer: number;
   paused: boolean;
@@ -178,6 +178,7 @@ export function createStarBreakerState(): StarBreakerState {
     lives: 3,
     powerLevel: 1,
     weaponMode: 0,
+    laserEndY: null,
     shieldActive: false,
     overdriveTimer: 0,
     paused: false,
@@ -366,6 +367,7 @@ export function spawnWave(
   state.enemies = [];
   state.boss = createEmptyBoss();
   state.waveBannerTimer = 1.35;
+  state.laserEndY = null;
 
   if (waveNum % 3 === 0) {
     const bossHp = 32 + waveNum * 10;
@@ -509,6 +511,7 @@ export function deserializeStarBreaker(
     typeof saved.highScore === 'number' ? Math.round(saved.highScore) : state.score
   );
   state.wave = Math.max(1, Math.min(99, Math.round(saved.wave)));
+  state.fireCd = 0;
   state.lives =
     typeof saved.lives === 'number'
       ? Math.max(1, Math.min(5, Math.round(saved.lives)))
@@ -599,11 +602,91 @@ function applyPowerUp(
 
 const ENEMY_SCORE: Record<EnemyKind, number> = { scout: 80, diver: 120, alpha: 150, carrier: 180 };
 
+function damageEnemy(
+  state: StarBreakerState, e: EnemyEntity, damage: number, x: number, y: number,
+  sounds: StarBreakerSoundEvents, rng: () => number
+): void {
+  e.hp -= damage;
+  e.flash = 0.09;
+  spawnFlare(state, x, y, 0.85, 0.16, rng);
+  if (e.hp <= 0) {
+    const pts = ENEMY_SCORE[e.kind];
+    state.score += pts;
+    state.highScore = Math.max(state.highScore, state.score);
+    spawnExplosion(state, e.x, e.y, e.kind === 'carrier' ? 1.25 : 0.95);
+    const dropChance = e.kind === 'carrier' ? 0.42 : 0.14;
+    if (rng() < dropChance) {
+      spawnPowerUp(state, e.x, e.y, chooseDropKind(state, rng));
+    }
+    state.enemies.splice(state.enemies.indexOf(e), 1);
+    state.hitstop = 0.025;
+    state.shake = Math.max(state.shake, 0.32);
+    sounds.enemyKill = true;
+  } else {
+    sounds.enemyHit = true;
+  }
+}
+
+function damageBoss(
+  state: StarBreakerState, damage: number, x: number, y: number,
+  sounds: StarBreakerSoundEvents, rng: () => number
+): void {
+  state.boss.hp -= damage;
+  state.boss.flash = 0.08;
+  spawnFlare(state, x, y, 0.95, 0.16, rng);
+  if (state.boss.hp <= 0) {
+    state.boss.hp = 0;
+    state.boss.defeatTimer = 0.85;
+    state.shake = 0.8;
+    sounds.enemyKill = true;
+  } else {
+    sounds.enemyHit = true;
+  }
+}
+
+export const LASER_HALF_WIDTH = 0.008;
+
+function traceLaser(
+  state: StarBreakerState,
+  pulsePower: StarBreakerState['powerLevel'] | null,
+  sounds: StarBreakerSoundEvents,
+  rng: () => number
+): number {
+  const hits: { target: EnemyEntity | BossEntity; y: number }[] = [];
+  for (const enemy of state.enemies) {
+    if (Math.abs(enemy.x - state.px) > enemy.radius + LASER_HALF_WIDTH ||
+        enemy.y - enemy.radius >= state.py || enemy.y + enemy.radius <= 0) continue;
+    hits.push({ target: enemy, y: Math.min(state.py, enemy.y + enemy.radius) });
+  }
+
+  const boss = state.boss;
+  if (boss.active && boss.defeatTimer <= 0 && Math.abs(boss.x - state.px) <= 0.2 + LASER_HALF_WIDTH &&
+      boss.y - 0.11 < state.py && boss.y + 0.11 > 0) {
+    hits.push({ target: boss, y: Math.min(state.py, boss.y + 0.11) });
+  }
+
+  hits.sort((a, b) => b.y - a.y);
+  const power = pulsePower ?? state.powerLevel;
+  const targetLimit = power === 4 ? 3 : 2;
+  const damage = power >= 2 ? 3 : 2;
+  for (let i = 0; i < hits.length; i++) {
+    const { target, y } = hits[i];
+    if ('kind' in target) {
+      if (pulsePower !== null) damageEnemy(state, target, damage, state.px, y, sounds, rng);
+      if (i + 1 === targetLimit) return y;
+    } else {
+      if (pulsePower !== null && !boss.entering) damageBoss(state, damage, state.px, y, sounds, rng);
+      return y;
+    }
+  }
+  return 0;
+}
+
 export const ALPHA_DASH_TIME = 0.18;
 const ALPHA_RECHARGE = ALPHA_DASH_TIME + 1.1;
 const ALPHA_DASH_DISTANCE = 0.16;
 
-function moveAlpha(enemy: EnemyEntity, shots: readonly ProjectileEntity[], dt: number): void {
+function moveAlpha(enemy: EnemyEntity, shots: readonly ProjectileEntity[], dt: number, laserX: number | null): void {
   const dodge = enemy.dodge;
   if (!dodge) return;
 
@@ -619,6 +702,9 @@ function moveAlpha(enemy: EnemyEntity, shots: readonly ProjectileEntity[], dt: n
       if (Math.abs(shotX - patrolX) > enemy.radius + shot.radius) continue;
       soonest = time;
       crossingX = shotX;
+    }
+    if (laserX !== null && Math.abs(enemy.x - laserX) < enemy.radius + LASER_HALF_WIDTH) {
+      crossingX = laserX;
     }
     if (crossingX !== undefined) {
       let direction = Math.sign(enemy.x - crossingX) || Math.sign(enemy.vx);
@@ -655,6 +741,7 @@ export function stepStarBreaker(
   const safeDt = Math.min(0.05, Math.max(0, dt));
 
   if (state.gameOver) {
+    state.laserEndY = null;
     state.gameOverLock = Math.max(0, state.gameOverLock - safeDt);
     for (const ex of state.explosions) {
       if (ex.active) {
@@ -670,6 +757,7 @@ export function stepStarBreaker(
   }
 
   if (input.justPressed.start) {
+    state.laserEndY = null;
     state.paused = !state.paused;
     sounds.click = true;
     return sounds;
@@ -683,6 +771,10 @@ export function stepStarBreaker(
     state.weaponMode = state.weaponMode === 0 ? 1 : 0;
     sounds.click = true;
   }
+
+  const triggerDown = input.held.a || input.justPressed.a;
+  const laserHeld = state.weaponMode === 1 && triggerDown;
+  if (!laserHeld) state.laserEndY = null;
 
   state.shake = Math.max(0, state.shake - safeDt * 4.2);
   state.waveBannerTimer = Math.max(0, state.waveBannerTimer - safeDt);
@@ -769,7 +861,9 @@ export function stepStarBreaker(
   state.px = Math.max(0.09, Math.min(0.91, state.px + dx * moveSpeed * safeDt));
   state.py = Math.max(0.56, Math.min(0.89, state.py + dy * moveSpeed * 0.78 * safeDt));
 
-  if ((input.held.a || input.justPressed.a) && state.fireCd <= 0) {
+  const fireNow = triggerDown && state.fireCd <= 0;
+  const laserPulsePower = laserHeld && fireNow ? state.powerLevel : null;
+  if (fireNow) {
     const rateMult = state.overdriveTimer > 0 ? 0.7 : 1;
     if (state.weaponMode === 0) {
       if (state.powerLevel === 1) {
@@ -790,18 +884,6 @@ export function stepStarBreaker(
       sounds.shot = true;
     } else {
       state.fireCd = (state.powerLevel >= 3 ? 0.28 : 0.3) * rateMult;
-      spawnProjectile(
-        state,
-        state.px,
-        state.py - 0.08,
-        0,
-        -1.32,
-        true,
-        'shotLaser',
-        state.powerLevel >= 2 ? 3 : 2,
-        0.038,
-        state.powerLevel >= 4 ? 2 : 1
-      );
       if (state.powerLevel >= 3) {
         spawnProjectile(
           state,
@@ -851,7 +933,9 @@ export function stepStarBreaker(
     e.phase += safeDt * 3.4;
 
     if (e.kind === 'alpha') {
-      moveAlpha(e, state.projectiles, safeDt);
+      const canSeeLaser = laserHeld && state.laserEndY !== null &&
+        state.laserEndY <= e.y + e.radius && e.y < state.py;
+      moveAlpha(e, state.projectiles, safeDt, canSeeLaser ? state.px : null);
     } else if (e.rowIndex >= 0) {
       if (rowHitLeft.has(e.rowIndex) || rowHitRight.has(e.rowIndex)) {
         e.vx *= -1;
@@ -989,6 +1073,10 @@ export function stepStarBreaker(
     }
   }
 
+  if (laserHeld && !state.gameOver) {
+    state.laserEndY = traceLaser(state, laserPulsePower, sounds, rng);
+  }
+
   for (const p of state.projectiles) {
     if (!p.active) continue;
 
@@ -1046,32 +1134,12 @@ export function stepStarBreaker(
           Math.abs(p.x - e.x) < e.radius + p.radius * 0.85 &&
           Math.abs(p.y - e.y) < e.radius + p.radius * 0.85
         ) {
-          e.hp -= p.damage;
-          e.flash = 0.09;
-          spawnFlare(state, p.x, p.y, 0.85, 0.16, rng);
-
+          damageEnemy(state, e, p.damage, p.x, p.y, sounds, rng);
           if (p.pierce > 0) {
             p.pierce -= 1;
           } else {
             p.active = false;
             consumed = true;
-          }
-
-          if (e.hp <= 0) {
-            const pts = ENEMY_SCORE[e.kind];
-            state.score += pts;
-            state.highScore = Math.max(state.highScore, state.score);
-            spawnExplosion(state, e.x, e.y, e.kind === 'carrier' ? 1.25 : 0.95);
-            const dropChance = e.kind === 'carrier' ? 0.42 : 0.14;
-            if (rng() < dropChance) {
-              spawnPowerUp(state, e.x, e.y, chooseDropKind(state, rng));
-            }
-            state.enemies.splice(i, 1);
-            state.hitstop = 0.025;
-            state.shake = Math.max(state.shake, 0.32);
-            sounds.enemyKill = true;
-          } else {
-            sounds.enemyHit = true;
           }
 
           if (consumed) break;
@@ -1086,21 +1154,11 @@ export function stepStarBreaker(
         Math.abs(p.x - state.boss.x) < 0.2 + p.radius * 0.5 &&
         Math.abs(p.y - state.boss.y) < 0.11 + p.radius * 0.5
       ) {
-        state.boss.hp -= p.damage;
-        state.boss.flash = 0.08;
-        spawnFlare(state, p.x, p.y, 0.95, 0.16, rng);
+        damageBoss(state, p.damage, p.x, p.y, sounds, rng);
         if (p.pierce > 0) {
           p.pierce -= 1;
         } else {
           p.active = false;
-        }
-        if (state.boss.hp <= 0) {
-          state.boss.hp = 0;
-          state.boss.defeatTimer = 0.85;
-          state.shake = 0.8;
-          sounds.enemyKill = true;
-        } else {
-          sounds.enemyHit = true;
         }
       }
     } else if (
@@ -1126,9 +1184,11 @@ export function stepStarBreaker(
     }
   }
 
+  if (state.gameOver) state.laserEndY = null;
   if (state.enemies.length === 0 && !state.boss.active) {
     state.wave += 1;
     spawnWave(state, state.wave, rng);
+    if (laserHeld && !state.gameOver) state.laserEndY = traceLaser(state, null, sounds, rng);
     sounds.waveClear = true;
   }
 
