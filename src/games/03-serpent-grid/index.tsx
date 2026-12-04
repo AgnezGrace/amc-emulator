@@ -65,7 +65,7 @@ function playSerpentSound(event: SerpentSoundEvent, streak: number): void {
 }
 
 function createSerpentEngine(saved?: Record<string, unknown>): AmcGameEngine {
-  let world: SerpentWorldState = createSerpentWorld();
+  let world: SerpentWorldState = createSerpentWorld(0, (Math.random() * 0x100000000) | 0);
 
   if (saved) {
     deserializeSerpentWorld(world, saved);

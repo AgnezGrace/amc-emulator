@@ -1,3 +1,5 @@
+import type { WildlifeState } from './wildlife';
+
 export type GridPoint = {
   x: number;
   y: number;
@@ -75,6 +77,7 @@ export type SerpentSoundEvent =
   | 'restart';
 
 export type SerpentWorldState = {
+  wildlife: WildlifeState;
   gridSize: number;
   gridCols: number;
   gridRows: number;

@@ -1,3 +1,4 @@
+import { PLAYER_SKIN, WILD_SKINS, skinColor, type SerpentSkin } from './wildSkins';
 import { MIN_SERPENT_LENGTH, computeDifficultyProfile } from './engine';
 import type { ArenaRock, PreyEntity, SerpentWorldState } from './types';
 
@@ -701,6 +702,12 @@ function drawForegroundCanopies(
     });
   }
 
+  const wild = world.wildlife.active;
+  if (wild) for (let i = 0; i < wild.segments.length; i += 1) {
+    const curr = wild.segments[i], prev = wild.prevSegments[i] ?? curr;
+    segCoords.push({ x: ox + (lerp(prev.x, curr.x, wild.moveProgress) + 0.5) * cell,
+      y: oy + (lerp(prev.y, curr.y, wild.moveProgress) + 0.5) * cell });
+  }
   for (let i = 0; i < bushes.length; i += 1) {
     const b = bushes[i];
     const cx = ox + b.gx * cell;
@@ -1066,7 +1073,8 @@ function drawPrey(
 function buildSmoothSpine(
   rawPoints: readonly Vec2[],
   cell: number,
-  world: SerpentWorldState
+  world: SerpentWorldState,
+  bodyWidth = 1
 ): SpineSample[] {
   const subdivided: Vec2[] = [];
 
@@ -1156,7 +1164,7 @@ function buildSmoothSpine(
         : 0;
 
     const baseR = cell * (0.275 * neckPinch * tailTaper + digestBoost * 0.19);
-    const radius = i === subdivided.length - 1 ? Math.max(0.55, cell * 0.02) : Math.max(0.9, baseR);
+    const radius = i === subdivided.length - 1 ? Math.max(0.55, cell * 0.02) : Math.max(0.9, baseR * bodyWidth);
 
     const swayWeight = Math.max(0, (ratio - 0.5) / 0.5);
     const sway =
@@ -1288,7 +1296,8 @@ function drawSerpent(
   world: SerpentWorldState,
   ox: number,
   oy: number,
-  cell: number
+  cell: number,
+  skin: SerpentSkin = PLAYER_SKIN
 ): void {
   const segs = world.segments;
   if (segs.length === 0) return;
@@ -1306,7 +1315,7 @@ function drawSerpent(
     });
   }
 
-  const samples = buildSmoothSpine(rawPoints, cell, world);
+  const samples = buildSmoothSpine(rawPoints, cell, world, skin.bodyWidth);
   const lunging = world.lungeFlashTimer > 0 && !world.gameOver;
 
   ctx.save();
@@ -1329,10 +1338,10 @@ function drawSerpent(
   buildBodyContourPath(ctx, samples);
   ctx.clip();
 
-  ctx.fillStyle = '#5A0B21';
+  ctx.fillStyle = skinColor(skin, '#5A0B21');
   ctx.fill();
 
-  const scaleSpacing = Math.max(3.2, cell * 0.36);
+  const scaleSpacing = Math.max(3.2, cell * 0.36 * skin.spacing);
   let nextScaleDist = cell * 0.18;
   let scaleIndex = 0;
 
@@ -1350,8 +1359,8 @@ function drawSerpent(
     ctx.translate(s.x, s.y);
     ctx.rotate(segAngle);
 
-    ctx.fillStyle = '#871333';
-    ctx.strokeStyle = '#320511';
+    ctx.fillStyle = skinColor(skin, '#871333');
+    ctx.strokeStyle = skinColor(skin, '#320511');
     ctx.lineWidth = Math.max(0.85, cell * 0.048);
 
     ctx.beginPath();
@@ -1379,13 +1388,13 @@ function drawSerpent(
 
     ctx.fillStyle =
       digestGlow > 0.2
-        ? '#E13660'
+        ? skinColor(skin, '#E13660')
         : lunging
-          ? '#D62854'
+          ? skinColor(skin, '#D62854')
           : scaleIndex % 2 === 0
-            ? '#B51B44'
-            : '#A1163C';
-    ctx.strokeStyle = '#320511';
+            ? skinColor(skin, '#B51B44')
+            : skinColor(skin, '#A1163C');
+    ctx.strokeStyle = skinColor(skin, '#320511');
     ctx.lineWidth = Math.max(0.95, cell * 0.055);
     ctx.beginPath();
     ctx.moveTo(halfLen * 0.96, 0);
@@ -1398,7 +1407,7 @@ function drawSerpent(
 
     if (r > cell * 0.11) {
       ctx.fillStyle =
-        digestGlow > 0.2 ? '#F8FAFC' : lunging ? '#F45C7F' : '#E13660';
+        digestGlow > 0.2 ? skinColor(skin, '#F8FAFC') : lunging ? skinColor(skin, '#F45C7F') : skinColor(skin, '#E13660');
       ctx.beginPath();
       ctx.moveTo(halfLen * 0.48, 0);
       ctx.lineTo(0, -r * 0.34);
@@ -1408,8 +1417,22 @@ function drawSerpent(
       ctx.fill();
     }
 
+    if (skin.pattern !== 'diamond' && r > cell * 0.14) {
+      ctx.strokeStyle = skinColor(skin, '#320511');
+      ctx.lineWidth = Math.max(0.7, cell * 0.045);
+      ctx.beginPath();
+      if (skin.pattern === 'band' && scaleIndex % 3 === 0) {
+        ctx.moveTo(-halfLen * 0.35, -r * 0.91); ctx.lineTo(-halfLen * 0.35, r * 0.91);
+      } else if (skin.pattern === 'split') {
+        ctx.moveTo(-halfLen * 0.75, 0); ctx.lineTo(halfLen * 0.75, 0);
+      } else if (skin.pattern === 'chevron') {
+        ctx.moveTo(-halfLen * 0.45, -r * 0.66); ctx.lineTo(halfLen * 0.55, 0); ctx.lineTo(-halfLen * 0.45, r * 0.66);
+      }
+      ctx.stroke();
+    }
+
     if (r > cell * 0.22) {
-      ctx.fillStyle = '#F25A7E';
+      ctx.fillStyle = skinColor(skin, '#F25A7E');
       ctx.beginPath();
       ctx.moveTo(halfLen * 0.18, 0);
       ctx.lineTo(0, -r * 0.12);
@@ -1426,7 +1449,7 @@ function drawSerpent(
   ctx.restore();
 
   buildBodyContourPath(ctx, samples);
-  ctx.strokeStyle = '#2B040E';
+  ctx.strokeStyle = skinColor(skin, '#2B040E');
   ctx.lineWidth = 1.7;
   ctx.stroke();
 
@@ -1445,7 +1468,7 @@ function drawSerpent(
   if (!world.gameOver && (lunging || Math.sin(world.tonguePhase) > 0.24)) {
     const flick = lunging ? 1 : (Math.sin(world.tonguePhase) - 0.24) / 0.76;
     const tongueLen = cell * (0.3 + flick * 0.38);
-    ctx.strokeStyle = '#F43F5E';
+    ctx.strokeStyle = skinColor(skin, '#F43F5E');
     ctx.lineWidth = Math.max(1.4, cell * 0.08);
     ctx.lineCap = 'round';
     ctx.beginPath();
@@ -1459,10 +1482,10 @@ function drawSerpent(
 
   const gulpScale = world.digestPulse >= 0 && world.digestPulse < 0.18 ? 1.12 : 1;
   const headScale = 0.78 * gulpScale;
-  ctx.scale(headScale, headScale);
+  ctx.scale(headScale * skin.headLength, headScale * skin.headWidth);
 
-  ctx.fillStyle = '#5A0B21';
-  ctx.strokeStyle = '#2B040E';
+  ctx.fillStyle = skinColor(skin, '#5A0B21');
+  ctx.strokeStyle = skinColor(skin, '#2B040E');
   ctx.lineWidth = Math.max(1.35, cell * 0.1);
   ctx.beginPath();
   ctx.moveTo(cell * 0.66, 0);
@@ -1479,8 +1502,8 @@ function drawSerpent(
   ctx.fill();
   ctx.stroke();
 
-  ctx.fillStyle = '#99163B';
-  ctx.strokeStyle = '#320511';
+  ctx.fillStyle = skinColor(skin, '#99163B');
+  ctx.strokeStyle = skinColor(skin, '#320511');
   ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.moveTo(-cell * 0.02, -cell * 0.38);
@@ -1500,8 +1523,8 @@ function drawSerpent(
   ctx.fill();
   ctx.stroke();
 
-  ctx.fillStyle = '#C8204B';
-  ctx.strokeStyle = '#320511';
+  ctx.fillStyle = skinColor(skin, '#C8204B');
+  ctx.strokeStyle = skinColor(skin, '#320511');
   ctx.lineWidth = 1.1;
   ctx.beginPath();
   ctx.moveTo(cell * 0.48, 0);
@@ -1514,7 +1537,7 @@ function drawSerpent(
   ctx.fill();
   ctx.stroke();
 
-  ctx.fillStyle = '#E93E6A';
+  ctx.fillStyle = skinColor(skin, '#E93E6A');
   ctx.beginPath();
   ctx.moveTo(cell * 0.26, 0);
   ctx.lineTo(-cell * 0.05, -cell * 0.14);
@@ -1523,7 +1546,7 @@ function drawSerpent(
   ctx.closePath();
   ctx.fill();
 
-  ctx.fillStyle = '#F8A0B6';
+  ctx.fillStyle = skinColor(skin, '#F8A0B6');
   ctx.beginPath();
   ctx.moveTo(cell * 0.08, 0);
   ctx.lineTo(-cell * 0.05, -cell * 0.06);
@@ -1532,7 +1555,7 @@ function drawSerpent(
   ctx.closePath();
   ctx.fill();
 
-  ctx.fillStyle = '#2B040E';
+  ctx.fillStyle = skinColor(skin, '#2B040E');
   ctx.beginPath();
   ctx.ellipse(cell * 0.5, -cell * 0.075, cell * 0.04, cell * 0.022, -0.3, 0, Math.PI * 2);
   ctx.ellipse(cell * 0.5, cell * 0.075, cell * 0.04, cell * 0.022, 0.3, 0, Math.PI * 2);
@@ -1550,7 +1573,7 @@ function drawSerpent(
     const ex = cell * 0.2;
 
     if (world.gameOver) {
-      ctx.strokeStyle = '#E2E8F0';
+      ctx.strokeStyle = skinColor(skin, '#E2E8F0');
       ctx.lineWidth = 1.6;
       ctx.beginPath();
       ctx.moveTo(ex - cell * 0.06, ey - cell * 0.06);
@@ -1563,8 +1586,8 @@ function drawSerpent(
       ctx.translate(ex, ey);
       ctx.rotate(side * 0.34);
 
-      ctx.fillStyle = '#F8FAFC';
-      ctx.strokeStyle = '#24030C';
+      ctx.fillStyle = skinColor(skin, '#F8FAFC');
+      ctx.strokeStyle = skinColor(skin, '#24030C');
       ctx.lineWidth = 1.4;
       ctx.beginPath();
       ctx.moveTo(cell * 0.19, 0);
@@ -1574,7 +1597,7 @@ function drawSerpent(
       ctx.fill();
       ctx.stroke();
 
-      ctx.fillStyle = '#140208';
+      ctx.fillStyle = skinColor(skin, '#140208');
       ctx.beginPath();
       ctx.ellipse(
         pupilDx * 0.7,
@@ -1587,7 +1610,7 @@ function drawSerpent(
       );
       ctx.fill();
 
-      ctx.fillStyle = '#FFFFFF';
+      ctx.fillStyle = skinColor(skin, '#FFFFFF');
       ctx.beginPath();
       ctx.arc(cell * 0.055, -side * cell * 0.022, Math.max(0.9, cell * 0.028), 0, Math.PI * 2);
       ctx.fill();
@@ -1706,6 +1729,14 @@ export function renderSerpentMainCanvas(
 
   drawLungeStreak(ctx, world, ox, oy, cell);
   drawPrey(ctx, world.prey, ox, oy, cell, world.elapsedTime, profile.aiTier);
+  const wild = world.wildlife.active;
+  if (wild) {
+    const target = wild.mode === 'hunt' ? world.segments[0] : world.prey;
+    drawSerpent(ctx, { ...world, segments: wild.segments, prevSegments: wild.prevSegments,
+      dir: wild.dir, moveProgress: wild.moveProgress, gameOver: false,
+      lungeFlashTimer: 0, digestPulse: wild.digestPulse, tonguePhase: wild.age * 6.2,
+      prey: { ...world.prey, x: target.x, y: target.y } }, ox, oy, cell, WILD_SKINS[wild.species]);
+  }
   drawSerpent(ctx, world, ox, oy, cell);
   drawForegroundCanopies(ctx, world, ox, oy, cell);
 

@@ -1,3 +1,4 @@
+import { createWildlife, wildOccupies, playerWildContact, defeatWild, updateWildlife, stepWildlife, serializeWildlife, restoreWildlife } from './wildlife';
 import { hasAnyJustPressed, type AmcInputState } from '../../types/amc';
 import { decidePreyMove } from './preyAi';
 import type {
@@ -233,7 +234,7 @@ function spawnPrey(world: SerpentWorldState, fixedPoint?: GridPoint): void {
     const fallback: GridPoint[] = [];
     for (let y = 0; y < world.gridRows; y += 1) {
       for (let x = 0; x < world.gridCols; x += 1) {
-        if (isTileBlocked(x, y, world.segments, world.rocks, world.gridCols, world.gridRows)) {
+        if (isTileBlocked(x, y, world.segments, world.rocks, world.gridCols, world.gridRows) || wildOccupies(world, { x, y })) {
           continue;
         }
         const dist = manhattan(x, y, head.x, head.y);
@@ -279,7 +280,7 @@ function trySproutRock(world: SerpentWorldState, profile: DifficultyProfile): bo
   const candidates: GridPoint[] = [];
   for (let y = 1; y < world.gridRows - 1; y += 1) {
     for (let x = 1; x < world.gridCols - 1; x += 1) {
-      if (isTileBlocked(x, y, world.segments, world.rocks, world.gridCols, world.gridRows)) {
+      if (isTileBlocked(x, y, world.segments, world.rocks, world.gridCols, world.gridRows) || wildOccupies(world, { x, y })) {
         continue;
       }
       if (x === world.prey.x && y === world.prey.y) {
@@ -408,11 +409,12 @@ export function activateLightningBoost(
     x: shortened[0].x + activeDir.x,
     y: shortened[0].y + activeDir.y,
   };
+  const firstWildContact = playerWildContact(world, firstHead, true);
   const firstHitsRock = world.rocks.some(
     (r) => r.solid && r.x === firstHead.x && r.y === firstHead.y
   );
 
-  if (firstProbe.collided || firstHitsRock) {
+  if (firstProbe.collided || firstHitsRock || firstWildContact === 'block') {
     world.boostDeniedFlash = 0.45;
     onSound?.('boostDenied');
     return false;
@@ -427,6 +429,7 @@ export function activateLightningBoost(
 
   let currentSegments = shortened.map((p) => ({ ...p }));
   let atePrey = false;
+  let hitWild = false;
   let stepsTaken = 0;
 
   for (let step = 0; step < LUNGE_DISTANCE; step += 1) {
@@ -437,7 +440,8 @@ export function activateLightningBoost(
     const hitsRock = world.rocks.some(
       (r) => r.solid && r.x === nextHead.x && r.y === nextHead.y
     );
-    if (hitsRock) {
+    const contact = playerWildContact(world, nextHead, true);
+    if (hitsRock || contact === 'block') {
       break;
     }
     const res = stepSerpent(
@@ -466,6 +470,10 @@ export function activateLightningBoost(
       2.6
     );
 
+    if (contact === 'bite') {
+      hitWild = true;
+      break;
+    }
     if (res.ate) {
       atePrey = true;
       break;
@@ -498,12 +506,25 @@ export function activateLightningBoost(
   );
   emitFloatingScore(world, shedTail.x, shedTail.y, '-1 ⚡', '#F45C7F');
   onSound?.('boost');
+  if (hitWild) awardWildDefeat(world, onSound);
 
   if (atePrey) {
     handlePreyCaptured(world, true, onSound);
   }
 
   return true;
+}
+
+function awardWildDefeat(world: SerpentWorldState, onSound?: (event: SerpentSoundEvent) => void): void {
+  const points = defeatWild(world);
+  if (!points) return;
+  world.score += points;
+  world.highScore = Math.max(world.score, world.highScore);
+  world.shakeTrauma = Math.min(1, world.shakeTrauma + 0.22);
+  const head = world.segments[0];
+  emitFloatingScore(world, head.x, head.y, `+${points}`, '#DCE7F1');
+  emitParticles(world, head.x, head.y, 12, ['#DCE7F1', '#94A3B8'], 1.2, 3.2, 1.4, 2.8);
+  onSound?.('eatRare');
 }
 
 export function createSerpentWorld(highScore = 0, seed = 4219): SerpentWorldState {
@@ -513,6 +534,7 @@ export function createSerpentWorld(highScore = 0, seed = 4219): SerpentWorldStat
     { x: 5, y: 13 },
   ];
   const world: SerpentWorldState = {
+    wildlife: createWildlife(seed),
     gridSize: GRID_COLS,
     gridCols: GRID_COLS,
     gridRows: GRID_ROWS,
@@ -690,7 +712,7 @@ export function stepSerpentWorld(
       if (rock.telegraphTimer <= 0) {
         const occupied =
           world.segments.some((s) => s.x === rock.x && s.y === rock.y) ||
-          (world.prey.x === rock.x && world.prey.y === rock.y);
+          (world.prey.x === rock.x && world.prey.y === rock.y) || wildOccupies(world, rock);
         if (!occupied) {
           rock.solid = true;
           rock.telegraphTimer = 0;
@@ -715,6 +737,7 @@ export function stepSerpentWorld(
 
   const profile = computeDifficultyProfile(world.elapsedTime, world.eatenCount);
   const effectiveInterval = profile.stepInterval;
+  updateWildlife(world, clampedDt, effectiveInterval);
 
   world.moveTimer += clampedDt;
 
@@ -738,7 +761,8 @@ export function stepSerpentWorld(
       world.gridRows
     );
 
-    if (stepResult.collided || hitSolidRock) {
+    const wildContact = playerWildContact(world, nextHead);
+    if (stepResult.collided || hitSolidRock || wildContact === 'block') {
       world.gameOver = true;
       world.boostTimer = 0;
       world.lungeFlashTimer = 0;
@@ -766,6 +790,7 @@ export function stepSerpentWorld(
       world.prevSegments.push({ ...tail });
     }
     world.segments = stepResult.segments;
+    if (wildContact === 'bite') awardWildDefeat(world, onSound);
 
     if (stepResult.ate) {
       handlePreyCaptured(world, false, onSound);
@@ -777,7 +802,7 @@ export function stepSerpentWorld(
         world.prey,
         world.segments,
         world.dir,
-        world.rocks,
+        [...world.rocks, ...(world.wildlife.active?.segments ?? []).map((p) => ({ ...p, solid: true, telegraphTimer: 0, seed: 0 }))],
         world.gridCols,
         profile,
         () => nextRandom(world),
@@ -841,6 +866,20 @@ export function stepSerpentWorld(
         }
       }
     }
+    const wildTick = stepWildlife(world);
+    if (wildTick === 'ate') {
+      // Stolen prey does not reward the player or advance the player's AI difficulty.
+      spawnPrey(world);
+    } else if (wildTick === 'player-hit') {
+      world.gameOver = true;
+      world.gameOverLock = 0.32;
+      world.boostTimer = 0;
+      world.lungeFlashTimer = 0;
+      world.shakeTrauma = 0.85;
+      world.highScore = Math.max(world.highScore, world.score);
+      emitParticles(world, world.segments[0].x, world.segments[0].y, 18, ['#E13660', '#F45C7F', '#E2E8F0'], 1.4, 4.6, 2, 4.2);
+      onSound?.('hit');
+    }
   }
 
   world.moveProgress = Math.min(1, world.moveTimer / Math.max(0.01, effectiveInterval));
@@ -850,6 +889,7 @@ export function serializeSerpentWorld(world: SerpentWorldState): Record<string, 
   return {
     gridCols: world.gridCols,
     gridRows: world.gridRows,
+    wildlife: serializeWildlife(world.wildlife),
     segments: world.segments,
     dir: world.dir,
     score: world.score,
@@ -957,6 +997,7 @@ export function deserializeSerpentWorld(
     fresh.rocks = parsedRocks.slice(0, 6);
   }
 
+  restoreWildlife(fresh, state.wildlife);
   spawnPrey(fresh);
   Object.assign(world, fresh);
   return true;
