@@ -1,0 +1,812 @@
+import { hasAnyJustPressed, type AmcInputState } from '../../types/amc';
+import { decidePreyMove } from './preyAi';
+import type {
+  ArenaRock,
+  DifficultyProfile,
+  FloatingScore,
+  GridPoint,
+  PreySpecies,
+  SerpentParticle,
+  SerpentSoundEvent,
+  SerpentWorldState,
+} from './types';
+
+export { decidePreyMove };
+
+export const GRID_SIZE = 16;
+export const GRID_COLS = 16;
+export const GRID_ROWS = 21;
+export const MIN_SERPENT_LENGTH = 3;
+export const BOOST_DURATION_SEC = 1.65;
+export const BOOST_MAX_DURATION_SEC = 3.3;
+export const BOOST_SPEED_MULTIPLIER = 0.56;
+
+const PARTICLE_POOL_SIZE = 96;
+const FLOATING_SCORE_POOL_SIZE = 12;
+
+export function stepSerpent(
+  segments: readonly GridPoint[],
+  dir: GridPoint,
+  food: GridPoint,
+  gridCols: number,
+  gridRows: number = gridCols
+): { segments: GridPoint[]; ate: boolean; collided: boolean } {
+  const head = segments[0];
+  const nextHead = { x: head.x + dir.x, y: head.y + dir.y };
+  if (nextHead.x < 0 || nextHead.x >= gridCols || nextHead.y < 0 || nextHead.y >= gridRows) {
+    return { segments: [...segments], ate: false, collided: true };
+  }
+  const ate = nextHead.x === food.x && nextHead.y === food.y;
+  const bodyToCheck = ate ? segments : segments.slice(0, -1);
+  if (bodyToCheck.some((seg) => seg.x === nextHead.x && seg.y === nextHead.y)) {
+    return { segments: [...segments], ate: false, collided: true };
+  }
+  const nextSegments = [nextHead, ...bodyToCheck];
+  return { segments: nextSegments, ate, collided: false };
+}
+
+export function nextRandom(world: SerpentWorldState): number {
+  let t = (world.rngState + 0x6d2b79f5) | 0;
+  world.rngState = t;
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+
+export function computeDifficultyProfile(
+  elapsedSec: number,
+  eatenCount: number
+): DifficultyProfile {
+  const eatFactor = 1 - Math.exp(-Math.max(0, eatenCount) / 14);
+  const timeFactor = 1 - Math.exp(-Math.max(0, elapsedSec) / 95);
+  const intensity = Math.max(0, Math.min(1, eatFactor * 0.76 + timeFactor * 0.24));
+
+  const stepInterval = Number((0.184 - intensity * 0.09).toFixed(4));
+  const senseRadius = Number((2.6 + intensity * 4.1).toFixed(2));
+  const fleeIntervalSteps = intensity < 0.22 ? 4 : intensity < 0.58 ? 3 : 2;
+  const smartness = Number((0.36 + intensity * 0.62).toFixed(2));
+  const maxRocks = eatenCount < 5 ? 0 : Math.min(6, Math.floor((eatenCount - 2) / 4));
+  const rarePreyChance = Number((0.12 + intensity * 0.32).toFixed(2));
+
+  return {
+    intensity,
+    stepInterval,
+    senseRadius,
+    fleeIntervalSteps,
+    smartness,
+    maxRocks,
+    rarePreyChance,
+  };
+}
+
+function manhattan(ax: number, ay: number, bx: number, by: number): number {
+  return Math.abs(ax - bx) + Math.abs(ay - by);
+}
+
+function isTileBlocked(
+  x: number,
+  y: number,
+  segments: readonly GridPoint[],
+  rocks: readonly ArenaRock[],
+  gridCols: number,
+  gridRows: number
+): boolean {
+  if (x < 0 || x >= gridCols || y < 0 || y >= gridRows) {
+    return true;
+  }
+  for (let i = 0; i < segments.length; i += 1) {
+    if (segments[i].x === x && segments[i].y === y) {
+      return true;
+    }
+  }
+  for (let i = 0; i < rocks.length; i += 1) {
+    if (rocks[i].x === x && rocks[i].y === y) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function createParticlePool(): SerpentParticle[] {
+  const pool: SerpentParticle[] = [];
+  for (let i = 0; i < PARTICLE_POOL_SIZE; i += 1) {
+    pool.push({
+      active: false,
+      x: 0,
+      y: 0,
+      vx: 0,
+      vy: 0,
+      life: 0,
+      maxLife: 0.3,
+      size: 2,
+      color: '#6EE7B7',
+    });
+  }
+  return pool;
+}
+
+function createFloatingScorePool(): FloatingScore[] {
+  const pool: FloatingScore[] = [];
+  for (let i = 0; i < FLOATING_SCORE_POOL_SIZE; i += 1) {
+    pool.push({
+      active: false,
+      x: 0,
+      y: 0,
+      text: '',
+      life: 0,
+      maxLife: 0.7,
+      color: '#FFFFFF',
+    });
+  }
+  return pool;
+}
+
+function emitParticles(
+  world: SerpentWorldState,
+  gx: number,
+  gy: number,
+  count: number,
+  colors: readonly string[],
+  speedMin: number,
+  speedMax: number,
+  sizeMin: number,
+  sizeMax: number
+): void {
+  let spawned = 0;
+  for (let i = 0; i < world.particles.length && spawned < count; i += 1) {
+    const p = world.particles[i];
+    if (p.active) continue;
+    const angle = nextRandom(world) * Math.PI * 2;
+    const speed = speedMin + nextRandom(world) * (speedMax - speedMin);
+    p.active = true;
+    p.x = gx + 0.5;
+    p.y = gy + 0.5;
+    p.vx = Math.cos(angle) * speed;
+    p.vy = Math.sin(angle) * speed;
+    p.maxLife = 0.24 + nextRandom(world) * 0.28;
+    p.life = p.maxLife;
+    p.size = sizeMin + nextRandom(world) * (sizeMax - sizeMin);
+    p.color = colors[Math.floor(nextRandom(world) * colors.length)] ?? '#FFFFFF';
+    spawned += 1;
+  }
+}
+
+function emitFloatingScore(
+  world: SerpentWorldState,
+  gx: number,
+  gy: number,
+  text: string,
+  color: string
+): void {
+  for (let i = 0; i < world.floatingScores.length; i += 1) {
+    const fs = world.floatingScores[i];
+    if (!fs.active) {
+      fs.active = true;
+      fs.x = gx + 0.5;
+      fs.y = gy + 0.35;
+      fs.text = text;
+      fs.maxLife = 0.72;
+      fs.life = 0.72;
+      fs.color = color;
+      return;
+    }
+  }
+}
+
+function choosePreySpecies(world: SerpentWorldState, profile: DifficultyProfile): {
+  species: PreySpecies;
+  points: number;
+} {
+  if (world.eatenCount < 2) {
+    return { species: 'mouse', points: 10 };
+  }
+  const roll = nextRandom(world);
+  if (roll < profile.rarePreyChance * 0.48) {
+    return { species: 'firefly', points: 35 };
+  }
+  if (roll < profile.rarePreyChance + 0.22) {
+    return { species: 'frog', points: 20 };
+  }
+  return { species: 'mouse', points: 10 };
+}
+
+function spawnPrey(world: SerpentWorldState, fixedPoint?: GridPoint): void {
+  const profile = computeDifficultyProfile(world.elapsedTime, world.eatenCount);
+  const head = world.segments[0];
+  let target = fixedPoint;
+
+  if (!target) {
+    const preferred: GridPoint[] = [];
+    const fallback: GridPoint[] = [];
+    for (let y = 0; y < world.gridRows; y += 1) {
+      for (let x = 0; x < world.gridCols; x += 1) {
+        if (isTileBlocked(x, y, world.segments, world.rocks, world.gridCols, world.gridRows)) {
+          continue;
+        }
+        const dist = manhattan(x, y, head.x, head.y);
+        const pt = { x, y };
+        if (dist >= 4) {
+          preferred.push(pt);
+        }
+        fallback.push(pt);
+      }
+    }
+    const pool = preferred.length > 0 ? preferred : fallback;
+    if (pool.length > 0) {
+      target = pool[Math.floor(nextRandom(world) * pool.length)];
+    } else {
+      target = { x: 11, y: 10 };
+    }
+  }
+
+  const chosen = fixedPoint
+    ? { species: 'mouse' as PreySpecies, points: 10 }
+    : choosePreySpecies(world, profile);
+  world.prey = {
+    x: target.x,
+    y: target.y,
+    prevX: target.x,
+    prevY: target.y,
+    moveProgress: 1,
+    species: chosen.species,
+    facingX: -1,
+    facingY: 0,
+    fleeCooldown: Math.max(2, profile.fleeIntervalSteps),
+    alerted: false,
+    hopPhase: 0,
+    points: chosen.points,
+  };
+}
+
+function trySproutRock(world: SerpentWorldState, profile: DifficultyProfile): boolean {
+  if (world.rocks.length >= profile.maxRocks) {
+    return false;
+  }
+  const head = world.segments[0];
+  const candidates: GridPoint[] = [];
+  for (let y = 1; y < world.gridRows - 1; y += 1) {
+    for (let x = 1; x < world.gridCols - 1; x += 1) {
+      if (isTileBlocked(x, y, world.segments, world.rocks, world.gridCols, world.gridRows)) {
+        continue;
+      }
+      if (x === world.prey.x && y === world.prey.y) {
+        continue;
+      }
+      if (manhattan(x, y, head.x, head.y) < 5) {
+        continue;
+      }
+      const inForwardCorridor =
+        (world.dir.x !== 0 && y === head.y && Math.sign(x - head.x) === world.dir.x) ||
+        (world.dir.y !== 0 && x === head.x && Math.sign(y - head.y) === world.dir.y);
+      if (inForwardCorridor) {
+        continue;
+      }
+      const nearExistingRock = world.rocks.some(
+        (r) => Math.abs(r.x - x) <= 2 && Math.abs(r.y - y) <= 2
+      );
+      if (nearExistingRock) {
+        continue;
+      }
+      candidates.push({ x, y });
+    }
+  }
+
+  if (candidates.length === 0) {
+    return false;
+  }
+  const pick = candidates[Math.floor(nextRandom(world) * candidates.length)];
+  world.rocks.push({
+    x: pick.x,
+    y: pick.y,
+    telegraphTimer: 2.2,
+    solid: false,
+    seed: nextRandom(world),
+  });
+  return true;
+}
+
+export function activateLightningBoost(
+  world: SerpentWorldState,
+  onSound?: (event: SerpentSoundEvent) => void
+): boolean {
+  if (world.gameOver || world.boostCooldown > 0) {
+    return false;
+  }
+  if (world.segments.length <= MIN_SERPENT_LENGTH) {
+    world.boostDeniedFlash = 0.45;
+    onSound?.('boostDenied');
+    return false;
+  }
+
+  const shedTail = world.segments.pop()!;
+  while (world.prevSegments.length > world.segments.length) {
+    world.prevSegments.pop();
+  }
+
+  world.boostTimer = Math.min(BOOST_MAX_DURATION_SEC, world.boostTimer + BOOST_DURATION_SEC);
+  world.boostDurationMax = Math.max(world.boostTimer, BOOST_DURATION_SEC);
+  world.boostCooldown = 0.22;
+  world.shakeTrauma = Math.min(1, world.shakeTrauma + 0.14);
+
+  emitParticles(
+    world,
+    shedTail.x,
+    shedTail.y,
+    14,
+    ['#38BDF8', '#7DD3FC', '#E0F2FE', '#22C55E', '#86EFAC'],
+    1.2,
+    3.9,
+    1.6,
+    3.4
+  );
+  emitFloatingScore(world, shedTail.x, shedTail.y, '-1 ⚡', '#7DD3FC');
+  onSound?.('boost');
+  return true;
+}
+
+export function createSerpentWorld(highScore = 0, seed = 4219): SerpentWorldState {
+  const startSegments: GridPoint[] = [
+    { x: 6, y: 10 },
+    { x: 5, y: 10 },
+    { x: 4, y: 10 },
+  ];
+  const world: SerpentWorldState = {
+    gridSize: GRID_COLS,
+    gridCols: GRID_COLS,
+    gridRows: GRID_ROWS,
+    segments: startSegments.map((p) => ({ ...p })),
+    prevSegments: startSegments.map((p) => ({ ...p })),
+    dir: { x: 1, y: 0 },
+    dirQueue: [],
+    moveTimer: 0,
+    moveProgress: 1,
+    prey: {
+      x: 11,
+      y: 10,
+      prevX: 11,
+      prevY: 10,
+      moveProgress: 1,
+      species: 'mouse',
+      facingX: -1,
+      facingY: 0,
+      fleeCooldown: 3,
+      alerted: false,
+      hopPhase: 0,
+      points: 10,
+    },
+    rocks: [],
+    score: 0,
+    highScore: Math.max(0, Math.round(highScore)),
+    eatenCount: 0,
+    streak: 0,
+    streakTimer: 0,
+    elapsedTime: 0,
+    digestPulse: -1,
+    tonguePhase: 0,
+    boostTimer: 0,
+    boostDurationMax: BOOST_DURATION_SEC,
+    boostCooldown: 0,
+    boostDeniedFlash: 0,
+    hitstopTimer: 0,
+    shakeTrauma: 0,
+    gameOver: false,
+    gameOverLock: 0,
+    particles: createParticlePool(),
+    floatingScores: createFloatingScorePool(),
+    rngState: seed | 0,
+  };
+  spawnPrey(world, { x: 11, y: 10 });
+  return world;
+}
+
+function enqueueDirection(world: SerpentWorldState, next: GridPoint): boolean {
+  const last = world.dirQueue.length > 0 ? world.dirQueue[world.dirQueue.length - 1] : world.dir;
+  if (last.x + next.x === 0 && last.y + next.y === 0) {
+    return false;
+  }
+  if (last.x === next.x && last.y === next.y) {
+    return false;
+  }
+  if (world.dirQueue.length < 2) {
+    world.dirQueue.push(next);
+    return true;
+  }
+  return false;
+}
+
+export function stepSerpentWorld(
+  world: SerpentWorldState,
+  dt: number,
+  input: AmcInputState,
+  onSound?: (event: SerpentSoundEvent) => void
+): void {
+  const clampedDt = Math.min(Math.max(dt, 0), 0.05);
+
+  for (let i = 0; i < world.particles.length; i += 1) {
+    const p = world.particles[i];
+    if (!p.active) continue;
+    p.life -= clampedDt;
+    if (p.life <= 0) {
+      p.active = false;
+      continue;
+    }
+    p.x += p.vx * clampedDt;
+    p.y += p.vy * clampedDt;
+    p.vx *= Math.max(0, 1 - clampedDt * 4.5);
+    p.vy *= Math.max(0, 1 - clampedDt * 4.5);
+  }
+
+  for (let i = 0; i < world.floatingScores.length; i += 1) {
+    const fs = world.floatingScores[i];
+    if (!fs.active) continue;
+    fs.life -= clampedDt;
+    if (fs.life <= 0) {
+      fs.active = false;
+      continue;
+    }
+    fs.y -= clampedDt * 1.15;
+  }
+
+  world.shakeTrauma = Math.max(0, world.shakeTrauma - clampedDt * 2.4);
+  world.boostCooldown = Math.max(0, world.boostCooldown - clampedDt);
+  world.boostDeniedFlash = Math.max(0, world.boostDeniedFlash - clampedDt);
+
+  if (world.gameOver) {
+    world.gameOverLock = Math.max(0, world.gameOverLock - clampedDt);
+    if (world.gameOverLock <= 0 && hasAnyJustPressed(input)) {
+      const preservedBest = Math.max(world.highScore, world.score);
+      const nextSeed = (world.rngState + 7919) | 0;
+      const fresh = createSerpentWorld(preservedBest, nextSeed);
+      Object.assign(world, fresh);
+      onSound?.('restart');
+    }
+    return;
+  }
+
+  let queued = false;
+  if (input.justPressed.up) queued = enqueueDirection(world, { x: 0, y: -1 }) || queued;
+  if (input.justPressed.down) queued = enqueueDirection(world, { x: 0, y: 1 }) || queued;
+  if (input.justPressed.left) queued = enqueueDirection(world, { x: -1, y: 0 }) || queued;
+  if (input.justPressed.right) queued = enqueueDirection(world, { x: 1, y: 0 }) || queued;
+  if (queued) {
+    onSound?.('turn');
+  }
+
+  if (input.justPressed.action || input.justPressed.a) {
+    activateLightningBoost(world, onSound);
+  }
+
+  if (world.hitstopTimer > 0) {
+    world.hitstopTimer = Math.max(0, world.hitstopTimer - clampedDt);
+    return;
+  }
+
+  world.elapsedTime += clampedDt;
+  if (world.boostTimer > 0) {
+    world.boostTimer = Math.max(0, world.boostTimer - clampedDt);
+  }
+
+  const boosting = world.boostTimer > 0;
+  world.tonguePhase += clampedDt * (boosting ? 13 : world.prey.alerted ? 9.5 : 4.2);
+  world.prey.hopPhase += clampedDt * (world.prey.alerted ? 12 : 5.5);
+
+  if (world.prey.moveProgress < 1) {
+    world.prey.moveProgress = Math.min(1, world.prey.moveProgress + clampedDt * 7.5);
+  }
+
+  if (world.digestPulse >= 0) {
+    world.digestPulse += clampedDt * 3.8;
+    if (world.digestPulse > 1.15) {
+      world.digestPulse = -1;
+    }
+  }
+
+  if (world.streakTimer > 0) {
+    world.streakTimer = Math.max(0, world.streakTimer - clampedDt);
+    if (world.streakTimer === 0) {
+      world.streak = 0;
+    }
+  }
+
+  for (let i = 0; i < world.rocks.length; i += 1) {
+    const rock = world.rocks[i];
+    if (!rock.solid) {
+      rock.telegraphTimer -= clampedDt;
+      if (rock.telegraphTimer <= 0) {
+        const occupied =
+          world.segments.some((s) => s.x === rock.x && s.y === rock.y) ||
+          (world.prey.x === rock.x && world.prey.y === rock.y);
+        if (!occupied) {
+          rock.solid = true;
+          rock.telegraphTimer = 0;
+          emitParticles(
+            world,
+            rock.x,
+            rock.y,
+            6,
+            ['#64748B', '#94A3B8', '#34D399'],
+            0.8,
+            2.2,
+            1.6,
+            3.2
+          );
+          onSound?.('rock');
+        } else {
+          rock.telegraphTimer = 0.6;
+        }
+      }
+    }
+  }
+
+  const profile = computeDifficultyProfile(world.elapsedTime, world.eatenCount);
+  const effectiveInterval = boosting
+    ? Math.max(0.056, profile.stepInterval * BOOST_SPEED_MULTIPLIER)
+    : profile.stepInterval;
+
+  world.moveTimer += clampedDt;
+
+  if (world.moveTimer >= effectiveInterval) {
+    world.moveTimer = Math.min(world.moveTimer - effectiveInterval, effectiveInterval * 0.5);
+    if (world.dirQueue.length > 0) {
+      world.dir = world.dirQueue.shift()!;
+    }
+
+    const head = world.segments[0];
+    const nextHead = { x: head.x + world.dir.x, y: head.y + world.dir.y };
+    const hitSolidRock = world.rocks.some(
+      (r) => r.solid && r.x === nextHead.x && r.y === nextHead.y
+    );
+
+    const stepResult = stepSerpent(
+      world.segments,
+      world.dir,
+      { x: world.prey.x, y: world.prey.y },
+      world.gridCols,
+      world.gridRows
+    );
+
+    if (stepResult.collided || hitSolidRock) {
+      world.gameOver = true;
+      world.boostTimer = 0;
+      world.gameOverLock = 0.32;
+      world.shakeTrauma = 0.85;
+      world.highScore = Math.max(world.highScore, world.score);
+      emitParticles(
+        world,
+        head.x,
+        head.y,
+        18,
+        ['#F43F5E', '#FB7185', '#FDE047', '#FFFFFF'],
+        1.4,
+        4.6,
+        2,
+        4.2
+      );
+      onSound?.('hit');
+      return;
+    }
+
+    world.prevSegments = world.segments.map((s) => ({ ...s }));
+    if (stepResult.ate) {
+      const tail = world.segments[world.segments.length - 1];
+      world.prevSegments.push({ ...tail });
+    }
+    world.segments = stepResult.segments;
+
+    if (boosting) {
+      const tail = world.segments[world.segments.length - 1];
+      emitParticles(
+        world,
+        tail.x,
+        tail.y,
+        3,
+        ['#38BDF8', '#7DD3FC', '#E0F2FE'],
+        0.5,
+        1.7,
+        1.2,
+        2.3
+      );
+    }
+
+    if (stepResult.ate) {
+      const catchX = world.prey.x;
+      const catchY = world.prey.y;
+      const caughtSpecies = world.prey.species;
+      world.eatenCount += 1;
+      world.streak = world.streakTimer > 0 ? Math.min(4, world.streak + 1) : 1;
+      world.streakTimer = 4.6;
+      const gained = world.prey.points * world.streak;
+      world.score += gained;
+      world.highScore = Math.max(world.highScore, world.score);
+      world.digestPulse = 0;
+      world.hitstopTimer = caughtSpecies === 'firefly' ? 0.048 : 0.032;
+      world.shakeTrauma = Math.min(
+        1,
+        world.shakeTrauma + (caughtSpecies === 'firefly' ? 0.35 : 0.16)
+      );
+
+      const burstColors =
+        caughtSpecies === 'firefly'
+          ? ['#38BDF8', '#FDE047', '#FFFFFF', '#2DD4BF']
+          : caughtSpecies === 'frog'
+            ? ['#4ADE80', '#38BDF8', '#ECFDF5']
+            : ['#6EE7B7', '#FDE68A', '#FFFFFF'];
+
+      emitParticles(
+        world,
+        catchX,
+        catchY,
+        caughtSpecies === 'firefly' ? 20 : 14,
+        burstColors,
+        1.4,
+        4.4,
+        1.8,
+        3.8
+      );
+      emitFloatingScore(
+        world,
+        catchX,
+        catchY,
+        world.streak > 1 ? `+${gained} ×${world.streak}` : `+${gained}`,
+        caughtSpecies === 'firefly' ? '#FDE047' : '#ECFDF5'
+      );
+
+      onSound?.(caughtSpecies === 'mouse' ? 'eat' : 'eatRare');
+
+      const nextProfile = computeDifficultyProfile(world.elapsedTime, world.eatenCount);
+      spawnPrey(world);
+      if (world.eatenCount >= 5 && world.eatenCount % 4 === 1) {
+        trySproutRock(world, nextProfile);
+      }
+    } else {
+      world.prey.fleeCooldown = Math.max(0, world.prey.fleeCooldown - 1);
+      const decision = decidePreyMove(
+        world.prey,
+        world.segments,
+        world.dir,
+        world.rocks,
+        world.gridCols,
+        profile,
+        () => nextRandom(world),
+        world.gridRows
+      );
+      world.prey.alerted = decision.alerted;
+      world.prey.facingX = decision.facingX;
+      world.prey.facingY = decision.facingY;
+
+      if (decision.moved) {
+        const oldX = world.prey.x;
+        const oldY = world.prey.y;
+        world.prey.prevX = oldX;
+        world.prey.prevY = oldY;
+        world.prey.x = decision.nextX;
+        world.prey.y = decision.nextY;
+        world.prey.moveProgress = 0;
+
+        const speciesCoolBonus = world.prey.species === 'firefly' ? -1 : 0;
+        world.prey.fleeCooldown = Math.max(2, profile.fleeIntervalSteps + speciesCoolBonus);
+
+        emitParticles(
+          world,
+          oldX,
+          oldY,
+          4,
+          world.prey.species === 'firefly' ? ['#38BDF8', '#FDE047'] : ['#A7F3D0', '#34D399'],
+          0.6,
+          1.8,
+          1.4,
+          2.6
+        );
+        if (decision.alerted) {
+          onSound?.('flee');
+        }
+      }
+    }
+  }
+
+  world.moveProgress = Math.min(1, world.moveTimer / Math.max(0.01, effectiveInterval));
+}
+
+export function serializeSerpentWorld(world: SerpentWorldState): Record<string, unknown> {
+  return {
+    segments: world.segments,
+    dir: world.dir,
+    score: world.score,
+    highScore: Math.max(world.highScore, world.score),
+    eatenCount: world.eatenCount,
+    elapsedTime: Math.round(world.elapsedTime),
+    rocks: world.rocks
+      .filter((r) => r.solid)
+      .map((r) => ({ x: r.x, y: r.y, seed: r.seed })),
+  };
+}
+
+export function deserializeSerpentWorld(
+  world: SerpentWorldState,
+  state: Record<string, unknown>
+): boolean {
+  if (!Array.isArray(state.segments) || state.segments.length < 2) {
+    return false;
+  }
+  const parsed: GridPoint[] = [];
+  for (const item of state.segments) {
+    if (
+      typeof item !== 'object' ||
+      item === null ||
+      typeof (item as GridPoint).x !== 'number' ||
+      typeof (item as GridPoint).y !== 'number'
+    ) {
+      return false;
+    }
+    parsed.push({
+      x: Math.max(0, Math.min(GRID_COLS - 1, Math.round((item as GridPoint).x))),
+      y: Math.max(0, Math.min(GRID_ROWS - 1, Math.round((item as GridPoint).y))),
+    });
+  }
+
+  const best =
+    typeof state.highScore === 'number'
+      ? Math.max(0, Math.round(state.highScore))
+      : typeof state.score === 'number'
+        ? Math.max(0, Math.round(state.score))
+        : 0;
+  const fresh = createSerpentWorld(best, world.rngState);
+  fresh.segments = parsed;
+  fresh.prevSegments = parsed.map((p) => ({ ...p }));
+  fresh.score = typeof state.score === 'number' ? Math.max(0, Math.round(state.score)) : 0;
+  fresh.highScore = Math.max(best, fresh.score);
+  fresh.eatenCount =
+    typeof state.eatenCount === 'number'
+      ? Math.max(0, Math.round(state.eatenCount))
+      : Math.max(0, parsed.length - 3);
+  fresh.elapsedTime =
+    typeof state.elapsedTime === 'number' ? Math.max(0, state.elapsedTime) : 0;
+
+  if (
+    typeof state.dir === 'object' &&
+    state.dir !== null &&
+    typeof (state.dir as GridPoint).x === 'number' &&
+    typeof (state.dir as GridPoint).y === 'number'
+  ) {
+    const dx = Math.sign((state.dir as GridPoint).x);
+    const dy = Math.sign((state.dir as GridPoint).y);
+    if (Math.abs(dx) + Math.abs(dy) === 1) {
+      fresh.dir = { x: dx, y: dy };
+    }
+  } else if (parsed.length >= 2) {
+    const dx = Math.sign(parsed[0].x - parsed[1].x);
+    const dy = Math.sign(parsed[0].y - parsed[1].y);
+    if (Math.abs(dx) + Math.abs(dy) === 1) {
+      fresh.dir = { x: dx, y: dy };
+    }
+  }
+
+  if (Array.isArray(state.rocks)) {
+    const parsedRocks: ArenaRock[] = [];
+    for (const item of state.rocks) {
+      if (
+        typeof item === 'object' &&
+        item !== null &&
+        typeof (item as ArenaRock).x === 'number' &&
+        typeof (item as ArenaRock).y === 'number'
+      ) {
+        const rx = Math.max(0, Math.min(GRID_COLS - 1, Math.round((item as ArenaRock).x)));
+        const ry = Math.max(0, Math.min(GRID_ROWS - 1, Math.round((item as ArenaRock).y)));
+        if (!parsed.some((s) => s.x === rx && s.y === ry)) {
+          parsedRocks.push({
+            x: rx,
+            y: ry,
+            telegraphTimer: 0,
+            solid: true,
+            seed: typeof (item as ArenaRock).seed === 'number' ? (item as ArenaRock).seed : 0.5,
+          });
+        }
+      }
+    }
+    fresh.rocks = parsedRocks.slice(0, 6);
+  }
+
+  spawnPrey(fresh);
+  Object.assign(world, fresh);
+  return true;
+}

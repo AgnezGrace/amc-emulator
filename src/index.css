@@ -1,0 +1,206 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    overscroll-behavior: none;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-touch-callout: none;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    font-family: var(--font-sans);
+    background-color: #e6ecf3;
+    color: #0f172a;
+  }
+
+  button,
+  svg,
+  canvas,
+  span,
+  img {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-user-drag: none;
+  }
+
+  button {
+    touch-action: none;
+  }
+}
+
+.material-symbols-rounded {
+  font-family: "Material Symbols Rounded";
+  font-weight: 500;
+  font-style: normal;
+  line-height: 1;
+  letter-spacing: normal;
+  text-transform: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  word-wrap: normal;
+  direction: ltr;
+  -webkit-font-smoothing: antialiased;
+  font-variation-settings: "FILL" 0, "wght" 500, "GRAD" 0, "opsz" 24;
+  pointer-events: none;
+}
+
+.material-symbols-rounded.amc-icon-filled {
+  font-variation-settings: "FILL" 1, "wght" 500, "GRAD" 0, "opsz" 24;
+}
+
+@keyframes amcViewEnter {
+  from {
+    opacity: 0;
+    transform: scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes amcDrawerReveal {
+  from {
+    opacity: 0;
+    transform: scale(0.9);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes amcNudge {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  25% {
+    transform: translateX(-3px);
+  }
+  60% {
+    transform: translateX(3px);
+  }
+}
+
+.amc-view-enter {
+  animation: amcViewEnter 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.amc-drawer-reveal {
+  animation: amcDrawerReveal 160ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.amc-nudge {
+  animation: amcNudge 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.amc-console-bezel {
+  background: linear-gradient(180deg, #dde6f0 0%, #cdd8e6 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    inset 0 -1px 0 rgba(100, 116, 139, 0.22),
+    0 24px 52px -22px rgba(15, 23, 42, 0.24),
+    0 4px 14px -4px rgba(15, 23, 42, 0.08);
+}
+
+.amc-ceramic-shell {
+  background: linear-gradient(180deg, #ffffff 0%, #f4f7fb 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95);
+}
+
+.amc-control-deck {
+  background: linear-gradient(180deg, #ecf1f7 0%, #dfe7f1 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.88),
+    inset 0 -1px 0 rgba(148, 163, 184, 0.35);
+}
+
+.amc-screen-well {
+  box-shadow:
+    inset 0 1px 3px rgba(15, 23, 42, 0.14),
+    0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+.amc-cartridge-tile {
+  background: linear-gradient(180deg, #ffffff 0%, #f1f5fa 100%);
+  box-shadow:
+    0 3px 0 #cbd5e1,
+    0 6px 14px -6px rgba(15, 23, 42, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+}
+
+.amc-cartridge-tile:active {
+  box-shadow:
+    0 1px 0 #cbd5e1,
+    0 2px 6px -2px rgba(15, 23, 42, 0.12);
+}
+
+.amc-keycap {
+  background: linear-gradient(180deg, #ffffff 0%, #f1f5f9 100%);
+  box-shadow:
+    0 3px 0 #cbd5e1,
+    0 5px 12px -4px rgba(15, 23, 42, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+}
+
+.amc-keycap-accent {
+  background: linear-gradient(180deg, #3b82f6 0%, #2563eb 100%);
+  box-shadow:
+    0 3px 0 #1d4ed8,
+    0 6px 14px -4px rgba(37, 99, 235, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.38);
+}
+
+.amc-key-press {
+  transition:
+    transform 85ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 85ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 85ms ease;
+}
+
+.amc-key-press:active,
+.amc-key-active {
+  transform: translateY(2px) scale(0.96);
+}
+
+.amc-keycap.amc-key-active,
+.amc-keycap:active {
+  box-shadow:
+    0 1px 0 #cbd5e1,
+    0 2px 5px -2px rgba(15, 23, 42, 0.14);
+}
+
+.amc-keycap-accent.amc-key-active,
+.amc-keycap-accent:active {
+  box-shadow:
+    0 1px 0 #1d4ed8,
+    0 2px 6px -2px rgba(37, 99, 235, 0.38);
+}
+
+.amc-dashed-edit {
+  background-image: url("data:image/svg+xml,%3csvg width='100%25' height='100%25' xmlns='http://www.w3.org/2000/svg'%3e%3crect width='100%25' height='100%25' fill='none' rx='22' ry='22' stroke='%232563EBCC' stroke-width='2.5' stroke-dasharray='7%2c 6' stroke-dashoffset='0' stroke-linecap='square'/%3e%3c/svg%3e");
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .amc-view-enter,
+  .amc-drawer-reveal,
+  .amc-nudge {
+    animation: none;
+  }
+}

@@ -1,0 +1,186 @@
+import type { FC } from 'react';
+import { amcAudio } from '../../core/audioSynth';
+import type { AmcGameDefinition, AmcGameEngine, AmcInputState } from '../../types/amc';
+import { createMarioWorld, stepMarioWorld, type MarioSoundEvent } from './physics';
+import { renderMarioMainCanvas, renderMarioTopHud } from './spriteRenderer';
+import type { HeroPowerState, MarioWorldState } from './types';
+
+const SuperJumpIcon: FC<{ className?: string }> = ({ className = 'w-12 h-12' }) => (
+  <svg
+    viewBox="0 0 64 64"
+    fill="none"
+    className={`pointer-events-none ${className}`}
+    aria-hidden="true"
+  >
+    <rect x="14" y="14" width="36" height="28" rx="12" fill="currentColor" />
+    <rect x="20" y="21" width="24" height="12" rx="6" fill="#FFFFFF" />
+    <rect x="25" y="24" width="4.5" height="6" rx="2" fill="currentColor" />
+    <rect x="34.5" y="24" width="4.5" height="6" rx="2" fill="currentColor" />
+    <path
+      d="M16 47L32 39L48 47L44 52L32 46L20 52L16 47Z"
+      fill="currentColor"
+      opacity="0.86"
+    />
+  </svg>
+);
+
+function playMarioSound(event: MarioSoundEvent): void {
+  switch (event) {
+    case 'jump':
+      amcAudio.playTone(280, 110, 'square', 0.055, 620);
+      break;
+    case 'coin':
+      amcAudio.playTone(988, 65, 'square', 0.055, 1318);
+      break;
+    case 'bump':
+      amcAudio.playTone(150, 60, 'triangle', 0.065, 90);
+      break;
+    case 'break':
+      amcAudio.playTone(220, 85, 'sawtooth', 0.06, 75);
+      break;
+    case 'stomp':
+      amcAudio.playTone(340, 80, 'square', 0.06, 170);
+      break;
+    case 'kick':
+      amcAudio.playTone(460, 75, 'triangle', 0.06, 210);
+      break;
+    case 'powerup':
+      amcAudio.playTone(440, 170, 'triangle', 0.07, 880);
+      break;
+    case 'fireball':
+      amcAudio.playTone(680, 55, 'sawtooth', 0.045, 290);
+      break;
+    case 'hurt':
+      amcAudio.playTone(320, 140, 'sawtooth', 0.07, 110);
+      break;
+    case 'die':
+      amcAudio.playTone(390, 260, 'square', 0.07, 130);
+      break;
+    case 'flagpole':
+      amcAudio.playTone(523, 240, 'triangle', 0.075, 1046);
+      break;
+    case '1up':
+      amcAudio.playTone(660, 190, 'square', 0.065, 1320);
+      break;
+  }
+}
+
+const FIXED_DT = 1 / 60;
+
+function createSuperJumpEngine(saved?: Record<string, unknown>): AmcGameEngine {
+  let world: MarioWorldState = createMarioWorld(0);
+  let accumulator = 0;
+
+  const deserialize = (state: Record<string, unknown>): boolean => {
+    if (typeof state.score !== 'number' || typeof state.stageIndex !== 'number') {
+      return false;
+    }
+    const power: HeroPowerState =
+      state.power === 'big' || state.power === 'fire' ? state.power : 'small';
+    world = createMarioWorld(Math.max(0, Math.floor(state.stageIndex)), {
+      score: Math.max(0, Math.floor(state.score)),
+      highScore:
+        typeof state.highScore === 'number'
+          ? Math.max(0, Math.floor(state.highScore))
+          : Math.max(0, Math.floor(state.score)),
+      coins: typeof state.coins === 'number' ? Math.max(0, Math.floor(state.coins)) : 0,
+      lives: typeof state.lives === 'number' ? Math.max(1, Math.min(9, Math.floor(state.lives))) : 3,
+      power,
+    });
+    accumulator = 0;
+    return true;
+  };
+
+  const reset = (): void => {
+    world = createMarioWorld(0, {
+      score: 0,
+      highScore: world.highScore,
+      coins: 0,
+      lives: 3,
+      power: 'small',
+    });
+    accumulator = 0;
+  };
+
+  if (saved) {
+    deserialize(saved);
+  }
+
+  return {
+    update(dt: number, input: AmcInputState) {
+      accumulator = Math.min(accumulator + dt, FIXED_DT * 4);
+      let firstStep = true;
+      const emptyJustPressed = {
+        up: false,
+        down: false,
+        left: false,
+        right: false,
+        a: false,
+        b: false,
+        select: false,
+        start: false,
+        rotateCw: false,
+        rotateCcw: false,
+        action: false,
+        leftAction: false,
+        rightAction: false,
+      };
+      while (accumulator >= FIXED_DT) {
+        stepMarioWorld(
+          world,
+          FIXED_DT,
+          firstStep ? input : { held: input.held, justPressed: emptyJustPressed },
+          playMarioSound
+        );
+        firstStep = false;
+        accumulator -= FIXED_DT;
+      }
+    },
+
+    renderMain(ctx: CanvasRenderingContext2D, width: number, height: number) {
+      renderMarioMainCanvas(ctx, world, width, height);
+    },
+
+    renderTopHud(ctx: CanvasRenderingContext2D, width: number, height: number) {
+      renderMarioTopHud(ctx, world, width, height);
+    },
+
+    serialize() {
+      return {
+        stageIndex: world.stageIndex,
+        score: world.score,
+        highScore: world.highScore,
+        coins: world.coins,
+        lives: world.lives,
+        power: world.hero.power,
+      };
+    },
+
+    deserialize,
+    reset,
+
+    getStatus() {
+      return {
+        score: world.score,
+        state:
+          world.phase === 'gameover'
+            ? 'gameover'
+            : world.phase === 'paused'
+              ? 'paused'
+              : 'playing',
+      };
+    },
+  };
+}
+
+const superJumpGame: AmcGameDefinition = {
+  id: 'super-jump',
+  title: 'Aero Dash',
+  order: 7,
+  consoleModel: 'platformer-deck',
+  playerModes: [1],
+  Icon: SuperJumpIcon,
+  createEngine: ({ savedState }) => createSuperJumpEngine(savedState),
+};
+
+export default superJumpGame;
