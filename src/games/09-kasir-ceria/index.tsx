@@ -32,7 +32,7 @@ const cashierGame: AmcGameDefinition = {
     };
   },
   DeckView: props => (
-    <Suspense fallback={props.renderModules(<span role="status">Membuka toko…</span>, null)}>
+    <Suspense fallback={props.renderModules({ screen: <span role="status">Memuat…</span>, controls: null })}>
       <CashierView {...props} />
     </Suspense>
   ),

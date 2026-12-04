@@ -68,12 +68,20 @@ export type AmcTouchViewProps = {
   bridgeRef: MutableRefObject<AmcTouchBridge | null>;
 };
 
+export type AmcDeckModules = {
+  screen: ReactNode;
+  controls: ReactNode;
+  status?: ReactNode;
+  details?: ReactNode;
+  compactControls?: boolean;
+};
+
 export type AmcDeckViewProps = {
   initialSavedState?: Record<string, unknown>;
   bridgeRef: MutableRefObject<AmcTouchBridge | null>;
   paused: boolean;
   mirrored: boolean;
-  renderModules: (screen: ReactNode, controls: ReactNode) => ReactNode;
+  renderModules: (modules: AmcDeckModules) => ReactNode;
 };
 
 export type AmcGameEngineConfig = {

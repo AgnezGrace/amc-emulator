@@ -13,6 +13,7 @@ import {
   ALL_AMC_BUTTONS,
   createEmptyButtonRecord,
   type AmcButtonId,
+  type AmcDeckModules,
   type AmcGameDefinition,
   type AmcGameEngine,
   type AmcTouchBridge,
@@ -1261,7 +1262,14 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
       );
     }
 
-    const renderModules = (screen: ReactNode, controls: ReactNode) => (
+    const DeckView = game.DeckView;
+    const navigation = (
+      <>
+        {settingsElement('up', DeckView ? 'light-canvas' : 'dark-deck', !DeckView)}
+        {renderHomeButton('w-10 h-10', !DeckView)}
+      </>
+    );
+    const renderModules = ({ screen, controls, status, details, compactControls }: AmcDeckModules) => (
       <div
         ref={shellRef}
         className="amc-ceramic-shell w-full h-full rounded-[29px] border border-[#CBD5E1] p-[7px] flex flex-col overflow-hidden gap-2.5"
@@ -1269,34 +1277,34 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
         data-orientation="portrait"
         data-shell-transition={shellTransition}
       >
+        {status}
         <div className="amc-module-primary amc-screen-well flex-1 min-h-[140px] rounded-[22px] border-[2.5px] border-[#CBD5E1] bg-white overflow-hidden relative">
           {screen}
           {renderExitVeil()}
         </div>
-
+        {details}
         {renderSeamHandle('deck')}
 
         <div
           ref={controlDeckRef}
           data-testid="amc-control-deck"
+          data-compact={compactControls && !editMode ? 'true' : undefined}
           onPointerDown={handleDeckBackgroundPointerDown}
-          style={{ height: `${deckHeightPercent}%` }}
-          className={`amc-module-slot amc-control-deck ${game.DeckView ? 'min-h-[196px]' : 'min-h-[164px]'} py-2.5 border shrink-0 rounded-[23px] relative flex flex-col justify-between gap-1.5 px-4 overflow-hidden ${deckEditBorderClass} ${
+          style={{ height: DeckView ? `calc(${deckHeightPercent}% - 50px)` : `${deckHeightPercent}%` }}
+          className={`amc-module-slot amc-control-deck min-h-[164px] py-2.5 border shrink-0 rounded-[23px] relative flex flex-col justify-between gap-1.5 px-4 overflow-hidden ${deckEditBorderClass} ${
             isCollapsed ? 'opacity-0 translate-y-3 pointer-events-none' : 'opacity-100 translate-y-0'
           }`}
         >
           <div className="flex-1 min-h-0 w-full flex items-center justify-center">
-            {controls}
+            {DeckView && (!compactControls || editMode)
+              ? renderEditableCluster('leftCluster', controls, 'w-full max-w-[340px] h-full max-h-[178px]')
+              : controls}
           </div>
-
-          <div className="h-10 shrink-0 flex items-center justify-between z-20">
-            {settingsElement('up', 'dark-deck', true)}
-            {renderHomeButton('w-10 h-10', true)}
-          </div>
+          {!DeckView && <div className="h-10 shrink-0 flex items-center justify-between z-20">{navigation}</div>}
         </div>
+        {DeckView && <nav className="amc-module-slot amc-system-nav" aria-label="Navigasi konsol">{navigation}</nav>}
       </div>
     );
-    const DeckView = game.DeckView;
     if (DeckView) {
       return (
         <DeckView
@@ -1304,15 +1312,13 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
           bridgeRef={viewBridgeRef}
           paused={editMode || isExiting}
           mirrored={activeLayout.mirrored}
-          renderModules={(screen, controls) => renderModules(screen,
-            renderEditableCluster('leftCluster', controls, 'w-full max-w-[340px] h-full max-h-[178px]')
-          )}
+          renderModules={renderModules}
         />
       );
     }
 
-    return renderModules(
-      <canvas
+    return renderModules({
+      screen: <canvas
         ref={mainCanvasRef}
         onPointerDown={handleCanvasPointerDown}
         onPointerMove={handleCanvasPointerMove}
@@ -1320,7 +1326,7 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
         className="w-full h-full block touch-none"
         data-testid="amc-main-canvas"
       />,
-      <>
+      controls: <>
         {model === 'dpad-only' &&
           renderEditableCluster(
             'leftCluster',
@@ -1439,8 +1445,8 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
             )}
           </div>
         )}
-      </>
-    );
+      </>,
+    });
   };
 
   return (
