@@ -5,6 +5,7 @@ import type {
   DifficultyProfile,
   FloatingScore,
   GridPoint,
+  PreyAiTier,
   PreySpecies,
   SerpentParticle,
   SerpentSoundEvent,
@@ -13,15 +14,15 @@ import type {
 
 export { decidePreyMove };
 
-export const GRID_SIZE = 16;
-export const GRID_COLS = 16;
-export const GRID_ROWS = 21;
+export const GRID_SIZE = 20;
+export const GRID_COLS = 20;
+export const GRID_ROWS = 26;
 export const MIN_SERPENT_LENGTH = 3;
-export const BOOST_DURATION_SEC = 1.65;
-export const BOOST_MAX_DURATION_SEC = 3.3;
-export const BOOST_SPEED_MULTIPLIER = 0.56;
+export const LUNGE_DISTANCE = 3;
+export const LUNGE_FLASH_SEC = 0.28;
+export const LUNGE_COOLDOWN_SEC = 0.3;
 
-const PARTICLE_POOL_SIZE = 96;
+const PARTICLE_POOL_SIZE = 112;
 const FLOATING_SCORE_POOL_SIZE = 12;
 
 export function stepSerpent(
@@ -57,19 +58,31 @@ export function computeDifficultyProfile(
   elapsedSec: number,
   eatenCount: number
 ): DifficultyProfile {
-  const eatFactor = 1 - Math.exp(-Math.max(0, eatenCount) / 14);
-  const timeFactor = 1 - Math.exp(-Math.max(0, elapsedSec) / 95);
-  const intensity = Math.max(0, Math.min(1, eatFactor * 0.76 + timeFactor * 0.24));
+  const eatFactor = 1 - Math.exp(-Math.max(0, eatenCount) / 13.5);
+  const timeFactor = 1 - Math.exp(-Math.max(0, elapsedSec) / 92);
+  const intensity = Math.max(0, Math.min(1, eatFactor * 0.78 + timeFactor * 0.22));
 
-  const stepInterval = Number((0.184 - intensity * 0.09).toFixed(4));
-  const senseRadius = Number((2.6 + intensity * 4.1).toFixed(2));
-  const fleeIntervalSteps = intensity < 0.22 ? 4 : intensity < 0.58 ? 3 : 2;
-  const smartness = Number((0.36 + intensity * 0.62).toFixed(2));
+  const aiTier: PreyAiTier =
+    eatenCount >= 18 || intensity >= 0.8
+      ? 4
+      : eatenCount >= 12 || intensity >= 0.6
+        ? 3
+        : eatenCount >= 7 || intensity >= 0.38
+          ? 2
+          : eatenCount >= 3 || intensity >= 0.18
+            ? 1
+            : 0;
+
+  const stepInterval = Number((0.168 - intensity * 0.076).toFixed(4));
+  const senseRadius = Number((3.2 + intensity * 5.8).toFixed(2));
+  const fleeIntervalSteps = aiTier === 0 ? 4 : aiTier <= 2 ? 3 : aiTier === 3 ? 2 : 1;
+  const smartness = Number((0.26 + intensity * 0.72).toFixed(2));
   const maxRocks = eatenCount < 5 ? 0 : Math.min(6, Math.floor((eatenCount - 2) / 4));
-  const rarePreyChance = Number((0.12 + intensity * 0.32).toFixed(2));
+  const rarePreyChance = Number((0.12 + intensity * 0.34).toFixed(2));
 
   return {
     intensity,
+    aiTier,
     stepInterval,
     senseRadius,
     fleeIntervalSteps,
@@ -119,7 +132,7 @@ function createParticlePool(): SerpentParticle[] {
       life: 0,
       maxLife: 0.3,
       size: 2,
-      color: '#6EE7B7',
+      color: '#E13660',
     });
   }
   return pool;
@@ -305,6 +318,69 @@ function trySproutRock(world: SerpentWorldState, profile: DifficultyProfile): bo
   return true;
 }
 
+function handlePreyCaptured(
+  world: SerpentWorldState,
+  lungeBonus: boolean,
+  onSound?: (event: SerpentSoundEvent) => void
+): void {
+  const catchX = world.prey.x;
+  const catchY = world.prey.y;
+  const caughtSpecies = world.prey.species;
+  world.eatenCount += 1;
+  world.streak = world.streakTimer > 0 ? Math.min(4, world.streak + 1) : 1;
+  world.streakTimer = 4.6;
+  const basePoints = lungeBonus ? Math.round(world.prey.points * 1.5) : world.prey.points;
+  const gained = basePoints * world.streak;
+  world.score += gained;
+  world.highScore = Math.max(world.highScore, world.score);
+  world.digestPulse = 0;
+  world.hitstopTimer = lungeBonus ? 0.052 : caughtSpecies === 'firefly' ? 0.048 : 0.032;
+  world.shakeTrauma = Math.min(
+    1,
+    world.shakeTrauma + (lungeBonus ? 0.38 : caughtSpecies === 'firefly' ? 0.35 : 0.16)
+  );
+
+  const burstColors = lungeBonus
+    ? ['#E13660', '#F45C7F', '#F8FAFC', '#C8204B']
+    : caughtSpecies === 'firefly'
+      ? ['#38BDF8', '#E2E8F0', '#FFFFFF', '#2DD4BF']
+      : caughtSpecies === 'frog'
+        ? ['#4ADE80', '#38BDF8', '#ECFDF5']
+        : ['#E2E8F0', '#FDA4AF', '#FFFFFF'];
+
+  emitParticles(
+    world,
+    catchX,
+    catchY,
+    lungeBonus ? 22 : caughtSpecies === 'firefly' ? 20 : 14,
+    burstColors,
+    1.5,
+    4.8,
+    1.8,
+    3.9
+  );
+  const label = lungeBonus
+    ? `⚡ +${gained}`
+    : world.streak > 1
+      ? `+${gained} ×${world.streak}`
+      : `+${gained}`;
+  emitFloatingScore(
+    world,
+    catchX,
+    catchY,
+    label,
+    lungeBonus ? '#FDA4AF' : caughtSpecies === 'firefly' ? '#BAE6FD' : '#F8FAFC'
+  );
+
+  onSound?.(lungeBonus || caughtSpecies !== 'mouse' ? 'eatRare' : 'eat');
+
+  const nextProfile = computeDifficultyProfile(world.elapsedTime, world.eatenCount);
+  spawnPrey(world);
+  if (world.eatenCount >= 5 && world.eatenCount % 4 === 1) {
+    trySproutRock(world, nextProfile);
+  }
+}
+
 export function activateLightningBoost(
   world: SerpentWorldState,
   onSound?: (event: SerpentSoundEvent) => void
@@ -318,37 +394,123 @@ export function activateLightningBoost(
     return false;
   }
 
-  const shedTail = world.segments.pop()!;
-  while (world.prevSegments.length > world.segments.length) {
-    world.prevSegments.pop();
+  const activeDir = world.dirQueue.length > 0 ? world.dirQueue[0] : world.dir;
+  const shortened = world.segments.slice(0, -1);
+
+  const firstProbe = stepSerpent(
+    shortened,
+    activeDir,
+    { x: world.prey.x, y: world.prey.y },
+    world.gridCols,
+    world.gridRows
+  );
+  const firstHead = {
+    x: shortened[0].x + activeDir.x,
+    y: shortened[0].y + activeDir.y,
+  };
+  const firstHitsRock = world.rocks.some(
+    (r) => r.solid && r.x === firstHead.x && r.y === firstHead.y
+  );
+
+  if (firstProbe.collided || firstHitsRock) {
+    world.boostDeniedFlash = 0.45;
+    onSound?.('boostDenied');
+    return false;
   }
 
-  world.boostTimer = Math.min(BOOST_MAX_DURATION_SEC, world.boostTimer + BOOST_DURATION_SEC);
-  world.boostDurationMax = Math.max(world.boostTimer, BOOST_DURATION_SEC);
-  world.boostCooldown = 0.22;
-  world.shakeTrauma = Math.min(1, world.shakeTrauma + 0.14);
+  if (world.dirQueue.length > 0) {
+    world.dir = world.dirQueue.shift()!;
+  }
+
+  const lungeFrom: GridPoint = { ...world.segments[0] };
+  const shedTail = world.segments[world.segments.length - 1];
+
+  let currentSegments = shortened.map((p) => ({ ...p }));
+  let atePrey = false;
+  let stepsTaken = 0;
+
+  for (let step = 0; step < LUNGE_DISTANCE; step += 1) {
+    const nextHead = {
+      x: currentSegments[0].x + world.dir.x,
+      y: currentSegments[0].y + world.dir.y,
+    };
+    const hitsRock = world.rocks.some(
+      (r) => r.solid && r.x === nextHead.x && r.y === nextHead.y
+    );
+    if (hitsRock) {
+      break;
+    }
+    const res = stepSerpent(
+      currentSegments,
+      world.dir,
+      { x: world.prey.x, y: world.prey.y },
+      world.gridCols,
+      world.gridRows
+    );
+    if (res.collided) {
+      break;
+    }
+
+    currentSegments = res.segments;
+    stepsTaken += 1;
+
+    emitParticles(
+      world,
+      nextHead.x,
+      nextHead.y,
+      4,
+      ['#E13660', '#F45C7F', '#E2E8F0'],
+      0.8,
+      2.6,
+      1.3,
+      2.6
+    );
+
+    if (res.ate) {
+      atePrey = true;
+      break;
+    }
+  }
+
+  world.segments = currentSegments;
+  world.prevSegments = currentSegments.map((p) => ({ ...p }));
+  world.moveTimer = 0;
+  world.moveProgress = 1;
+  world.lungeFrom = lungeFrom;
+  world.lungeTo = { ...world.segments[0] };
+  world.lungeSteps = stepsTaken;
+  world.lungeFlashTimer = LUNGE_FLASH_SEC;
+  world.boostTimer = LUNGE_FLASH_SEC;
+  world.boostDurationMax = LUNGE_FLASH_SEC;
+  world.boostCooldown = LUNGE_COOLDOWN_SEC;
+  world.shakeTrauma = Math.min(1, world.shakeTrauma + 0.24);
 
   emitParticles(
     world,
     shedTail.x,
     shedTail.y,
     14,
-    ['#38BDF8', '#7DD3FC', '#E0F2FE', '#22C55E', '#86EFAC'],
+    ['#E13660', '#C8204B', '#7F1130', '#E2E8F0'],
     1.2,
     3.9,
-    1.6,
-    3.4
+    1.5,
+    3.2
   );
-  emitFloatingScore(world, shedTail.x, shedTail.y, '-1 ⚡', '#7DD3FC');
+  emitFloatingScore(world, shedTail.x, shedTail.y, '-1 ⚡', '#F45C7F');
   onSound?.('boost');
+
+  if (atePrey) {
+    handlePreyCaptured(world, true, onSound);
+  }
+
   return true;
 }
 
 export function createSerpentWorld(highScore = 0, seed = 4219): SerpentWorldState {
   const startSegments: GridPoint[] = [
-    { x: 6, y: 10 },
-    { x: 5, y: 10 },
-    { x: 4, y: 10 },
+    { x: 7, y: 13 },
+    { x: 6, y: 13 },
+    { x: 5, y: 13 },
   ];
   const world: SerpentWorldState = {
     gridSize: GRID_COLS,
@@ -361,10 +523,10 @@ export function createSerpentWorld(highScore = 0, seed = 4219): SerpentWorldStat
     moveTimer: 0,
     moveProgress: 1,
     prey: {
-      x: 11,
-      y: 10,
-      prevX: 11,
-      prevY: 10,
+      x: 13,
+      y: 13,
+      prevX: 13,
+      prevY: 13,
       moveProgress: 1,
       species: 'mouse',
       facingX: -1,
@@ -384,9 +546,14 @@ export function createSerpentWorld(highScore = 0, seed = 4219): SerpentWorldStat
     digestPulse: -1,
     tonguePhase: 0,
     boostTimer: 0,
-    boostDurationMax: BOOST_DURATION_SEC,
+    boostDurationMax: LUNGE_FLASH_SEC,
     boostCooldown: 0,
     boostDeniedFlash: 0,
+    lungeFlashTimer: 0,
+    lungeFrom: null,
+    lungeTo: null,
+    lungeSteps: 0,
+    panicHopCooldown: 0,
     hitstopTimer: 0,
     shakeTrauma: 0,
     gameOver: false,
@@ -395,7 +562,7 @@ export function createSerpentWorld(highScore = 0, seed = 4219): SerpentWorldStat
     floatingScores: createFloatingScorePool(),
     rngState: seed | 0,
   };
-  spawnPrey(world, { x: 11, y: 10 });
+  spawnPrey(world, { x: 13, y: 13 });
   return world;
 }
 
@@ -450,6 +617,14 @@ export function stepSerpentWorld(
   world.shakeTrauma = Math.max(0, world.shakeTrauma - clampedDt * 2.4);
   world.boostCooldown = Math.max(0, world.boostCooldown - clampedDt);
   world.boostDeniedFlash = Math.max(0, world.boostDeniedFlash - clampedDt);
+  if (world.lungeFlashTimer > 0) {
+    world.lungeFlashTimer = Math.max(0, world.lungeFlashTimer - clampedDt);
+    if (world.lungeFlashTimer === 0) {
+      world.lungeFrom = null;
+      world.lungeTo = null;
+      world.lungeSteps = 0;
+    }
+  }
 
   if (world.gameOver) {
     world.gameOverLock = Math.max(0, world.gameOverLock - clampedDt);
@@ -486,12 +661,12 @@ export function stepSerpentWorld(
     world.boostTimer = Math.max(0, world.boostTimer - clampedDt);
   }
 
-  const boosting = world.boostTimer > 0;
-  world.tonguePhase += clampedDt * (boosting ? 13 : world.prey.alerted ? 9.5 : 4.2);
+  const lunging = world.lungeFlashTimer > 0;
+  world.tonguePhase += clampedDt * (lunging ? 15 : world.prey.alerted ? 9.5 : 4.2);
   world.prey.hopPhase += clampedDt * (world.prey.alerted ? 12 : 5.5);
 
   if (world.prey.moveProgress < 1) {
-    world.prey.moveProgress = Math.min(1, world.prey.moveProgress + clampedDt * 7.5);
+    world.prey.moveProgress = Math.min(1, world.prey.moveProgress + clampedDt * 8.2);
   }
 
   if (world.digestPulse >= 0) {
@@ -539,9 +714,7 @@ export function stepSerpentWorld(
   }
 
   const profile = computeDifficultyProfile(world.elapsedTime, world.eatenCount);
-  const effectiveInterval = boosting
-    ? Math.max(0.056, profile.stepInterval * BOOST_SPEED_MULTIPLIER)
-    : profile.stepInterval;
+  const effectiveInterval = profile.stepInterval;
 
   world.moveTimer += clampedDt;
 
@@ -568,6 +741,7 @@ export function stepSerpentWorld(
     if (stepResult.collided || hitSolidRock) {
       world.gameOver = true;
       world.boostTimer = 0;
+      world.lungeFlashTimer = 0;
       world.gameOverLock = 0.32;
       world.shakeTrauma = 0.85;
       world.highScore = Math.max(world.highScore, world.score);
@@ -576,7 +750,7 @@ export function stepSerpentWorld(
         head.x,
         head.y,
         18,
-        ['#F43F5E', '#FB7185', '#FDE047', '#FFFFFF'],
+        ['#E13660', '#F45C7F', '#E2E8F0', '#FFFFFF'],
         1.4,
         4.6,
         2,
@@ -593,73 +767,12 @@ export function stepSerpentWorld(
     }
     world.segments = stepResult.segments;
 
-    if (boosting) {
-      const tail = world.segments[world.segments.length - 1];
-      emitParticles(
-        world,
-        tail.x,
-        tail.y,
-        3,
-        ['#38BDF8', '#7DD3FC', '#E0F2FE'],
-        0.5,
-        1.7,
-        1.2,
-        2.3
-      );
-    }
-
     if (stepResult.ate) {
-      const catchX = world.prey.x;
-      const catchY = world.prey.y;
-      const caughtSpecies = world.prey.species;
-      world.eatenCount += 1;
-      world.streak = world.streakTimer > 0 ? Math.min(4, world.streak + 1) : 1;
-      world.streakTimer = 4.6;
-      const gained = world.prey.points * world.streak;
-      world.score += gained;
-      world.highScore = Math.max(world.highScore, world.score);
-      world.digestPulse = 0;
-      world.hitstopTimer = caughtSpecies === 'firefly' ? 0.048 : 0.032;
-      world.shakeTrauma = Math.min(
-        1,
-        world.shakeTrauma + (caughtSpecies === 'firefly' ? 0.35 : 0.16)
-      );
-
-      const burstColors =
-        caughtSpecies === 'firefly'
-          ? ['#38BDF8', '#FDE047', '#FFFFFF', '#2DD4BF']
-          : caughtSpecies === 'frog'
-            ? ['#4ADE80', '#38BDF8', '#ECFDF5']
-            : ['#6EE7B7', '#FDE68A', '#FFFFFF'];
-
-      emitParticles(
-        world,
-        catchX,
-        catchY,
-        caughtSpecies === 'firefly' ? 20 : 14,
-        burstColors,
-        1.4,
-        4.4,
-        1.8,
-        3.8
-      );
-      emitFloatingScore(
-        world,
-        catchX,
-        catchY,
-        world.streak > 1 ? `+${gained} ×${world.streak}` : `+${gained}`,
-        caughtSpecies === 'firefly' ? '#FDE047' : '#ECFDF5'
-      );
-
-      onSound?.(caughtSpecies === 'mouse' ? 'eat' : 'eatRare');
-
-      const nextProfile = computeDifficultyProfile(world.elapsedTime, world.eatenCount);
-      spawnPrey(world);
-      if (world.eatenCount >= 5 && world.eatenCount % 4 === 1) {
-        trySproutRock(world, nextProfile);
-      }
+      handlePreyCaptured(world, false, onSound);
     } else {
       world.prey.fleeCooldown = Math.max(0, world.prey.fleeCooldown - 1);
+      world.panicHopCooldown = Math.max(0, world.panicHopCooldown - 1);
+      const canLunge = world.segments.length > MIN_SERPENT_LENGTH;
       const decision = decidePreyMove(
         world.prey,
         world.segments,
@@ -668,7 +781,8 @@ export function stepSerpentWorld(
         world.gridCols,
         profile,
         () => nextRandom(world),
-        world.gridRows
+        world.gridRows,
+        canLunge
       );
       world.prey.alerted = decision.alerted;
       world.prey.facingX = decision.facingX;
@@ -677,21 +791,46 @@ export function stepSerpentWorld(
       if (decision.moved) {
         const oldX = world.prey.x;
         const oldY = world.prey.y;
+        const useDoubleHop =
+          Boolean(decision.doubleStep) &&
+          decision.secondX !== undefined &&
+          decision.secondY !== undefined &&
+          world.panicHopCooldown === 0;
+
         world.prey.prevX = oldX;
         world.prey.prevY = oldY;
-        world.prey.x = decision.nextX;
-        world.prey.y = decision.nextY;
+        world.prey.x = useDoubleHop ? decision.secondX! : decision.nextX;
+        world.prey.y = useDoubleHop ? decision.secondY! : decision.nextY;
         world.prey.moveProgress = 0;
 
         const speciesCoolBonus = world.prey.species === 'firefly' ? -1 : 0;
-        world.prey.fleeCooldown = Math.max(2, profile.fleeIntervalSteps + speciesCoolBonus);
+        const minCadence = profile.aiTier >= 4 ? 1 : 2;
+        world.prey.fleeCooldown = Math.max(
+          minCadence,
+          profile.fleeIntervalSteps + speciesCoolBonus
+        );
+
+        if (useDoubleHop) {
+          world.panicHopCooldown = 5;
+          emitParticles(
+            world,
+            decision.nextX,
+            decision.nextY,
+            6,
+            ['#E2E8F0', '#38BDF8', '#A7F3D0'],
+            0.9,
+            2.4,
+            1.4,
+            2.8
+          );
+        }
 
         emitParticles(
           world,
           oldX,
           oldY,
           4,
-          world.prey.species === 'firefly' ? ['#38BDF8', '#FDE047'] : ['#A7F3D0', '#34D399'],
+          world.prey.species === 'firefly' ? ['#38BDF8', '#E2E8F0'] : ['#A7F3D0', '#34D399'],
           0.6,
           1.8,
           1.4,
@@ -709,6 +848,8 @@ export function stepSerpentWorld(
 
 export function serializeSerpentWorld(world: SerpentWorldState): Record<string, unknown> {
   return {
+    gridCols: world.gridCols,
+    gridRows: world.gridRows,
     segments: world.segments,
     dir: world.dir,
     score: world.score,
@@ -725,6 +866,22 @@ export function deserializeSerpentWorld(
   world: SerpentWorldState,
   state: Record<string, unknown>
 ): boolean {
+  const best =
+    typeof state.highScore === 'number'
+      ? Math.max(0, Math.round(state.highScore))
+      : typeof state.score === 'number'
+        ? Math.max(0, Math.round(state.score))
+        : 0;
+
+  if (
+    (typeof state.gridCols === 'number' && state.gridCols !== GRID_COLS) ||
+    (typeof state.gridRows === 'number' && state.gridRows !== GRID_ROWS)
+  ) {
+    const clean = createSerpentWorld(best, world.rngState);
+    Object.assign(world, clean);
+    return true;
+  }
+
   if (!Array.isArray(state.segments) || state.segments.length < 2) {
     return false;
   }
@@ -744,12 +901,6 @@ export function deserializeSerpentWorld(
     });
   }
 
-  const best =
-    typeof state.highScore === 'number'
-      ? Math.max(0, Math.round(state.highScore))
-      : typeof state.score === 'number'
-        ? Math.max(0, Math.round(state.score))
-        : 0;
   const fresh = createSerpentWorld(best, world.rngState);
   fresh.segments = parsed;
   fresh.prevSegments = parsed.map((p) => ({ ...p }));

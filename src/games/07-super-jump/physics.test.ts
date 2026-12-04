@@ -43,7 +43,7 @@ test('Hero accelerates faster when sprinting with B and supports variable jump h
   assert.ok(fullMinY < shortMinY - 12);
 });
 
-test('Bumping question blocks awards coins and spawns Super Mushroom power-up', () => {
+test('Bumping question blocks awards crystals and keeps hero small without growth transformation', () => {
   const world = createMarioWorld(0);
   world.hero.x = 10 * TILE_SIZE + 2;
   world.hero.y = 10 * TILE_SIZE + 2;
@@ -66,11 +66,13 @@ test('Bumping question blocks awards coins and spawns Super Mushroom power-up', 
     stepMarioWorld(world, 1 / 60, makeInput(), noopSound);
   }
   assert.equal(world.tiles[9][15], TileType.UsedBlock);
-  assert.equal(world.powerUps.length, 1);
-  assert.equal(world.powerUps[0].kind, 'mushroom');
+  assert.equal(world.powerUps.length, 0);
+  assert.equal(world.hero.power, 'small');
+  assert.equal(world.hero.h, 14);
+  assert.equal(world.coins, 2);
 });
 
-test('Stomping Goomba defeats it and taking damage as Big shrinks instead of dying', () => {
+test('Stomping enemy defeats it and hero stays permanently small on respawn and hazard hit', () => {
   const world = createMarioWorld(0);
   const goomba = world.enemies.find((e) => e.kind === 'goomba');
   assert.ok(goomba);
@@ -85,24 +87,24 @@ test('Stomping Goomba defeats it and taking damage as Big shrinks instead of dyi
   assert.equal(goomba.alive, false);
   assert.ok(world.hero.vy < 0);
 
-  const bigWorld = createMarioWorld(0, {
+  const smallWorld = createMarioWorld(0, {
     score: 0,
     highScore: 0,
     coins: 0,
     lives: 3,
     power: 'big',
   });
-  const enemy = bigWorld.enemies.find((e) => e.kind === 'goomba');
+  assert.equal(smallWorld.hero.power, 'small');
+  assert.equal(smallWorld.hero.h, 14);
+  const enemy = smallWorld.enemies.find((e) => e.kind === 'goomba');
   assert.ok(enemy);
-  bigWorld.hero.x = enemy.x - 4;
-  bigWorld.hero.y = enemy.y + enemy.h - bigWorld.hero.h;
-  bigWorld.hero.vy = 0;
-  bigWorld.hero.grounded = true;
+  smallWorld.hero.x = enemy.x - 4;
+  smallWorld.hero.y = enemy.y + enemy.h - smallWorld.hero.h;
+  smallWorld.hero.vy = 0;
+  smallWorld.hero.grounded = true;
 
-  stepMarioWorld(bigWorld, 1 / 60, makeInput(), noopSound);
-  assert.equal(bigWorld.hero.power, 'small');
-  assert.ok(bigWorld.hero.invulnTimer > 1.5);
-  assert.equal(bigWorld.phase, 'playing');
+  stepMarioWorld(smallWorld, 1 / 60, makeInput(), noopSound);
+  assert.equal(smallWorld.phase, 'dying');
 });
 
 test('Reaching flagpole clears stage 1-1 and advances to stage 1-2', () => {

@@ -16,12 +16,14 @@ export { stepSerpent, type GridPoint };
 const SerpentIcon: FC<{ className?: string }> = ({ className = 'w-12 h-12' }) => (
   <svg viewBox="0 0 64 64" fill="none" className={`pointer-events-none ${className}`} aria-hidden="true">
     <path
-      d="M16 46H42C46.4 46 50 42.4 50 38C50 33.6 46.4 30 42 30H24C19.6 30 16 26.4 16 22C16 17.6 19.6 14 24 14H40"
+      d="M52 24C44 40 30 46 18 38C15 36 13 33 11 29"
       stroke="currentColor"
-      strokeWidth="8"
+      strokeWidth="8.5"
       strokeLinecap="round"
     />
-    <circle cx="49" cy="14" r="4.5" fill="currentColor" />
+    <path d="M12 22L24 25L20 35L11 31L7 25L12 22Z" fill="currentColor" />
+    <circle cx="14.5" cy="25.5" r="1.6" fill="#FFFFFF" />
+    <circle cx="13.5" cy="29.5" r="1.6" fill="#FFFFFF" />
   </svg>
 );
 
@@ -47,8 +49,8 @@ function playSerpentSound(event: SerpentSoundEvent, streak: number): void {
       amcAudio.playTone(135, 70, 'triangle', 0.04, 95);
       break;
     case 'boost':
-      amcAudio.playTone(360, 120, 'sawtooth', 0.055, 880);
-      amcAudio.playTone(720, 90, 'sine', 0.04, 1240);
+      amcAudio.playTone(420, 85, 'sawtooth', 0.065, 980);
+      amcAudio.playTone(840, 75, 'triangle', 0.045, 1360);
       break;
     case 'boostDenied':
       amcAudio.playTone(170, 75, 'triangle', 0.04, 120);
@@ -106,7 +108,7 @@ const serpentGridGame: AmcGameDefinition = {
   order: 3,
   consoleModel: 'dpad-action',
   actionIcon: 'bolt',
-  actionLabel: 'Speed Boost',
+  actionLabel: 'Lunge Strike',
   playerModes: [1],
   Icon: SerpentIcon,
   createEngine: ({ savedState }) => createSerpentEngine(savedState),

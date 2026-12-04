@@ -7,7 +7,6 @@ import {
   type HeroPowerState,
   type MarioWorldState,
   type Particle,
-  type PowerUpKind,
 } from './types';
 
 export const MARIO_PHYSICS = {
@@ -77,8 +76,8 @@ export function getTileAt(world: MarioWorldState, col: number, row: number): num
   return world.tiles[row][col];
 }
 
-function heroHeightForPower(power: HeroPowerState): number {
-  return power === 'small' ? 14 : 26;
+function heroHeightForPower(_power: HeroPowerState): number {
+  return 14;
 }
 
 function createParticlePool(capacity: number): Particle[] {
@@ -177,7 +176,7 @@ export function createMarioWorld(
   const blueprint = MARIO_LEVELS[stageIndex % MARIO_LEVELS.length];
   const loopNum = Math.floor(stageIndex / MARIO_LEVELS.length) + 1;
   const subStage = (stageIndex % MARIO_LEVELS.length) + 1;
-  const power: HeroPowerState = carry?.power ?? 'small';
+  const power: HeroPowerState = 'small';
   const heroH = heroHeightForPower(power);
   const spawnX = blueprint.spawnCol * TILE_SIZE + 2;
   const spawnY = (blueprint.spawnRow + 1) * TILE_SIZE - heroH;
@@ -357,20 +356,22 @@ function hitBlockFromBelow(
   if (tile === TileType.QuestionPower) {
     world.tiles[row][col] = TileType.UsedBlock;
     world.bumpingTiles.push({ col, row, offsetY: -5, timer: 0.14 });
-    const kind: PowerUpKind = world.hero.power === 'small' ? 'mushroom' : 'fireflower';
-    world.powerUps.push({
-      id: world.nextEntityId,
-      kind,
-      x: bx + 1,
-      y: by - 2,
-      vx: kind === 'mushroom' ? 54 : 0,
-      vy: 0,
-      emergeY: by - 14,
-      emerging: true,
-      active: true,
-    });
-    world.nextEntityId += 1;
-    emitSound('powerup');
+    addCoin(world, emitSound);
+    addScore(world, 300, bx + 8, by - 4);
+    for (let i = 0; i < 8; i += 1) {
+      const ang = (Math.PI * 2 * i) / 8;
+      spawnParticle(
+        world,
+        bx + 8,
+        by - 4,
+        Math.cos(ang) * 60,
+        Math.sin(ang) * 60 - 24,
+        2.6,
+        '#38BDF8',
+        0.38,
+        180
+      );
+    }
     return;
   }
 
@@ -409,18 +410,6 @@ function hitBlockFromBelow(
 function triggerHeroHurt(world: MarioWorldState, emitSound: SoundHandler): void {
   const hero = world.hero;
   if (hero.invulnTimer > 0) return;
-
-  if (hero.power !== 'small') {
-    const oldBottom = hero.y + hero.h;
-    hero.power = 'small';
-    hero.h = heroHeightForPower('small');
-    hero.y = oldBottom - hero.h;
-    hero.invulnTimer = 2.0;
-    world.hitstop = 0.055;
-    world.shake = 0.25;
-    emitSound('hurt');
-    return;
-  }
 
   triggerHeroDeath(world, emitSound);
 }
@@ -613,32 +602,22 @@ function updatePowerUps(world: MarioWorldState, dt: number, emitSound: SoundHand
 
     if (rectsOverlap(hero.x, hero.y, hero.w, hero.h, item.x, item.y, 14, 14)) {
       item.active = false;
-      const oldBottom = hero.y + hero.h;
-      if (item.kind === 'mushroom') {
-        if (hero.power === 'small') {
-          hero.power = 'big';
-          hero.h = heroHeightForPower('big');
-          hero.y = oldBottom - hero.h;
-        }
-      } else {
-        hero.power = 'fire';
-        hero.h = heroHeightForPower('fire');
-        hero.y = oldBottom - hero.h;
-      }
-      addScore(world, 1000, item.x + 7, item.y);
-      emitSound('powerup');
-      for (let k = 0; k < 10; k += 1) {
-        const ang = (Math.PI * 2 * k) / 10;
+      hero.power = 'small';
+      hero.h = 14;
+      addScore(world, 500, item.x + 7, item.y);
+      emitSound('coin');
+      for (let k = 0; k < 8; k += 1) {
+        const ang = (Math.PI * 2 * k) / 8;
         spawnParticle(
           world,
           hero.x + hero.w * 0.5,
           hero.y + hero.h * 0.5,
-          Math.cos(ang) * 70,
-          Math.sin(ang) * 70,
-          3,
-          item.kind === 'fireflower' ? '#38BDF8' : '#10B981',
-          0.4,
-          120
+          Math.cos(ang) * 65,
+          Math.sin(ang) * 65,
+          2.6,
+          '#38BDF8',
+          0.35,
+          140
         );
       }
     }

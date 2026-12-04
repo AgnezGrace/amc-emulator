@@ -5,6 +5,7 @@ import {
   GRID_COLS,
   GRID_ROWS,
   GRID_SIZE,
+  LUNGE_DISTANCE,
   MIN_SERPENT_LENGTH,
   activateLightningBoost,
   computeDifficultyProfile,
@@ -20,11 +21,16 @@ const IDLE_INPUT = {
   justPressed: createEmptyButtonRecord(),
 };
 
-test('stealth difficulty curve ramps smoothly and monotonically without abrupt jumps', () => {
+test('stealth difficulty curve ramps smoothly across evolving AI tiers without abrupt jumps', () => {
   const start = computeDifficultyProfile(0, 0);
   const early = computeDifficultyProfile(20, 4);
   const mid = computeDifficultyProfile(65, 12);
-  const late = computeDifficultyProfile(180, 32);
+  const late = computeDifficultyProfile(180, 24);
+
+  assert.equal(start.aiTier, 0);
+  assert.equal(early.aiTier, 1);
+  assert.equal(mid.aiTier, 3);
+  assert.equal(late.aiTier, 4);
 
   assert.ok(start.stepInterval > early.stepInterval);
   assert.ok(early.stepInterval > mid.stepInterval);
@@ -37,18 +43,20 @@ test('stealth difficulty curve ramps smoothly and monotonically without abrupt j
 
   assert.ok(start.smartness < mid.smartness);
   assert.ok(mid.smartness < late.smartness);
+  assert.ok(start.fleeIntervalSteps > late.fleeIntervalSteps);
 
   assert.equal(start.maxRocks, 0);
   assert.ok(mid.maxRocks >= 2);
   assert.ok(late.maxRocks <= 6);
 });
 
-test('smart tactical prey AI escapes approaching serpent and avoids forward collision path', () => {
-  const profile = computeDifficultyProfile(90, 18);
+test('smart tactical prey AI escapes approaching serpent and sidesteps lunge corridor at high tiers', () => {
+  const profile = computeDifficultyProfile(110, 16);
   const segments = [
     { x: 6, y: 8 },
     { x: 5, y: 8 },
     { x: 4, y: 8 },
+    { x: 3, y: 8 },
   ];
   const prey = {
     x: 8,
@@ -72,15 +80,15 @@ test('smart tactical prey AI escapes approaching serpent and avoids forward coll
     [],
     GRID_SIZE,
     profile,
-    () => 0.5
+    () => 0.5,
+    GRID_SIZE,
+    true
   );
 
   assert.equal(decision.alerted, true);
   assert.equal(decision.moved, true);
-  const oldDist = Math.abs(prey.x - segments[0].x) + Math.abs(prey.y - segments[0].y);
-  const newDist = Math.abs(decision.nextX - segments[0].x) + Math.abs(decision.nextY - segments[0].y);
-  assert.ok(newDist >= oldDist);
   assert.notEqual(decision.nextX, 7);
+  assert.notEqual(decision.nextY, 8);
 });
 
 test('smart prey AI uses BFS territory analysis to avoid dead-end pocket traps', () => {
@@ -121,7 +129,8 @@ test('smart prey AI uses BFS territory analysis to avoid dead-end pocket traps',
     GRID_COLS,
     profile,
     () => 0.5,
-    GRID_ROWS
+    GRID_ROWS,
+    false
   );
 
   assert.equal(decision.moved, true);
@@ -129,7 +138,7 @@ test('smart prey AI uses BFS territory analysis to avoid dead-end pocket traps',
   assert.equal(decision.nextY, 7);
 });
 
-test('lightning boost sacrifices one tail segment for speed surge and guards minimum length', () => {
+test('lightning lunge instantly dashes forward up to 3 tiles, sacrifices one tail segment, and guards minimum length', () => {
   const world = createSerpentWorld(0, 2026);
   assert.equal(world.segments.length, MIN_SERPENT_LENGTH);
 
@@ -142,11 +151,15 @@ test('lightning boost sacrifices one tail segment for speed surge and guards min
   assert.equal(okAtMin, false);
   assert.equal(deniedCount, 1);
   assert.equal(world.segments.length, MIN_SERPENT_LENGTH);
-  assert.equal(world.boostTimer, 0);
+  assert.equal(world.lungeFlashTimer, 0);
 
-  world.segments.push({ x: 3, y: 10 }, { x: 2, y: 10 });
-  world.prevSegments.push({ x: 3, y: 10 }, { x: 2, y: 10 });
-  assert.equal(world.segments.length, 5);
+  world.segments.push({ x: 4, y: 13 }, { x: 3, y: 13 });
+  world.prevSegments.push({ x: 4, y: 13 }, { x: 3, y: 13 });
+  world.prey.x = 17;
+  world.prey.y = 2;
+  world.prey.prevX = 17;
+  world.prey.prevY = 2;
+  const startHeadX = world.segments[0].x;
 
   const actionInput = {
     held: { ...createEmptyButtonRecord(), action: true },
@@ -158,41 +171,61 @@ test('lightning boost sacrifices one tail segment for speed surge and guards min
 
   assert.equal(boostCount, 1);
   assert.equal(world.segments.length, 4);
-  assert.ok(world.boostTimer > 1.5);
+  assert.equal(world.segments[0].x, startHeadX + LUNGE_DISTANCE);
+  assert.equal(world.lungeSteps, LUNGE_DISTANCE);
+  assert.ok(world.lungeFlashTimer > 0.15);
 
   const doubleTapBlocked = activateLightningBoost(world);
   assert.equal(doubleTapBlocked, false);
   assert.equal(world.segments.length, 4);
+});
 
-  const boostedWorld = createSerpentWorld(0, 77);
-  boostedWorld.segments.push({ x: 3, y: 10 });
-  boostedWorld.prevSegments.push({ x: 3, y: 10 });
-  boostedWorld.prey.x = 14;
-  boostedWorld.prey.y = 2;
-  boostedWorld.prey.prevX = 14;
-  boostedWorld.prey.prevY = 2;
-  activateLightningBoost(boostedWorld);
+test('lightning lunge captures prey instantaneously along strike line and stops safely before walls', () => {
+  const strikeWorld = createSerpentWorld(0, 501);
+  strikeWorld.segments.push({ x: 4, y: 13 });
+  strikeWorld.prevSegments.push({ x: 4, y: 13 });
+  strikeWorld.prey.x = 9;
+  strikeWorld.prey.y = 13;
+  strikeWorld.prey.prevX = 9;
+  strikeWorld.prey.prevY = 13;
 
-  const normalWorld = createSerpentWorld(0, 77);
-  normalWorld.prey.x = 14;
-  normalWorld.prey.y = 2;
-  normalWorld.prey.prevX = 14;
-  normalWorld.prey.prevY = 2;
+  let rareEvents = 0;
+  const ok = activateLightningBoost(strikeWorld, (ev) => {
+    if (ev === 'eatRare') rareEvents += 1;
+  });
 
-  for (let i = 0; i < 12; i += 1) {
-    stepSerpentWorld(boostedWorld, 0.03, IDLE_INPUT);
-    stepSerpentWorld(normalWorld, 0.03, IDLE_INPUT);
-  }
+  assert.equal(ok, true);
+  assert.equal(rareEvents, 1);
+  assert.equal(strikeWorld.eatenCount, 1);
+  assert.equal(strikeWorld.segments[0].x, 9);
+  assert.equal(strikeWorld.segments.length, 4);
+  assert.ok(strikeWorld.score >= 15);
 
-  assert.ok(boostedWorld.segments[0].x > normalWorld.segments[0].x);
+  const wallWorld = createSerpentWorld(0, 502);
+  wallWorld.segments = [
+    { x: GRID_COLS - 2, y: 13 },
+    { x: GRID_COLS - 3, y: 13 },
+    { x: GRID_COLS - 4, y: 13 },
+    { x: GRID_COLS - 5, y: 13 },
+  ];
+  wallWorld.prevSegments = wallWorld.segments.map((s) => ({ ...s }));
+  wallWorld.dir = { x: 1, y: 0 };
+  wallWorld.prey.x = 2;
+  wallWorld.prey.y = 2;
+
+  const clampedOk = activateLightningBoost(wallWorld);
+  assert.equal(clampedOk, true);
+  assert.equal(wallWorld.gameOver, false);
+  assert.equal(wallWorld.segments[0].x, GRID_COLS - 1);
+  assert.equal(wallWorld.lungeSteps, 1);
 });
 
 test('catching prey grows serpent, increments streak score, and triggers rare/rock progression', () => {
   const world = createSerpentWorld(0, 1337);
-  world.prey.x = 7;
-  world.prey.y = 10;
-  world.prey.prevX = 7;
-  world.prey.prevY = 10;
+  world.prey.x = 8;
+  world.prey.y = 13;
+  world.prey.prevX = 8;
+  world.prey.prevY = 13;
   world.prey.fleeCooldown = 5;
 
   let eatEvents = 0;
@@ -212,9 +245,11 @@ test('catching prey grows serpent, increments streak score, and triggers rare/ro
 
 test('telegraphed mossy rocks solidify only after telegraph expires and serialize cleanly', () => {
   const world = createSerpentWorld(50, 999);
+  assert.equal(world.gridCols, 20);
+  assert.equal(world.gridRows, 26);
   world.eatenCount = 8;
   world.rocks.push({
-    x: 13,
+    x: 15,
     y: 2,
     telegraphTimer: 0.2,
     solid: false,
@@ -231,6 +266,23 @@ test('telegraphed mossy rocks solidify only after telegraph expires and serializ
   assert.equal(deserializeSerpentWorld(restored, saved), true);
   assert.equal(restored.highScore, 50);
   assert.equal(restored.rocks.length, 1);
-  assert.equal(restored.rocks[0].x, 13);
+  assert.equal(restored.rocks[0].x, 15);
   assert.equal(restored.rocks[0].y, 2);
+
+  const migrated = createSerpentWorld(0, 888);
+  assert.equal(
+    deserializeSerpentWorld(migrated, {
+      gridCols: 16,
+      gridRows: 21,
+      highScore: 320,
+      segments: [
+        { x: 6, y: 10 },
+        { x: 5, y: 10 },
+      ],
+    }),
+    true
+  );
+  assert.equal(migrated.gridCols, 20);
+  assert.equal(migrated.gridRows, 26);
+  assert.equal(migrated.highScore, 320);
 });

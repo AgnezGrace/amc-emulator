@@ -75,8 +75,7 @@ function createSuperJumpEngine(saved?: Record<string, unknown>): AmcGameEngine {
     if (typeof state.score !== 'number' || typeof state.stageIndex !== 'number') {
       return false;
     }
-    const power: HeroPowerState =
-      state.power === 'big' || state.power === 'fire' ? state.power : 'small';
+    const power: HeroPowerState = 'small';
     world = createMarioWorld(Math.max(0, Math.floor(state.stageIndex)), {
       score: Math.max(0, Math.floor(state.score)),
       highScore:

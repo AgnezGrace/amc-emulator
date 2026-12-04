@@ -74,6 +74,28 @@
   }
 }
 
+@keyframes amcCatalogTileIn {
+  from {
+    opacity: 0;
+    transform: scale(0.86) translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes amcBarRiseIn {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
 @keyframes amcDrawerReveal {
   from {
     opacity: 0;
@@ -99,15 +121,73 @@
 }
 
 .amc-view-enter {
-  animation: amcViewEnter 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: amcViewEnter 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.amc-catalog-tile-in {
+  animation: amcCatalogTileIn 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.amc-bar-rise-in {
+  animation: amcBarRiseIn 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .amc-drawer-reveal {
-  animation: amcDrawerReveal 160ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: amcDrawerReveal 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .amc-nudge {
   animation: amcNudge 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.amc-settings-capsule {
+  background: linear-gradient(180deg, #ffffff 0%, #f1f5f9 100%);
+  box-shadow:
+    0 3px 0 #cbd5e1,
+    0 5px 12px -4px rgba(15, 23, 42, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  transition:
+    border-color 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.amc-settings-track {
+  display: grid;
+  grid-template-columns: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-columns 360ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.amc-settings-track[data-open="true"] {
+  grid-template-columns: 1fr;
+  opacity: 1;
+}
+
+.amc-module-shell {
+  transition: gap 380ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.amc-module-slot {
+  transition:
+    height 380ms cubic-bezier(0.22, 1, 0.36, 1),
+    min-height 380ms cubic-bezier(0.22, 1, 0.36, 1),
+    padding-top 380ms cubic-bezier(0.22, 1, 0.36, 1),
+    padding-bottom 380ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-width 320ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 380ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: height, opacity, transform;
+}
+
+.amc-module-primary {
+  transition:
+    border-radius 380ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 320ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 380ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 320ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .amc-console-bezel {
@@ -197,10 +277,111 @@
   background-image: url("data:image/svg+xml,%3csvg width='100%25' height='100%25' xmlns='http://www.w3.org/2000/svg'%3e%3crect width='100%25' height='100%25' fill='none' rx='22' ry='22' stroke='%232563EBCC' stroke-width='2.5' stroke-dasharray='7%2c 6' stroke-dashoffset='0' stroke-linecap='square'/%3e%3c/svg%3e");
 }
 
+@keyframes amcLudoDiceTumble {
+  0% {
+    transform: translateY(0) rotate(0deg) scale(1);
+  }
+  22% {
+    transform: translateY(-7px) rotate(-14deg) scale(1.07, 0.94);
+  }
+  48% {
+    transform: translateY(-3px) rotate(13deg) scale(0.95, 1.06);
+  }
+  74% {
+    transform: translateY(-6px) rotate(-9deg) scale(1.04, 0.96);
+  }
+  100% {
+    transform: translateY(0) rotate(6deg) scale(1);
+  }
+}
+
+@keyframes amcLudoDiceLand {
+  0% {
+    transform: translateY(-4px) scale(1.1);
+  }
+  45% {
+    transform: translateY(1.5px) scale(0.93, 1.05);
+  }
+  78% {
+    transform: translateY(-1px) scale(1.02, 0.99);
+  }
+  100% {
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes amcLudoSelectableFloat {
+  0%,
+  100% {
+    transform: translateY(0) scale(1.05);
+  }
+  50% {
+    transform: translateY(-2.5px) scale(1.1);
+  }
+}
+
+@keyframes amcLudoHaloPulse {
+  0%,
+  100% {
+    transform: scale(0.98);
+    opacity: 0.62;
+  }
+  50% {
+    transform: scale(1.24);
+    opacity: 0.16;
+  }
+}
+
+@keyframes amcLudoCaptureRipple {
+  0% {
+    transform: translate(-50%, -50%) scale(0.35);
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(2.15);
+    opacity: 0;
+  }
+}
+
+.amc-ludo-dice-tumble {
+  animation: amcLudoDiceTumble 280ms cubic-bezier(0.37, 0, 0.63, 1) infinite;
+}
+
+.amc-ludo-dice-land {
+  animation: amcLudoDiceLand 300ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.amc-ludo-selectable {
+  animation: amcLudoSelectableFloat 1150ms cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+}
+
+.amc-ludo-halo {
+  animation: amcLudoHaloPulse 1250ms cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.amc-ludo-ripple {
+  animation: amcLudoCaptureRipple 520ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .amc-view-enter,
+  .amc-catalog-tile-in,
+  .amc-bar-rise-in,
   .amc-drawer-reveal,
-  .amc-nudge {
+  .amc-nudge,
+  .amc-ludo-dice-tumble,
+  .amc-ludo-dice-land,
+  .amc-ludo-selectable,
+  .amc-ludo-halo,
+  .amc-ludo-ripple {
     animation: none;
+  }
+
+  .amc-settings-capsule,
+  .amc-settings-track,
+  .amc-module-shell,
+  .amc-module-slot,
+  .amc-module-primary {
+    transition: none;
   }
 }

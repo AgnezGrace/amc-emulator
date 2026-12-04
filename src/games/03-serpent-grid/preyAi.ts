@@ -16,6 +16,9 @@ export type PreyDecision = {
   facingX: number;
   facingY: number;
   alerted: boolean;
+  doubleStep?: boolean;
+  secondX?: number;
+  secondY?: number;
 };
 
 function manhattan(ax: number, ay: number, bx: number, by: number): number {
@@ -101,7 +104,8 @@ function evaluateCandidateTerritory(
   blocked: Uint8Array,
   gridCols: number,
   gridRows: number,
-  maxDepth: number
+  maxDepth: number,
+  cadenceRatio: number
 ): { reachableTiles: number; voronoiTiles: number; maxSafeDepth: number } {
   const total = gridCols * gridRows;
   const visited = new Int16Array(total);
@@ -130,7 +134,7 @@ function evaluateCandidateTerritory(
     reachableTiles += 1;
 
     const sDist = serpentDist[idx];
-    const preyArrival = d * 2 + 1;
+    const preyArrival = d * cadenceRatio + 1;
     if (preyArrival < sDist) {
       voronoiTiles += 1;
       if (d > maxSafeDepth) {
@@ -177,6 +181,90 @@ function countOpenNeighbors(
   return open;
 }
 
+function evaluateTwoPlyWorstCase(
+  tx: number,
+  ty: number,
+  head: GridPoint,
+  serpentDir: GridPoint,
+  blocked: Uint8Array,
+  gridCols: number,
+  gridRows: number,
+  canLunge: boolean
+): number {
+  let worstScore = 9999;
+  let evaluatedAny = false;
+
+  for (let i = 0; i < CARDINAL_DIRS.length; i += 1) {
+    const d = CARDINAL_DIRS[i];
+    if (d.x === -serpentDir.x && d.y === -serpentDir.y) continue;
+    const sx = head.x + d.x;
+    const sy = head.y + d.y;
+    if (sx < 0 || sx >= gridCols || sy < 0 || sy >= gridRows) continue;
+    if (blocked[sy * gridCols + sx] === 1) continue;
+
+    evaluatedAny = true;
+    const distAfterStep = manhattan(tx, ty, sx, sy);
+    let branchScore = distAfterStep * 3.1;
+
+    if (distAfterStep === 0) {
+      branchScore = -45;
+    } else if (distAfterStep === 1) {
+      branchScore -= 14;
+    }
+
+    let safeFollowups = 0;
+    for (let j = 0; j < CARDINAL_DIRS.length; j += 1) {
+      const pd = CARDINAL_DIRS[j];
+      const px = tx + pd.x;
+      const py = ty + pd.y;
+      if (px < 0 || px >= gridCols || py < 0 || py >= gridRows) continue;
+      if (blocked[py * gridCols + px] === 1) continue;
+      if (px === sx && py === sy) continue;
+      const nextDist = manhattan(px, py, sx, sy);
+      if (nextDist >= distAfterStep) {
+        safeFollowups += 1;
+      }
+    }
+    branchScore += safeFollowups * 2.4;
+
+    if (canLunge) {
+      const alignedAfterTurn =
+        (d.x !== 0 && ty === sy && Math.sign(tx - sx) === d.x && Math.abs(tx - sx) <= 3) ||
+        (d.y !== 0 && tx === sx && Math.sign(ty - sy) === d.y && Math.abs(ty - sy) <= 3);
+      if (alignedAfterTurn) {
+        branchScore -= 10.5;
+      }
+    }
+
+    if (branchScore < worstScore) {
+      worstScore = branchScore;
+    }
+  }
+
+  return evaluatedAny ? worstScore : 12;
+}
+
+function isInLungeCorridor(
+  tx: number,
+  ty: number,
+  head: GridPoint,
+  serpentDir: GridPoint,
+  blocked: Uint8Array,
+  gridCols: number,
+  gridRows: number
+): number {
+  for (let step = 1; step <= 3; step += 1) {
+    const cx = head.x + serpentDir.x * step;
+    const cy = head.y + serpentDir.y * step;
+    if (cx < 0 || cx >= gridCols || cy < 0 || cy >= gridRows) break;
+    if (blocked[cy * gridCols + cx] === 1) break;
+    if (cx === tx && cy === ty) {
+      return step;
+    }
+  }
+  return 0;
+}
+
 export function decidePreyMove(
   prey: PreyEntity,
   segments: readonly GridPoint[],
@@ -185,7 +273,8 @@ export function decidePreyMove(
   gridCols: number,
   profile: DifficultyProfile,
   rng: () => number,
-  gridRows: number = gridCols
+  gridRows: number = gridCols,
+  canLunge: boolean = false
 ): PreyDecision {
   const head = segments[0];
   const blocked = buildBlockedGrid(segments, rocks, gridCols, gridRows);
@@ -202,7 +291,8 @@ export function decidePreyMove(
       : manhattan(prey.x, prey.y, head.x, head.y);
 
   const speciesRadiusBonus = prey.species === 'firefly' ? 1.5 : prey.species === 'frog' ? 0.8 : 0.2;
-  const effectiveRadius = profile.senseRadius + speciesRadiusBonus;
+  const lungeAlertBonus = canLunge && profile.aiTier >= 3 ? 0.9 : 0;
+  const effectiveRadius = profile.senseRadius + speciesRadiusBonus + lungeAlertBonus;
   const alerted = pathDistToPrey <= effectiveRadius;
 
   if (!alerted) {
@@ -219,7 +309,8 @@ export function decidePreyMove(
     }
   }
 
-  if (prey.fleeCooldown > 0) {
+  const urgentBypass = profile.aiTier >= 4 && pathDistToPrey <= 2 && prey.fleeCooldown <= 1;
+  if (prey.fleeCooldown > 0 && !urgentBypass) {
     const awayX = prey.x === head.x ? prey.facingX : Math.sign(prey.x - head.x);
     const awayY = prey.y === head.y ? prey.facingY : Math.sign(prey.y - head.y);
     return {
@@ -256,94 +347,142 @@ export function decidePreyMove(
   const threatDistMap = computeDistanceMap(threatOrigins, blocked, gridCols, gridRows, 24);
 
   const smart = Math.max(0.15, Math.min(1, profile.smartness));
-  const bfsDepth = prey.species === 'firefly' ? 12 : prey.species === 'frog' ? 10 : 8;
+  const tier = profile.aiTier;
+  const bfsDepth =
+    tier <= 0
+      ? 4
+      : tier === 1
+        ? 6
+        : prey.species === 'firefly'
+          ? 13
+          : prey.species === 'frog'
+            ? 11
+            : 9;
+  const cadenceRatio = tier >= 4 ? 1.5 : tier >= 3 ? 1.8 : 2.2;
   const centerX = (gridCols - 1) * 0.5;
   const centerY = (gridRows - 1) * 0.5;
 
-  const evaluateOption = (tx: number, ty: number, dx: number, dy: number, isStay: boolean): number => {
+  const evaluateOption = (
+    tx: number,
+    ty: number,
+    dx: number,
+    dy: number,
+    isStay: boolean
+  ): number => {
     const idx = ty * gridCols + tx;
     const pathEscape = Math.min(20, threatDistMap[idx] >= UNREACHABLE ? 20 : threatDistMap[idx]);
     const rawDist = manhattan(tx, ty, head.x, head.y);
     const exits = countOpenNeighbors(tx, ty, blocked, gridCols, gridRows);
     const wallMargin = Math.min(tx, gridCols - 1 - tx, ty, gridRows - 1 - ty);
-    const territory = evaluateCandidateTerritory(
-      tx,
-      ty,
-      threatDistMap,
-      blocked,
-      gridCols,
-      gridRows,
-      bfsDepth
-    );
 
-    let score = pathEscape * (2.6 + smart * 1.4) + rawDist * 0.85;
+    let score =
+      tier === 0
+        ? rawDist * 2.2 + pathEscape * 0.8
+        : pathEscape * (2.5 + smart * 1.65) + rawDist * 0.85;
 
     if (tx === predicted1.x && ty === predicted1.y) {
-      score -= 22;
-    } else if (tx === predicted2.x && ty === predicted2.y) {
-      score -= 8.5;
-    } else if (tx === predicted3.x && ty === predicted3.y) {
-      score -= 3.2;
+      score -= tier === 0 ? 12 : 26;
+    } else if (tier >= 1 && tx === predicted2.x && ty === predicted2.y) {
+      score -= 8.5 + tier * 1.4;
+    } else if (tier >= 2 && tx === predicted3.x && ty === predicted3.y) {
+      score -= 3.4 + tier * 0.9;
     }
 
-    for (let i = 0; i < futureThreats.length; i += 1) {
-      if (futureThreats[i].x === tx && futureThreats[i].y === ty) {
-        score -= 16;
+    if (tier >= 1) {
+      for (let i = 0; i < futureThreats.length; i += 1) {
+        if (futureThreats[i].x === tx && futureThreats[i].y === ty) {
+          score -= 15 + tier * 2;
+        }
       }
     }
 
-    const spaceScore = Math.min(territory.reachableTiles, 65) * 0.24;
-    const voronoiScore = Math.min(territory.voronoiTiles, 48) * 0.42;
-    const depthScore = territory.maxSafeDepth * 0.85;
-    score += (spaceScore + voronoiScore + depthScore) * (0.45 + smart * 0.85);
+    if (tier >= 1) {
+      const territory = evaluateCandidateTerritory(
+        tx,
+        ty,
+        threatDistMap,
+        blocked,
+        gridCols,
+        gridRows,
+        bfsDepth,
+        cadenceRatio
+      );
+      const spaceWeight = tier >= 2 ? 0.28 : 0.14;
+      const voronoiWeight = tier >= 3 ? 0.54 : tier === 2 ? 0.36 : 0.12;
+      const spaceScore = Math.min(territory.reachableTiles, 68) * spaceWeight;
+      const voronoiScore = Math.min(territory.voronoiTiles, 54) * voronoiWeight;
+      const depthScore = territory.maxSafeDepth * (tier >= 2 ? 0.95 : 0.45);
+      score += (spaceScore + voronoiScore + depthScore) * (0.45 + smart * 0.9);
 
-    if (territory.reachableTiles <= 4) {
-      score -= 14 * smart;
-    } else if (territory.reachableTiles <= 10) {
-      score -= 6.5 * smart;
+      if (territory.reachableTiles <= 4) {
+        score -= (14 + tier * 3) * smart;
+      } else if (territory.reachableTiles <= 10) {
+        score -= (6.5 + tier * 1.5) * smart;
+      }
+
+      if (prey.species === 'firefly') {
+        score += voronoiScore * 0.4 + (wallMargin >= 2 ? 2.1 : -1.5) * smart;
+      } else if (prey.species === 'mouse') {
+        score += spaceScore * 0.25 + (pathEscape >= pathDistToPrey ? 1.4 : 0);
+      }
     }
 
     if (exits === 0) {
-      score -= 18 * smart;
+      score -= (16 + tier * 3) * smart;
     } else if (exits === 1) {
-      score -= 5.2 * smart;
+      score -= (4.5 + tier * 1.6) * smart;
     } else {
-      score += Math.min(exits, 4) * (1.45 * smart);
+      score += Math.min(exits, 4) * (1.2 + tier * 0.35) * smart;
     }
 
-    score += Math.min(wallMargin, 3) * (0.9 * smart);
+    if (tier >= 1) {
+      score += Math.min(wallMargin, 3) * (0.75 + tier * 0.22) * smart;
+    }
 
-    const onHeadLine =
-      (serpentDir.x !== 0 && ty === head.y && Math.sign(tx - head.x) === serpentDir.x) ||
-      (serpentDir.y !== 0 && tx === head.x && Math.sign(ty - head.y) === serpentDir.y);
-    if (onHeadLine && rawDist <= 5) {
-      score -= (6 - rawDist) * (1.5 * smart);
+    const lungeStep = isInLungeCorridor(tx, ty, head, serpentDir, blocked, gridCols, gridRows);
+    if (lungeStep > 0) {
+      if (canLunge && tier >= 3) {
+        score -= (4 - lungeStep) * (6.8 + (tier - 3) * 2.5);
+      } else if (tier >= 2) {
+        score -= (4 - lungeStep) * 2.6 * smart;
+      }
+    }
+
+    if (tier >= 3 && pathDistToPrey <= 6) {
+      const minimaxVal = evaluateTwoPlyWorstCase(
+        tx,
+        ty,
+        head,
+        serpentDir,
+        blocked,
+        gridCols,
+        gridRows,
+        canLunge
+      );
+      score += minimaxVal * (tier >= 4 ? 0.95 : 0.65);
     }
 
     if (!isStay) {
       const perpendicularDodge =
         (serpentDir.x !== 0 && dy !== 0 && Math.abs(prey.y - head.y) <= 1) ||
         (serpentDir.y !== 0 && dx !== 0 && Math.abs(prey.x - head.x) <= 1);
-      if (perpendicularDodge && pathDistToPrey <= 5) {
-        score += 3.2 * smart;
+      if (perpendicularDodge && pathDistToPrey <= 5 && tier >= 2) {
+        score += (3.2 + (canLunge && tier >= 3 ? 4.2 : 0)) * smart;
       }
-      if (tx === prey.prevX && ty === prey.prevY && pathEscape >= 2) {
-        score -= 1.6 * smart;
+      if (tx === prey.prevX && ty === prey.prevY && pathEscape >= 2 && tier >= 2) {
+        score -= 1.8 * smart;
       }
     } else {
-      score -= alerted ? 2.4 : 0.4;
+      score -= alerted ? (tier >= 3 ? 4.2 : 2.4) : 0.4;
     }
 
     if (prey.species === 'frog') {
       const distFromCenter = Math.abs(tx - centerX) + Math.abs(ty - centerY);
-      score += (exits >= 3 ? 2.2 : 0) - distFromCenter * 0.14 * smart;
-    } else if (prey.species === 'firefly') {
-      score += voronoiScore * 0.35 + (wallMargin >= 2 ? 1.8 : -1.2) * smart;
-    } else {
-      score += spaceScore * 0.25 + (pathEscape >= pathDistToPrey ? 1.2 : 0);
+      score += (exits >= 3 ? 2.4 : 0) - distFromCenter * 0.16 * smart;
     }
 
-    const noise = (1 - smart) * 2.2 * (rng() - 0.5);
+    const noiseAmp = tier === 0 ? 3.8 : tier === 1 ? 2.0 : tier === 2 ? 0.9 : tier === 3 ? 0.35 : 0.12;
+    const noise = noiseAmp * (rng() - 0.5);
     return score + noise;
   };
 
@@ -402,12 +541,42 @@ export function decidePreyMove(
     };
   }
 
+  let doubleStep = false;
+  let secondX: number | undefined;
+  let secondY: number | undefined;
+  let finalFacingX = chosen.dx;
+  let finalFacingY = chosen.dy;
+
+  if (tier >= 4 && alerted && pathDistToPrey <= 2) {
+    let bestSecondScore = chosen.score + 2.5;
+    for (let i = 0; i < CARDINAL_DIRS.length; i += 1) {
+      const d = CARDINAL_DIRS[i];
+      const sx = chosen.x + d.x;
+      const sy = chosen.y + d.y;
+      if (sx === prey.x && sy === prey.y) continue;
+      if (sx < 0 || sx >= gridCols || sy < 0 || sy >= gridRows) continue;
+      if (blocked[sy * gridCols + sx] === 1) continue;
+      const sScore = evaluateOption(sx, sy, d.x, d.y, false);
+      if (sScore > bestSecondScore) {
+        bestSecondScore = sScore;
+        doubleStep = true;
+        secondX = sx;
+        secondY = sy;
+        finalFacingX = d.x;
+        finalFacingY = d.y;
+      }
+    }
+  }
+
   return {
     moved: true,
     nextX: chosen.x,
     nextY: chosen.y,
-    facingX: chosen.dx,
-    facingY: chosen.dy,
+    facingX: finalFacingX,
+    facingY: finalFacingY,
     alerted,
+    doubleStep,
+    secondX,
+    secondY,
   };
 }

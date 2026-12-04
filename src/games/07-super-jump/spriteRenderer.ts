@@ -919,9 +919,9 @@ function drawAmcRunner(
     return;
   }
 
-  const big = hero.power !== 'small';
-  const plasma = hero.power === 'fire';
-  const crouching = hero.crouching && big;
+  const big = false;
+  const plasma = false;
+  const crouching = false;
   const throwing = hero.attackAnimTimer > 0;
   const climbing = phase === 'flagpole';
 

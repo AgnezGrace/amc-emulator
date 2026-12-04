@@ -50,8 +50,11 @@ export type FloatingScore = {
   color: string;
 };
 
+export type PreyAiTier = 0 | 1 | 2 | 3 | 4;
+
 export type DifficultyProfile = {
   intensity: number;
+  aiTier: PreyAiTier;
   stepInterval: number;
   senseRadius: number;
   fleeIntervalSteps: number;
@@ -95,6 +98,11 @@ export type SerpentWorldState = {
   boostDurationMax: number;
   boostCooldown: number;
   boostDeniedFlash: number;
+  lungeFlashTimer: number;
+  lungeFrom: GridPoint | null;
+  lungeTo: GridPoint | null;
+  lungeSteps: number;
+  panicHopCooldown: number;
   hitstopTimer: number;
   shakeTrauma: number;
   gameOver: boolean;

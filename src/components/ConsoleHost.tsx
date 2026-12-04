@@ -44,7 +44,6 @@ import { amcAudio } from '../core/audioSynth';
 import { DpadControl } from './controls/DpadControl';
 import { HorizontalRockerControl } from './controls/HorizontalRockerControl';
 import { SettingsDrawer } from './controls/SettingsDrawer';
-import { LayoutOverlayBar } from './controls/LayoutOverlayBar';
 import {
   HomeIcon,
   JumpIcon,
@@ -170,16 +169,45 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
     shellHeight: number;
   } | null>(null);
 
+  const [shellTransition, setShellTransition] = useState<'entering' | 'idle' | 'exiting'>(
+    'entering'
+  );
+  const exitTimerRef = useRef<number | null>(null);
   const activeLayout = editMode ? draftLayout : savedLayout;
 
   const editModeRef = useRef(editMode);
   editModeRef.current = editMode;
+  const shellTransitionRef = useRef(shellTransition);
+  shellTransitionRef.current = shellTransition;
   const touchSettingsOpenRef = useRef(touchSettingsOpen);
   touchSettingsOpenRef.current = touchSettingsOpen;
   const savedLayoutRef = useRef(savedLayout);
   savedLayoutRef.current = savedLayout;
   const draftLayoutRef = useRef(draftLayout);
   draftLayoutRef.current = draftLayout;
+
+  useEffect(() => {
+    const reduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduced) {
+      setShellTransition('idle');
+      return;
+    }
+    let raf2 = 0;
+    const raf1 = window.requestAnimationFrame(() => {
+      raf2 = window.requestAnimationFrame(() => {
+        setShellTransition('idle');
+      });
+    });
+    return () => {
+      window.cancelAnimationFrame(raf1);
+      window.cancelAnimationFrame(raf2);
+      if (exitTimerRef.current !== null) {
+        window.clearTimeout(exitTimerRef.current);
+      }
+    };
+  }, []);
 
   const getActiveStateCarrier = useCallback((): AmcTouchBridge | null => {
     if (game.TouchView) {
@@ -232,8 +260,12 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
     const raf = window.requestAnimationFrame(() => {
       syncCollisionState();
     });
+    const settledTimer = window.setTimeout(() => {
+      syncCollisionState();
+    }, 390);
     return () => {
       window.cancelAnimationFrame(raf);
+      window.clearTimeout(settledTimer);
     };
   }, [editMode, draftLayout, syncCollisionState]);
 
@@ -416,7 +448,7 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
           }
         }
 
-        if (!editModeRef.current) {
+        if (!editModeRef.current && shellTransitionRef.current !== 'exiting') {
           engine.update(dt, {
             held: heldRef.current,
             justPressed: justPressedSnapshot,
@@ -465,12 +497,25 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
   );
 
   const handleExit = useCallback((): void => {
+    if (shellTransitionRef.current === 'exiting') return;
     amcAudio.click();
     const carrier = getActiveStateCarrier();
     if (carrier) {
       persistAutoSave(game.id, carrier.serialize());
     }
-    onExitHome();
+    setEditMode(false);
+    setTouchSettingsOpen(false);
+    const reduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduced) {
+      onExitHome();
+      return;
+    }
+    setShellTransition('exiting');
+    exitTimerRef.current = window.setTimeout(() => {
+      onExitHome();
+    }, 420);
   }, [game.id, getActiveStateCarrier, onExitHome]);
 
   const handleCanvasPointerDown = (e: PointerEvent<HTMLCanvasElement>): void => {
@@ -852,24 +897,55 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
   );
 
   const settingsElement = (
-    _direction: 'left' | 'up' | 'down',
+    direction: 'left' | 'up' | 'down',
     surfaceTone: 'dark-deck' | 'light-canvas' = 'dark-deck',
     fixedObstacle = false
   ) => (
-    <div data-fixed-obstacle={fixedObstacle ? 'true' : undefined}>
+    <div data-fixed-obstacle={fixedObstacle ? 'true' : undefined} className="inline-flex items-center">
       <SettingsDrawer
         surfaceTone={surfaceTone}
         editMode={usesTouchSettingsModal ? touchSettingsOpen : editMode}
+        confirmMode={!usesTouchSettingsModal}
+        hasCollision={hasCollision}
+        expandDirection={direction === 'left' ? 'left' : 'right'}
+        tools={
+          !usesTouchSettingsModal
+            ? {
+                mirrored: activeLayout.mirrored,
+                onToggleMirror: () => {
+                  amcAudio.click();
+                  updateDraftLayout((curr) => ({ ...curr, mirrored: !curr.mirrored }));
+                },
+                onScaleDown: () => {
+                  amcAudio.click();
+                  updateDraftLayout((curr) =>
+                    selectedCluster
+                      ? adjustClusterScale(curr, selectedCluster, -0.08)
+                      : adjustLayoutScale(curr, -0.08)
+                  );
+                },
+                onScaleUp: () => {
+                  amcAudio.click();
+                  updateDraftLayout((curr) =>
+                    selectedCluster
+                      ? adjustClusterScale(curr, selectedCluster, 0.08)
+                      : adjustLayoutScale(curr, 0.08)
+                  );
+                },
+                onReset: () => {
+                  amcAudio.click();
+                  setSelectedCluster(null);
+                  setDraftLayout(createDefaultLayout());
+                },
+              }
+            : undefined
+        }
         onToggleEditMode={() => {
           amcAudio.click();
           if (usesTouchSettingsModal) {
             setTouchSettingsOpen((prev) => !prev);
           } else if (editMode) {
-            if (computeLiveCollisions().length === 0) {
-              confirmEditMode();
-            } else {
-              cancelEditMode();
-            }
+            confirmEditMode();
           } else {
             enterEditMode();
           }
@@ -877,42 +953,6 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
       />
     </div>
   );
-
-  const renderEditToolbar = () =>
-    editMode && !usesTouchSettingsModal ? (
-      <div className="fixed top-4 left-1/2 -translate-x-1/2 z-40">
-        <LayoutOverlayBar
-          mirrored={activeLayout.mirrored}
-          hasCollision={hasCollision}
-          onToggleMirror={() => {
-            amcAudio.click();
-            updateDraftLayout((curr) => ({ ...curr, mirrored: !curr.mirrored }));
-          }}
-          onScaleDown={() => {
-            amcAudio.click();
-            updateDraftLayout((curr) =>
-              selectedCluster
-                ? adjustClusterScale(curr, selectedCluster, -0.08)
-                : adjustLayoutScale(curr, -0.08)
-            );
-          }}
-          onScaleUp={() => {
-            amcAudio.click();
-            updateDraftLayout((curr) =>
-              selectedCluster
-                ? adjustClusterScale(curr, selectedCluster, 0.08)
-                : adjustLayoutScale(curr, 0.08)
-            );
-          }}
-          onReset={() => {
-            amcAudio.click();
-            setSelectedCluster(null);
-            setDraftLayout(createDefaultLayout());
-          }}
-          onDone={confirmEditMode}
-        />
-      </div>
-    ) : null;
 
   const deckEditBorderClass = editMode
     ? hasCollision
@@ -926,53 +966,91 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
     }
   };
 
+  const isCollapsed = shellTransition !== 'idle';
+  const isExiting = shellTransition === 'exiting';
+  const slotMotionClass = seamDrag ? '' : 'amc-module-slot';
+
+  const renderExitVeil = () => (
+    <div
+      aria-hidden="true"
+      className={`pointer-events-none absolute inset-0 bg-[#F4F7FB] transition-opacity duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+        isExiting ? 'opacity-95 delay-[200ms]' : 'opacity-0'
+      }`}
+    />
+  );
+
   const renderPortraitShell = () => {
     if (model === 'touch-direct') {
       const TouchComponent = game.TouchView;
       return (
         <div
           ref={shellRef}
-          className="amc-ceramic-shell w-full h-full rounded-[29px] border border-[#CBD5E1] relative flex flex-col items-center justify-between py-4 px-4 overflow-hidden"
+          className="amc-ceramic-shell w-full h-full rounded-[29px] border border-[#CBD5E1] relative flex flex-col items-center justify-between py-5 px-4 overflow-hidden"
           data-console-model={model}
           data-orientation="portrait"
+          data-shell-transition={shellTransition}
         >
-          <div className="h-11 shrink-0" aria-hidden="true" />
-          <div className="absolute top-4 left-1/2 -translate-x-1/2 z-30">
+          <div
+            className={`${slotMotionClass} shrink-0 overflow-hidden ${
+              isCollapsed ? 'h-0 opacity-0' : 'h-12 opacity-100'
+            }`}
+            aria-hidden="true"
+          />
+          <div
+            className={`absolute top-5 left-1/2 -translate-x-1/2 z-30 transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+              isCollapsed ? '-translate-y-6 opacity-0 pointer-events-none' : 'translate-y-0 opacity-100'
+            }`}
+          >
             {settingsElement('down', 'light-canvas', false)}
           </div>
 
-          {TouchComponent ? (
-            <div className="w-full flex-1 min-h-0 flex items-center justify-center">
-              <TouchComponent
-                initialSavedState={initialTouchSavedRef.current}
-                layoutScale={activeLayout.scale}
-                editMode={editMode}
-                settingsOpen={touchSettingsOpen}
-                onCloseSettings={() => setTouchSettingsOpen(false)}
-                bridgeRef={touchBridgeRef}
-              />
-            </div>
-          ) : (
-            <div
-              style={{
-                transform: `scale(${activeLayout.scale})`,
-              }}
-              className={`amc-screen-well w-full max-w-[328px] aspect-square rounded-[20px] border-[2.5px] border-[#CBD5E1] bg-white overflow-hidden transition-transform ${
-                editMode ? 'outline-2 outline-dashed outline-[#2563EB]' : ''
-              }`}
-            >
-              <canvas
-                ref={mainCanvasRef}
-                onPointerDown={handleCanvasPointerDown}
-                onPointerMove={handleCanvasPointerMove}
-                onContextMenu={(e) => e.preventDefault()}
-                className="w-full h-full block touch-none"
-                data-testid="amc-main-canvas"
-              />
-            </div>
-          )}
+          <div
+            className={`amc-module-primary w-full flex-1 min-h-0 flex items-center justify-center relative ${
+              isExiting ? 'scale-[1.05]' : isCollapsed ? 'scale-[0.94] opacity-0' : 'scale-100 opacity-100'
+            }`}
+          >
+            {TouchComponent ? (
+              <div className="w-full h-full flex items-center justify-center">
+                <TouchComponent
+                  initialSavedState={initialTouchSavedRef.current}
+                  layoutScale={activeLayout.scale}
+                  editMode={editMode}
+                  settingsOpen={touchSettingsOpen}
+                  onCloseSettings={() => setTouchSettingsOpen(false)}
+                  bridgeRef={touchBridgeRef}
+                />
+              </div>
+            ) : (
+              <div
+                style={{
+                  transform: `scale(${activeLayout.scale})`,
+                }}
+                className={`amc-screen-well w-full max-w-[328px] aspect-square rounded-[20px] border-[2.5px] border-[#CBD5E1] bg-white overflow-hidden transition-transform ${
+                  editMode ? 'outline-2 outline-dashed outline-[#2563EB]' : ''
+                }`}
+              >
+                <canvas
+                  ref={mainCanvasRef}
+                  onPointerDown={handleCanvasPointerDown}
+                  onPointerMove={handleCanvasPointerMove}
+                  onContextMenu={(e) => e.preventDefault()}
+                  className="w-full h-full block touch-none"
+                  data-testid="amc-main-canvas"
+                />
+              </div>
+            )}
+            {renderExitVeil()}
+          </div>
 
-          <div className="shrink-0 pt-1">{renderHomeButton('w-11 h-11')}</div>
+          <div
+            className={`${slotMotionClass} shrink-0 flex items-center justify-center ${
+              isCollapsed
+                ? 'h-0 overflow-hidden translate-y-4 opacity-0 pointer-events-none'
+                : 'h-14 py-1 overflow-visible translate-y-0 opacity-100'
+            }`}
+          >
+            {renderHomeButton('w-11 h-11')}
+          </div>
         </div>
       );
     }
@@ -981,13 +1059,20 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
       return (
         <div
           ref={shellRef}
-          className="amc-ceramic-shell w-full h-full rounded-[29px] border border-[#CBD5E1] p-[7px] flex flex-col gap-2 overflow-hidden"
+          className={`amc-ceramic-shell amc-module-shell w-full h-full rounded-[29px] border border-[#CBD5E1] p-[7px] flex flex-col overflow-hidden ${
+            isCollapsed ? 'gap-0' : 'gap-2'
+          }`}
           data-console-model={model}
           data-orientation="portrait"
+          data-shell-transition={shellTransition}
         >
           <div
-            style={{ height: `${hudHeightPercent}%` }}
-            className="amc-screen-well min-h-[34px] rounded-full shrink-0 border-[2px] border-[#CBD5E1] bg-white overflow-hidden"
+            style={{ height: isCollapsed ? '0%' : `${hudHeightPercent}%` }}
+            className={`${slotMotionClass} amc-screen-well rounded-full shrink-0 border-[#CBD5E1] bg-white overflow-hidden ${
+              isCollapsed
+                ? 'min-h-0 border-0 opacity-0 -translate-y-2 pointer-events-none'
+                : 'min-h-[34px] border-[2px] opacity-100 translate-y-0'
+            }`}
           >
             <canvas
               ref={hudCanvasRef}
@@ -999,7 +1084,7 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
 
           {renderSeamHandle('hud')}
 
-          <div className="amc-screen-well flex-1 min-h-[120px] rounded-[22px] border-[2.5px] border-[#CBD5E1] bg-white overflow-hidden">
+          <div className="amc-module-primary amc-screen-well flex-1 min-h-[120px] rounded-[22px] border-[2.5px] border-[#CBD5E1] bg-white overflow-hidden relative">
             <canvas
               ref={mainCanvasRef}
               onPointerDown={handleCanvasPointerDown}
@@ -1007,6 +1092,7 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
               className="w-full h-full block touch-none"
               data-testid="amc-main-canvas"
             />
+            {renderExitVeil()}
           </div>
 
           {renderSeamHandle('deck')}
@@ -1015,8 +1101,12 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
             ref={controlDeckRef}
             data-testid="amc-control-deck"
             onPointerDown={handleDeckBackgroundPointerDown}
-            style={{ height: `${deckHeightPercent}%` }}
-            className={`amc-control-deck min-h-[168px] shrink-0 rounded-[23px] border relative flex flex-col justify-between gap-1.5 py-2.5 px-3.5 overflow-hidden ${deckEditBorderClass}`}
+            style={{ height: isCollapsed ? '0%' : `${deckHeightPercent}%` }}
+            className={`${slotMotionClass} amc-control-deck shrink-0 rounded-[23px] relative flex flex-col justify-between gap-1.5 px-3.5 overflow-hidden ${deckEditBorderClass} ${
+              isCollapsed
+                ? 'min-h-0 py-0 border-0 opacity-0 translate-y-3 pointer-events-none'
+                : 'min-h-[168px] py-2.5 border opacity-100 translate-y-0'
+            }`}
           >
             <div className="h-10 shrink-0 flex items-center justify-between z-20">
               <button
@@ -1100,13 +1190,20 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
       return (
         <div
           ref={shellRef}
-          className="amc-ceramic-shell w-full h-full rounded-[29px] border border-[#CBD5E1] p-[7px] flex flex-col gap-2 overflow-hidden"
+          className={`amc-ceramic-shell amc-module-shell w-full h-full rounded-[29px] border border-[#CBD5E1] p-[7px] flex flex-col overflow-hidden ${
+            isCollapsed ? 'gap-0' : 'gap-2'
+          }`}
           data-console-model={model}
           data-orientation="portrait"
+          data-shell-transition={shellTransition}
         >
           <div
-            style={{ height: `${hudHeightPercent}%` }}
-            className={`amc-screen-well min-h-[34px] ${topRadiusClass} shrink-0 border-[2px] border-[#CBD5E1] bg-white overflow-hidden`}
+            style={{ height: isCollapsed ? '0%' : `${hudHeightPercent}%` }}
+            className={`${slotMotionClass} amc-screen-well ${topRadiusClass} shrink-0 border-[#CBD5E1] bg-white overflow-hidden ${
+              isCollapsed
+                ? 'min-h-0 border-0 opacity-0 -translate-y-2 pointer-events-none'
+                : 'min-h-[34px] border-[2px] opacity-100 translate-y-0'
+            }`}
           >
             <canvas
               ref={hudCanvasRef}
@@ -1118,7 +1215,7 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
 
           {renderSeamHandle('hud')}
 
-          <div className="amc-screen-well flex-1 min-h-[120px] rounded-[22px] border-[2.5px] border-[#CBD5E1] bg-white overflow-hidden">
+          <div className="amc-module-primary amc-screen-well flex-1 min-h-[120px] rounded-[22px] border-[2.5px] border-[#CBD5E1] bg-white overflow-hidden relative">
             <canvas
               ref={mainCanvasRef}
               onPointerDown={handleCanvasPointerDown}
@@ -1126,6 +1223,7 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
               className="w-full h-full block touch-none"
               data-testid="amc-main-canvas"
             />
+            {renderExitVeil()}
           </div>
 
           {renderSeamHandle('deck')}
@@ -1134,8 +1232,12 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
             ref={controlDeckRef}
             data-testid="amc-control-deck"
             onPointerDown={handleDeckBackgroundPointerDown}
-            style={{ height: `${deckHeightPercent}%` }}
-            className={`amc-control-deck min-h-[180px] shrink-0 rounded-[23px] border relative flex flex-col justify-between gap-1 py-2.5 px-3.5 overflow-hidden ${deckEditBorderClass}`}
+            style={{ height: isCollapsed ? '0%' : `${deckHeightPercent}%` }}
+            className={`${slotMotionClass} amc-control-deck shrink-0 rounded-[23px] relative flex flex-col justify-between gap-1 px-3.5 overflow-hidden ${deckEditBorderClass} ${
+              isCollapsed
+                ? 'min-h-0 py-0 border-0 opacity-0 translate-y-3 pointer-events-none'
+                : 'min-h-[180px] py-2.5 border opacity-100 translate-y-0'
+            }`}
           >
             <div className="h-10 shrink-0 flex items-center justify-end z-20">
               {settingsElement('left', 'dark-deck', true)}
@@ -1176,12 +1278,15 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
       return (
         <div
           ref={shellRef}
-          className="amc-ceramic-shell w-full h-full rounded-[29px] border border-[#CBD5E1] p-[7px] flex flex-col gap-2.5 overflow-hidden"
+          className={`amc-ceramic-shell amc-module-shell w-full h-full rounded-[29px] border border-[#CBD5E1] p-[7px] flex flex-col overflow-hidden ${
+            isCollapsed ? 'gap-0' : 'gap-2.5'
+          }`}
           data-console-model={model}
           data-orientation="portrait"
+          data-shell-transition={shellTransition}
         >
-          <div className="amc-control-deck flex-1 min-h-[160px] rounded-[23px] border border-[#CBD5E1]/90 p-[5px] flex flex-col">
-            <div className="amc-screen-well flex-1 min-h-0 rounded-[19px] border border-[#CBD5E1] bg-white overflow-hidden">
+          <div className="amc-control-deck flex-1 min-h-[160px] rounded-[23px] border border-[#CBD5E1]/90 p-[5px] flex flex-col overflow-hidden">
+            <div className="amc-module-primary amc-screen-well flex-1 min-h-0 rounded-[19px] border border-[#CBD5E1] bg-white overflow-hidden relative">
               <canvas
                 ref={mainCanvasRef}
                 onPointerDown={handleCanvasPointerDown}
@@ -1189,8 +1294,15 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
                 className="w-full h-full block touch-none"
                 data-testid="amc-main-canvas"
               />
+              {renderExitVeil()}
             </div>
-            <div className="h-[52px] shrink-0 px-2 flex items-center justify-end gap-2.5 z-20">
+            <div
+              className={`${slotMotionClass} shrink-0 px-2 flex items-center justify-end gap-2.5 z-20 overflow-hidden ${
+                isCollapsed
+                  ? 'h-0 opacity-0 translate-y-2 pointer-events-none'
+                  : 'h-[52px] opacity-100 translate-y-0'
+              }`}
+            >
               {settingsElement('left', 'dark-deck', false)}
               {renderHomeButton('w-10 h-10')}
             </div>
@@ -1202,9 +1314,13 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
             ref={controlDeckRef}
             data-testid="amc-control-deck"
             onPointerDown={handleDeckBackgroundPointerDown}
-            style={{ height: `${deckHeightPercent}%` }}
-            className={`amc-control-deck min-h-[146px] shrink-0 rounded-[23px] border relative flex items-center justify-between px-4 overflow-hidden ${deckEditBorderClass} ${
+            style={{ height: isCollapsed ? '0%' : `${deckHeightPercent}%` }}
+            className={`${slotMotionClass} amc-control-deck shrink-0 rounded-[23px] relative flex items-center justify-between px-4 overflow-hidden ${deckEditBorderClass} ${
               activeLayout.mirrored ? 'flex-row-reverse' : 'flex-row'
+            } ${
+              isCollapsed
+                ? 'min-h-0 border-0 opacity-0 translate-y-3 pointer-events-none'
+                : 'min-h-[146px] border opacity-100 translate-y-0'
             }`}
           >
             {renderEditableCluster(
@@ -1225,11 +1341,14 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
     return (
       <div
         ref={shellRef}
-        className="amc-ceramic-shell w-full h-full rounded-[29px] border border-[#CBD5E1] p-[7px] flex flex-col gap-2.5 overflow-hidden"
+        className={`amc-ceramic-shell amc-module-shell w-full h-full rounded-[29px] border border-[#CBD5E1] p-[7px] flex flex-col overflow-hidden ${
+          isCollapsed ? 'gap-0' : 'gap-2.5'
+        }`}
         data-console-model={model}
         data-orientation="portrait"
+        data-shell-transition={shellTransition}
       >
-        <div className="amc-screen-well flex-1 min-h-[140px] rounded-[22px] border-[2.5px] border-[#CBD5E1] bg-white overflow-hidden">
+        <div className="amc-module-primary amc-screen-well flex-1 min-h-[140px] rounded-[22px] border-[2.5px] border-[#CBD5E1] bg-white overflow-hidden relative">
           <canvas
             ref={mainCanvasRef}
             onPointerDown={handleCanvasPointerDown}
@@ -1238,6 +1357,7 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
             className="w-full h-full block touch-none"
             data-testid="amc-main-canvas"
           />
+          {renderExitVeil()}
         </div>
 
         {renderSeamHandle('deck')}
@@ -1246,8 +1366,12 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
           ref={controlDeckRef}
           data-testid="amc-control-deck"
           onPointerDown={handleDeckBackgroundPointerDown}
-          style={{ height: `${deckHeightPercent}%` }}
-          className={`amc-control-deck min-h-[164px] shrink-0 rounded-[23px] border relative flex flex-col justify-between gap-1.5 py-2.5 px-4 overflow-hidden ${deckEditBorderClass}`}
+          style={{ height: isCollapsed ? '0%' : `${deckHeightPercent}%` }}
+          className={`${slotMotionClass} amc-control-deck shrink-0 rounded-[23px] relative flex flex-col justify-between gap-1.5 px-4 overflow-hidden ${deckEditBorderClass} ${
+            isCollapsed
+              ? 'min-h-0 py-0 border-0 opacity-0 translate-y-3 pointer-events-none'
+              : 'min-h-[164px] py-2.5 border opacity-100 translate-y-0'
+          }`}
         >
           <div className="flex-1 min-h-0 w-full flex items-center justify-center">
             {model === 'dpad-only' &&
@@ -1262,35 +1386,56 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
               )}
 
             {model === 'dpad-action' && (
-              <div
-                className={`w-full flex items-center justify-between px-2 ${
-                  activeLayout.mirrored ? 'flex-row-reverse' : 'flex-row'
-                }`}
-              >
-                {renderEditableCluster(
-                  'leftCluster',
-                  <DpadControl
-                    size={124}
-                    pressed={pressedUi}
-                    onButtonChange={setButtonState}
-                    disabled={editMode}
-                  />
-                )}
-                {renderEditableCluster(
-                  'rightCluster',
-                  <button
-                    type="button"
-                    aria-label={game.actionLabel ?? 'Action'}
-                    {...bindActionControl('action')}
-                    className={`amc-keycap-accent amc-key-press w-[96px] h-[96px] rounded-full text-white flex items-center justify-center select-none touch-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] ${
-                      pressedUi.action ? 'amc-key-active' : ''
-                    }`}
-                  >
-                    {game.actionIcon === 'bolt' ? (
-                      <SprintFireIcon className="text-[42px] pointer-events-none select-none" />
-                    ) : null}
-                  </button>
-                )}
+              <div className="w-full grid grid-cols-[1fr_auto_1fr] items-center">
+                <div className="flex items-center justify-start pl-1">
+                  {activeLayout.mirrored
+                    ? renderEditableCluster(
+                        'rightCluster',
+                        <button
+                          type="button"
+                          aria-label={game.actionLabel ?? 'Action'}
+                          {...bindActionControl('action')}
+                          className={`amc-keycap-accent amc-key-press w-[54px] h-[54px] rounded-full text-white flex items-center justify-center select-none touch-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] ${
+                            pressedUi.action ? 'amc-key-active' : ''
+                          }`}
+                        >
+                          {game.actionIcon === 'bolt' ? (
+                            <SprintFireIcon className="text-[24px] pointer-events-none select-none" />
+                          ) : null}
+                        </button>
+                      )
+                    : null}
+                </div>
+                <div className="flex items-center justify-center">
+                  {renderEditableCluster(
+                    'leftCluster',
+                    <DpadControl
+                      size={124}
+                      pressed={pressedUi}
+                      onButtonChange={setButtonState}
+                      disabled={editMode}
+                    />
+                  )}
+                </div>
+                <div className="flex items-center justify-end pr-1">
+                  {!activeLayout.mirrored
+                    ? renderEditableCluster(
+                        'rightCluster',
+                        <button
+                          type="button"
+                          aria-label={game.actionLabel ?? 'Action'}
+                          {...bindActionControl('action')}
+                          className={`amc-keycap-accent amc-key-press w-[54px] h-[54px] rounded-full text-white flex items-center justify-center select-none touch-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] ${
+                            pressedUi.action ? 'amc-key-active' : ''
+                          }`}
+                        >
+                          {game.actionIcon === 'bolt' ? (
+                            <SprintFireIcon className="text-[24px] pointer-events-none select-none" />
+                          ) : null}
+                        </button>
+                      )
+                    : null}
+                </div>
               </div>
             )}
 
@@ -1361,11 +1506,9 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
   return (
     <div
       onContextMenu={(e) => e.preventDefault()}
-      className="amc-view-enter w-full h-full relative select-none"
+      className="w-full h-full relative select-none"
     >
       {renderPortraitShell()}
-
-      {renderEditToolbar()}
     </div>
   );
 };

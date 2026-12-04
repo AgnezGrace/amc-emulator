@@ -42,17 +42,6 @@ type PendingPromotion = {
   fileIndex: number;
 };
 
-type DragState = {
-  square: Square;
-  piece: { type: PieceSymbol; color: Color };
-  startX: number;
-  startY: number;
-  currentX: number;
-  currentY: number;
-  active: boolean;
-  wasAlreadySelected: boolean;
-};
-
 function getSquareFromCoords(
   clientX: number,
   clientY: number,
@@ -116,7 +105,6 @@ export const ChessTouchView: FC<AmcTouchViewProps> = ({
   const [outcome, setOutcome] = useState<ChessOutcome>({ kind: 'ongoing' });
   const [selectedSquare, setSelectedSquare] = useState<Square | null>(null);
   const [pendingPromo, setPendingPromo] = useState<PendingPromotion | null>(null);
-  const [dragState, setDragState] = useState<DragState | null>(null);
   const [botThinking, setBotThinking] = useState<boolean>(false);
   const [confirmResign, setConfirmResign] = useState<boolean>(false);
 
@@ -163,7 +151,6 @@ export const ChessTouchView: FC<AmcTouchViewProps> = ({
       setOutcome(restored.payload.outcome);
       setSelectedSquare(null);
       setPendingPromo(null);
-      setDragState(null);
       setConfirmResign(false);
       setRevision((r) => r + 1);
       return true;
@@ -191,7 +178,6 @@ export const ChessTouchView: FC<AmcTouchViewProps> = ({
       setOutcome({ kind: 'ongoing' });
       setSelectedSquare(null);
       setPendingPromo(null);
-      setDragState(null);
       setConfirmResign(false);
       setRevision((r) => r + 1);
     },
@@ -422,69 +408,14 @@ export const ChessTouchView: FC<AmcTouchViewProps> = ({
 
     const piece = chessRef.current.get(sq);
     if (piece && piece.color === playerColor) {
-      const wasAlreadySelected = selectedSquare === sq;
-      setSelectedSquare(sq);
-      setConfirmResign(false);
-      amcAudio.haptic(4);
-      try {
-        e.currentTarget.setPointerCapture(e.pointerId);
-      } catch {
-        return;
+      if (selectedSquare === sq) {
+        setSelectedSquare(null);
+      } else {
+        setSelectedSquare(sq);
+        setConfirmResign(false);
+        amcAudio.haptic(4);
       }
-      setDragState({
-        square: sq,
-        piece: { type: piece.type, color: piece.color },
-        startX: e.clientX,
-        startY: e.clientY,
-        currentX: e.clientX,
-        currentY: e.clientY,
-        active: false,
-        wasAlreadySelected,
-      });
     } else {
-      setSelectedSquare(null);
-    }
-  };
-
-  const handleBoardPointerMove = (e: PointerEvent<HTMLDivElement>): void => {
-    if (!dragState) return;
-    e.preventDefault();
-    const movedDist = Math.hypot(e.clientX - dragState.startX, e.clientY - dragState.startY);
-    setDragState((prev) =>
-      prev
-        ? {
-            ...prev,
-            currentX: e.clientX,
-            currentY: e.clientY,
-            active: prev.active || movedDist > 6,
-          }
-        : null
-    );
-  };
-
-  const handleBoardPointerUp = (e: PointerEvent<HTMLDivElement>): void => {
-    if (!dragState) return;
-    e.preventDefault();
-    const boardEl = boardRef.current;
-    const currentDrag = dragState;
-    setDragState(null);
-
-    if (!boardEl) return;
-    const dropSquare = getSquareFromCoords(
-      e.clientX,
-      e.clientY,
-      boardEl.getBoundingClientRect(),
-      flipped
-    );
-
-    if (currentDrag.active) {
-      if (dropSquare && dropSquare !== currentDrag.square) {
-        const moved = commitPlayerMove(currentDrag.square, dropSquare);
-        if (!moved) {
-          setSelectedSquare(null);
-        }
-      }
-    } else if (currentDrag.wasAlreadySelected && dropSquare === currentDrag.square) {
       setSelectedSquare(null);
     }
   };
@@ -712,10 +643,6 @@ export const ChessTouchView: FC<AmcTouchViewProps> = ({
         <div
           ref={boardRef}
           onPointerDown={handleBoardPointerDown}
-          onPointerMove={handleBoardPointerMove}
-          onPointerUp={handleBoardPointerUp}
-          onPointerCancel={() => setDragState(null)}
-          onLostPointerCapture={() => setDragState(null)}
           onContextMenu={(e) => e.preventDefault()}
           className="relative flex-1 aspect-square grid grid-cols-8 grid-rows-8 touch-none select-none cursor-pointer"
           data-testid="chess-board"
@@ -730,7 +657,6 @@ export const ChessTouchView: FC<AmcTouchViewProps> = ({
               const isLastTo = lastMove?.to === sq;
               const targetInfo = legalTargets.get(sq);
               const isCheckedKing = checkedKingSquare === sq;
-              const isBeingDragged = dragState?.active && dragState.square === sq;
 
               const baseBg = isLight ? 'bg-[#F1F5F9]' : 'bg-[#94A3B8]';
               const coordColor = isLight ? 'text-[#64748B]' : 'text-[#F8FAFC]';
@@ -782,8 +708,12 @@ export const ChessTouchView: FC<AmcTouchViewProps> = ({
                     </span>
                   )}
 
-                  {piece && !isBeingDragged && (
-                    <div className="relative z-10 w-[86%] h-[86%] pointer-events-none">
+                  {piece && (
+                    <div
+                      className={`relative z-10 w-[86%] h-[86%] pointer-events-none transition-transform duration-150 ${
+                        isSelected ? 'scale-[1.06]' : 'scale-100'
+                      }`}
+                    >
                       <StauntonPiece type={piece.type} color={piece.color} />
                     </div>
                   )}
@@ -884,21 +814,6 @@ export const ChessTouchView: FC<AmcTouchViewProps> = ({
           )}
         </div>
       </div>
-
-      {dragState?.active && (
-        <div
-          className="fixed z-50 pointer-events-none"
-          style={{
-            left: dragState.currentX - 28,
-            top: dragState.currentY - 52,
-            width: 56,
-            height: 56,
-            filter: 'drop-shadow(0 6px 8px rgba(0,0,0,0.28))',
-          }}
-        >
-          <StauntonPiece type={dragState.piece.type} color={dragState.piece.color} />
-        </div>
-      )}
 
       {renderStrip(bottomColor, bottomIsBot, bottomCaptured, bottomAdv, bottomClockMs, bottomActive)}
 
