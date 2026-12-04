@@ -1,4 +1,5 @@
 import type { FC } from 'react';
+import { Settings } from 'lucide-react';
 
 type IconProps = {
   className?: string;
@@ -135,11 +136,13 @@ export const PlayerCountIcon: FC<{ count: number; className?: string }> = ({
 };
 
 export const GearIcon: FC<IconProps> = ({ className = 'text-[26px]' }) => (
-  <MaterialSymbol name="settings" className={className} />
+  <Settings aria-hidden="true" size="1em" className={className} strokeWidth={2.2} />
 );
 
 export const HomeIcon: FC<IconProps> = ({ className = 'text-[26px]' }) => (
-  <MaterialSymbol name="home" filled className={className} />
+  <svg width="1em" height="1em" viewBox="0 0 24 24" className={className} fill="currentColor" aria-hidden="true">
+    <path d="m3 10 8-7a1.5 1.5 0 0 1 2 0l8 7v1.5h-2V20a1 1 0 0 1-1 1h-4v-7h-4v7H6a1 1 0 0 1-1-1v-8.5H3z" />
+  </svg>
 );
 
 export const ExportSaveIcon: FC<IconProps> = ({ className = 'w-5 h-5' }) => (
