@@ -13,7 +13,6 @@ import { amcAudio } from '../../core/audioSynth';
 import {
   computeCapturedMaterial,
   computeEvalBarWhitePercent,
-  createDefaultChessPayload,
   evaluateGameOutcome,
   findCheckedKingSquare,
   formatChessClock,
@@ -88,7 +87,8 @@ export const ChessTouchView: FC<AmcTouchViewProps> = ({
   onCloseSettings,
   bridgeRef,
 }) => {
-  const chessRef = useRef<Chess>(new Chess());
+  const [initialChess] = useState(() => new Chess());
+  const chessRef = useRef(initialChess);
   const boardRef = useRef<HTMLDivElement | null>(null);
   const botAbortRef = useRef<AbortController | null>(null);
   const requestEpochRef = useRef<number>(0);
@@ -108,10 +108,19 @@ export const ChessTouchView: FC<AmcTouchViewProps> = ({
   const [botThinking, setBotThinking] = useState<boolean>(false);
   const [confirmResign, setConfirmResign] = useState<boolean>(false);
 
-  const stateSnapshotRef = useRef<PersistedChessPayload>(createDefaultChessPayload());
-  stateSnapshotRef.current = {
-    pgn: chessRef.current.pgn(),
-    fen: chessRef.current.fen(),
+  const position = useMemo(() => {
+    const chess = chessRef.current;
+    return {
+      fen: chess.fen(),
+      pgn: chess.pgn(),
+      history: chess.history({ verbose: true }),
+      board: chess.board(),
+    };
+  }, [revision]);
+
+  const snapshot: PersistedChessPayload = {
+    pgn: position.pgn,
+    fen: position.fen,
     playerColor,
     botTier,
     timeControl,
@@ -122,6 +131,9 @@ export const ChessTouchView: FC<AmcTouchViewProps> = ({
     evalMate,
     outcome,
   };
+
+  const stateSnapshotRef = useRef(snapshot);
+  stateSnapshotRef.current = snapshot;
 
   const abortBotRequest = useCallback((): void => {
     requestEpochRef.current += 1;
@@ -211,7 +223,7 @@ export const ChessTouchView: FC<AmcTouchViewProps> = ({
 
   const chess = chessRef.current;
   const turn = chess.turn();
-  const moveHistory = chess.history({ verbose: true });
+  const moveHistory = position.history;
   const moveCount = moveHistory.length;
   const lastMove = moveCount > 0 ? moveHistory[moveCount - 1] : null;
   const isOngoing = outcome.kind === 'ongoing';
@@ -524,7 +536,7 @@ export const ChessTouchView: FC<AmcTouchViewProps> = ({
   const canUndo =
     moveCount > 0 && !(playerColor === 'b' && moveCount === 1) && !editMode;
 
-  const boardMatrix = chess.board();
+  const boardMatrix = position.board;
   const displayRows = flipped ? [7, 6, 5, 4, 3, 2, 1, 0] : [0, 1, 2, 3, 4, 5, 6, 7];
   const displayCols = flipped ? [7, 6, 5, 4, 3, 2, 1, 0] : [0, 1, 2, 3, 4, 5, 6, 7];
 

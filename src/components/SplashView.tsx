@@ -55,7 +55,7 @@ export const SplashView: FC<SplashViewProps> = ({ onContinue }) => {
     >
       <div className="h-8" aria-hidden="true" />
       <div
-        className={`flex flex-col items-center gap-2.5 transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+        className={`flex flex-col items-center gap-2.5 transition-[scale,translate,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
           exiting ? 'scale-[1.08] opacity-0' : 'scale-100 opacity-100'
         }`}
       >
@@ -63,8 +63,8 @@ export const SplashView: FC<SplashViewProps> = ({ onContinue }) => {
           AMC
         </h1>
         <div
-          className={`h-1 rounded-full bg-[#2563EB] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-            exiting ? 'w-28 opacity-0' : 'w-10 opacity-100'
+          className={`h-1 w-10 rounded-full bg-[#2563EB] transition-[scale,translate,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+            exiting ? 'scale-x-[2.8] opacity-0' : 'scale-x-100 opacity-100'
           }`}
           aria-hidden="true"
         />
@@ -75,7 +75,7 @@ export const SplashView: FC<SplashViewProps> = ({ onContinue }) => {
         </p>
       </div>
       <span
-        className={`text-[15px] font-bold italic tracking-[0.14em] text-[#64748B] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+        className={`text-[15px] font-bold italic tracking-[0.14em] text-[#64748B] transition-[scale,translate,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
           exiting ? 'translate-y-4 opacity-0' : 'translate-y-0 opacity-100'
         }`}
       >

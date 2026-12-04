@@ -67,14 +67,15 @@ export const SettingsDrawer: FC<SettingsDrawerProps> = ({
         type="button"
         aria-label={showConfirm ? 'Confirm control layout' : 'Edit control layout'}
         aria-pressed={editMode}
+        aria-expanded={editMode}
         disabled={blocked}
         aria-disabled={blocked}
         onClick={onToggleEditMode}
-        className={`relative w-8 h-8 shrink-0 flex items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-92 ${triggerToneClass}`}
+        className={`relative w-8 h-8 shrink-0 flex items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] transition-[rotate,scale,opacity,color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-92 ${triggerToneClass}`}
       >
         <span
           aria-hidden="true"
-          className={`absolute inset-0 flex items-center justify-center transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+          className={`absolute inset-0 flex items-center justify-center transition-[rotate,scale,opacity,color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
             showConfirm
               ? 'opacity-0 scale-50 rotate-90'
               : editMode
@@ -86,7 +87,7 @@ export const SettingsDrawer: FC<SettingsDrawerProps> = ({
         </span>
         <span
           aria-hidden="true"
-          className={`absolute inset-0 flex items-center justify-center transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+          className={`absolute inset-0 flex items-center justify-center transition-[rotate,scale,opacity,color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
             showConfirm ? 'opacity-100 scale-100 rotate-0' : 'opacity-0 scale-50 -rotate-90'
           }`}
         >
@@ -100,61 +101,63 @@ export const SettingsDrawer: FC<SettingsDrawerProps> = ({
           data-open={expanded ? 'true' : 'false'}
           aria-hidden={!expanded}
         >
-          <div
-            role="toolbar"
-            aria-label="Universal control layout tools"
-            className={`min-w-0 overflow-hidden flex items-center gap-0.5 text-[#1E293B] transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-              expandDirection === 'left' ? 'pr-1 pl-0.5 flex-row-reverse' : 'pl-1 pr-0.5 flex-row'
-            } ${
-              expanded
-                ? 'translate-x-0 pointer-events-auto'
-                : expandDirection === 'left'
-                  ? 'translate-x-3 pointer-events-none'
-                  : '-translate-x-3 pointer-events-none'
-            }`}
-          >
-            <span className="h-4 w-px bg-[#CBD5E1] shrink-0 mx-0.5" aria-hidden="true" />
-            <button
-              type="button"
-              tabIndex={toolTabIndex}
-              aria-label="Mirror controls"
-              aria-pressed={tools.mirrored}
-              onClick={tools.onToggleMirror}
-              className={`w-8 h-8 shrink-0 rounded-full flex items-center justify-center transition-colors duration-200 active:scale-90 cursor-pointer ${
-                tools.mirrored
-                  ? 'bg-[#2563EB] text-white'
-                  : 'hover:bg-[#EFF6FF] hover:text-[#2563EB]'
+          <div className={`min-w-0 overflow-hidden flex ${expandDirection === 'left' ? 'justify-end' : 'justify-start'}`}>
+            <div
+              role="toolbar"
+              aria-label="Universal control layout tools"
+              className={`w-max shrink-0 flex items-center gap-0.5 text-[#1E293B] transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                expandDirection === 'left' ? 'pr-1 pl-0.5 flex-row-reverse' : 'pl-1 pr-0.5 flex-row'
+              } ${
+                expanded
+                  ? 'translate-x-0 pointer-events-auto'
+                  : expandDirection === 'left'
+                    ? 'translate-x-3 pointer-events-none'
+                    : '-translate-x-3 pointer-events-none'
               }`}
             >
-              <MirrorIcon className="text-[19px]" />
-            </button>
-            <button
-              type="button"
-              tabIndex={toolTabIndex}
-              aria-label="Decrease control size"
-              onClick={tools.onScaleDown}
-              className="w-8 h-8 shrink-0 rounded-full flex items-center justify-center hover:bg-[#EFF6FF] hover:text-[#2563EB] active:scale-90 transition-transform cursor-pointer"
-            >
-              <ScaleDownIcon className="text-[19px]" />
-            </button>
-            <button
-              type="button"
-              tabIndex={toolTabIndex}
-              aria-label="Increase control size"
-              onClick={tools.onScaleUp}
-              className="w-8 h-8 shrink-0 rounded-full flex items-center justify-center hover:bg-[#EFF6FF] hover:text-[#2563EB] active:scale-90 transition-transform cursor-pointer"
-            >
-              <ScaleUpIcon className="text-[19px]" />
-            </button>
-            <button
-              type="button"
-              tabIndex={toolTabIndex}
-              aria-label="Reset control layout"
-              onClick={tools.onReset}
-              className="w-8 h-8 shrink-0 rounded-full flex items-center justify-center hover:bg-[#EFF6FF] hover:text-[#2563EB] active:scale-90 transition-transform cursor-pointer"
-            >
-              <ResetIcon className="text-[19px]" />
-            </button>
+              <span className="h-4 w-px bg-[#CBD5E1] shrink-0 mx-0.5" aria-hidden="true" />
+              <button
+                type="button"
+                tabIndex={toolTabIndex}
+                aria-label="Mirror controls"
+                aria-pressed={tools.mirrored}
+                onClick={tools.onToggleMirror}
+                className={`w-8 h-8 shrink-0 rounded-full flex items-center justify-center transition-colors duration-200 active:scale-90 cursor-pointer ${
+                  tools.mirrored
+                    ? 'bg-[#2563EB] text-white'
+                    : 'hover:bg-[#EFF6FF] hover:text-[#2563EB]'
+                }`}
+              >
+                <MirrorIcon className="text-[19px]" />
+              </button>
+              <button
+                type="button"
+                tabIndex={toolTabIndex}
+                aria-label="Decrease control size"
+                onClick={tools.onScaleDown}
+                className="w-8 h-8 shrink-0 rounded-full flex items-center justify-center hover:bg-[#EFF6FF] hover:text-[#2563EB] active:scale-90 transition-transform cursor-pointer"
+              >
+                <ScaleDownIcon className="text-[19px]" />
+              </button>
+              <button
+                type="button"
+                tabIndex={toolTabIndex}
+                aria-label="Increase control size"
+                onClick={tools.onScaleUp}
+                className="w-8 h-8 shrink-0 rounded-full flex items-center justify-center hover:bg-[#EFF6FF] hover:text-[#2563EB] active:scale-90 transition-transform cursor-pointer"
+              >
+                <ScaleUpIcon className="text-[19px]" />
+              </button>
+              <button
+                type="button"
+                tabIndex={toolTabIndex}
+                aria-label="Reset control layout"
+                onClick={tools.onReset}
+                className="w-8 h-8 shrink-0 rounded-full flex items-center justify-center hover:bg-[#EFF6FF] hover:text-[#2563EB] active:scale-90 transition-transform cursor-pointer"
+              >
+                <ResetIcon className="text-[19px]" />
+              </button>
+            </div>
           </div>
         </div>
       ) : null}

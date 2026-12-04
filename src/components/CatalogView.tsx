@@ -171,7 +171,7 @@ export const CatalogView: FC<CatalogViewProps> = ({ games, onSelectGame }) => {
                 aria-label={game.title}
                 onClick={() => handleLaunchGame(game)}
                 style={isLaunching ? undefined : { animationDelay: `${staggerMs}ms` }}
-                className={`amc-cartridge-tile aspect-square rounded-[22px] border border-[#CBD5E1]/90 flex items-center justify-center p-3 transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] cursor-pointer ${accentClass} ${motionClass}`}
+                className={`amc-cartridge-tile aspect-square rounded-[22px] border border-[#CBD5E1]/90 flex items-center justify-center p-3 transition-[scale,translate,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] cursor-pointer ${accentClass} ${motionClass}`}
               >
                 <Icon className="w-[72%] h-[72%]" />
               </button>
@@ -186,7 +186,7 @@ export const CatalogView: FC<CatalogViewProps> = ({ games, onSelectGame }) => {
               aria-label={`Empty cartridge slot ${index + 1}`}
               onClick={() => handleEmptyTap(index)}
               style={isLaunching ? undefined : { animationDelay: `${staggerMs}ms` }}
-              className={`aspect-square rounded-[22px] bg-[#E8EEF5]/80 border border-dashed border-[#CBD5E1] text-[#94A3B8] flex items-center justify-center p-2 hover:bg-[#E2EAF3] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] cursor-pointer ${
+              className={`aspect-square rounded-[22px] bg-[#E8EEF5]/80 border border-dashed border-[#CBD5E1] text-[#94A3B8] flex items-center justify-center p-2 hover:bg-[#E2EAF3] transition-[scale,translate,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] cursor-pointer ${
                 isLaunching
                   ? 'scale-[0.8] opacity-0 pointer-events-none'
                   : isNudged
@@ -201,7 +201,7 @@ export const CatalogView: FC<CatalogViewProps> = ({ games, onSelectGame }) => {
       </div>
 
       <div
-        className={`shrink-0 pt-4 flex items-center justify-center gap-3 transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+        className={`shrink-0 pt-4 flex items-center justify-center gap-3 transition-[scale,translate,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
           isLaunching
             ? 'translate-y-6 scale-90 opacity-0 pointer-events-none'
             : 'amc-bar-rise-in'

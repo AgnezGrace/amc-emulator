@@ -166,28 +166,21 @@
   opacity: 1;
 }
 
-.amc-module-shell {
-  transition: gap 380ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.amc-module-slot {
-  transition:
-    height 380ms cubic-bezier(0.22, 1, 0.36, 1),
-    min-height 380ms cubic-bezier(0.22, 1, 0.36, 1),
-    padding-top 380ms cubic-bezier(0.22, 1, 0.36, 1),
-    padding-bottom 380ms cubic-bezier(0.22, 1, 0.36, 1),
-    border-width 320ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 280ms cubic-bezier(0.22, 1, 0.36, 1),
-    transform 380ms cubic-bezier(0.22, 1, 0.36, 1);
-  will-change: height, opacity, transform;
-}
-
+.amc-module-slot,
 .amc-module-primary {
   transition:
-    border-radius 380ms cubic-bezier(0.22, 1, 0.36, 1),
-    border-color 320ms cubic-bezier(0.22, 1, 0.36, 1),
-    transform 380ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 320ms cubic-bezier(0.22, 1, 0.36, 1);
+    translate 380ms cubic-bezier(0.22, 1, 0.36, 1),
+    scale 380ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+[data-shell-transition="entering"] .amc-screen-well.amc-module-primary {
+  scale: 0.96;
+  opacity: 0;
+}
+
+[data-shell-transition="exiting"] .amc-screen-well.amc-module-primary {
+  scale: 0.98;
 }
 
 .amc-console-bezel {
@@ -377,9 +370,9 @@
     animation: none;
   }
 
+  .amc-ceramic-shell [class*="transition-"],
   .amc-settings-capsule,
   .amc-settings-track,
-  .amc-module-shell,
   .amc-module-slot,
   .amc-module-primary {
     transition: none;
