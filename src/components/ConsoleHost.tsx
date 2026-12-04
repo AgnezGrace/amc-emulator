@@ -116,7 +116,7 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
   const mainCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const hudCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<AmcGameEngine | null>(null);
-  const touchBridgeRef = useRef<AmcTouchBridge | null>(null);
+  const viewBridgeRef = useRef<AmcTouchBridge | null>(null);
   const [initialSavedState] = useState(() => loadAutoSave(game.id));
 
   const heldRef = useRef<Record<AmcButtonId, boolean>>(createEmptyButtonRecord());
@@ -202,12 +202,10 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
     };
   }, []);
 
-  const getActiveStateCarrier = useCallback((): AmcTouchBridge | null => {
-    if (game.TouchView) {
-      return touchBridgeRef.current;
-    }
-    return engineRef.current;
-  }, [game.TouchView]);
+  const hasGameView = Boolean(game.TouchView || game.DeckView);
+  const getActiveStateCarrier = useCallback((): AmcTouchBridge | null => (
+    hasGameView ? viewBridgeRef.current : engineRef.current
+  ), [hasGameView]);
 
   const computeLiveCollisions = useCallback((): string[] => {
     const deckEl = controlDeckRef.current;
@@ -262,7 +260,7 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
   }, [editMode, syncCollisionState]);
 
   useEffect(() => {
-    if (game.TouchView) {
+    if (hasGameView) {
       engineRef.current = null;
     } else {
       engineRef.current = game.createEngine({ playerCount, savedState: initialSavedState });
@@ -276,7 +274,7 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
     setCollidingClusters([]);
 
     const autoSaveInterval = window.setInterval(() => {
-      const carrier = game.TouchView ? touchBridgeRef.current : engineRef.current;
+      const carrier = getActiveStateCarrier();
       if (carrier) {
         persistAutoSave(game.id, carrier.serialize());
       }
@@ -284,13 +282,13 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
 
     return () => {
       window.clearInterval(autoSaveInterval);
-      const carrier = game.TouchView ? touchBridgeRef.current : engineRef.current;
+      const carrier = getActiveStateCarrier();
       if (carrier) {
         persistAutoSave(game.id, carrier.serialize());
       }
       engineRef.current = null;
     };
-  }, [game, initialSavedState, playerCount]);
+  }, [game, getActiveStateCarrier, hasGameView, initialSavedState, playerCount]);
 
   const enterEditMode = useCallback((): void => {
     setDraftLayout(savedLayoutRef.current);
@@ -351,6 +349,7 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
           return;
         }
       }
+      if (game.DeckView) return;
       const mapped = mapKeyToButton(e.key, game.consoleModel);
       if (mapped) {
         e.preventDefault();
@@ -359,6 +358,7 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
     };
 
     const handleKeyUp = (e: KeyboardEvent): void => {
+      if (game.DeckView) return;
       const mapped = mapKeyToButton(e.key, game.consoleModel);
       if (mapped) {
         e.preventDefault();
@@ -377,10 +377,10 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
       window.removeEventListener('blur', clearAllInputs);
       document.removeEventListener('visibilitychange', clearAllInputs);
     };
-  }, [cancelEditMode, game.consoleModel, setButtonState]);
+  }, [cancelEditMode, game.consoleModel, game.DeckView, setButtonState]);
 
   useEffect(() => {
-    if (game.TouchView) {
+    if (hasGameView) {
       return () => {
         delete document.body.dataset.gameState;
       };
@@ -429,7 +429,7 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
       hud?.disconnect();
       delete document.body.dataset.gameState;
     };
-  }, [game]);
+  }, [game, hasGameView]);
 
   const updateDraftLayout = useCallback(
     (updater: (curr: ControlLayoutConfig) => ControlLayoutConfig): void => {
@@ -956,7 +956,7 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
                   editMode={editMode}
                   settingsOpen={touchSettingsOpen}
                   onCloseSettings={() => setTouchSettingsOpen(false)}
-                  bridgeRef={touchBridgeRef}
+                  bridgeRef={viewBridgeRef}
                 />
               </div>
             ) : (
@@ -1261,7 +1261,7 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
       );
     }
 
-    return (
+    const renderModules = (screen: ReactNode, controls: ReactNode) => (
       <div
         ref={shellRef}
         className="amc-ceramic-shell w-full h-full rounded-[29px] border border-[#CBD5E1] p-[7px] flex flex-col overflow-hidden gap-2.5"
@@ -1270,14 +1270,7 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
         data-shell-transition={shellTransition}
       >
         <div className="amc-module-primary amc-screen-well flex-1 min-h-[140px] rounded-[22px] border-[2.5px] border-[#CBD5E1] bg-white overflow-hidden relative">
-          <canvas
-            ref={mainCanvasRef}
-            onPointerDown={handleCanvasPointerDown}
-            onPointerMove={handleCanvasPointerMove}
-            onContextMenu={(e) => e.preventDefault()}
-            className="w-full h-full block touch-none"
-            data-testid="amc-main-canvas"
-          />
+          {screen}
           {renderExitVeil()}
         </div>
 
@@ -1288,129 +1281,12 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
           data-testid="amc-control-deck"
           onPointerDown={handleDeckBackgroundPointerDown}
           style={{ height: `${deckHeightPercent}%` }}
-          className={`amc-module-slot amc-control-deck min-h-[164px] py-2.5 border shrink-0 rounded-[23px] relative flex flex-col justify-between gap-1.5 px-4 overflow-hidden ${deckEditBorderClass} ${
+          className={`amc-module-slot amc-control-deck ${game.DeckView ? 'min-h-[196px]' : 'min-h-[164px]'} py-2.5 border shrink-0 rounded-[23px] relative flex flex-col justify-between gap-1.5 px-4 overflow-hidden ${deckEditBorderClass} ${
             isCollapsed ? 'opacity-0 translate-y-3 pointer-events-none' : 'opacity-100 translate-y-0'
           }`}
         >
           <div className="flex-1 min-h-0 w-full flex items-center justify-center">
-            {model === 'dpad-only' &&
-              renderEditableCluster(
-                'leftCluster',
-                <DpadControl
-                  size={134}
-                  pressed={pressedUi}
-                  onButtonChange={setButtonState}
-                  disabled={editMode}
-                />
-              )}
-
-            {model === 'dpad-action' && (
-              <div className="w-full grid grid-cols-[1fr_auto_1fr] items-center">
-                <div className="flex items-center justify-start pl-1">
-                  {activeLayout.mirrored
-                    ? renderEditableCluster(
-                        'rightCluster',
-                        <button
-                          type="button"
-                          aria-label={game.actionLabel ?? 'Action'}
-                          {...bindActionControl('action')}
-                          className={`amc-keycap-accent amc-key-press w-[54px] h-[54px] rounded-full text-white flex items-center justify-center select-none touch-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] ${
-                            pressedUi.action ? 'amc-key-active' : ''
-                          }`}
-                        >
-                          {game.actionIcon === 'bolt' ? (
-                            <SprintFireIcon className="text-[24px] pointer-events-none select-none" />
-                          ) : null}
-                        </button>
-                      )
-                    : null}
-                </div>
-                <div className="flex items-center justify-center">
-                  {renderEditableCluster(
-                    'leftCluster',
-                    <DpadControl
-                      size={124}
-                      pressed={pressedUi}
-                      onButtonChange={setButtonState}
-                      disabled={editMode}
-                    />
-                  )}
-                </div>
-                <div className="flex items-center justify-end pr-1">
-                  {!activeLayout.mirrored
-                    ? renderEditableCluster(
-                        'rightCluster',
-                        <button
-                          type="button"
-                          aria-label={game.actionLabel ?? 'Action'}
-                          {...bindActionControl('action')}
-                          className={`amc-keycap-accent amc-key-press w-[54px] h-[54px] rounded-full text-white flex items-center justify-center select-none touch-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] ${
-                            pressedUi.action ? 'amc-key-active' : ''
-                          }`}
-                        >
-                          {game.actionIcon === 'bolt' ? (
-                            <SprintFireIcon className="text-[24px] pointer-events-none select-none" />
-                          ) : null}
-                        </button>
-                      )
-                    : null}
-                </div>
-              </div>
-            )}
-
-            {model === 'single-button' &&
-              renderEditableCluster(
-                'rightCluster',
-                <button
-                  type="button"
-                  aria-label="Action"
-                  {...bindActionControl('action')}
-                  className={`amc-keycap-accent amc-key-press w-[106px] h-[106px] rounded-full flex items-center justify-center select-none touch-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] ${
-                    pressedUi.action ? 'amc-key-active' : ''
-                  }`}
-                >
-                  <span className="w-8 h-8 rounded-full border-[3px] border-white/55 pointer-events-none" />
-                </button>
-              )}
-
-            {model === 'dual-button' && (
-              <div
-                className={`flex items-center justify-center gap-7 ${
-                  activeLayout.mirrored ? 'flex-row-reverse' : 'flex-row'
-                }`}
-              >
-                {renderEditableCluster(
-                  'leftCluster',
-                  <button
-                    type="button"
-                    aria-label="Left action"
-                    {...bindActionControl('leftAction')}
-                    className={`amc-keycap amc-key-press w-[94px] h-[94px] rounded-full border border-[#CBD5E1] text-[#334155] flex items-center justify-center select-none touch-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] ${
-                      pressedUi.leftAction ? 'amc-key-active bg-[#DBEAFE] text-[#2563EB]' : ''
-                    }`}
-                  >
-                    <svg viewBox="0 0 24 24" fill="currentColor" className="w-8 h-8 pointer-events-none" aria-hidden="true">
-                      <path d="M15.5 5.5 9 12l6.5 6.5-1.5 1.5L6 12l8-8 1.5 1.5Z" />
-                    </svg>
-                  </button>
-                )}
-                {renderEditableCluster(
-                  'rightCluster',
-                  <button
-                    type="button"
-                    aria-label="Right action"
-                    {...bindActionControl('rightAction')}
-                    className={`amc-keycap-accent amc-key-press w-[94px] h-[94px] rounded-full text-white flex items-center justify-center select-none touch-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] ${
-                      pressedUi.rightAction ? 'amc-key-active' : ''
-                    }`}
-                  >
-                    <svg viewBox="0 0 24 24" fill="currentColor" className="w-8 h-8 pointer-events-none" aria-hidden="true">
-                      <path d="M8.5 5.5 15 12l-6.5 6.5L10 20l8-8-8-8-1.5 1.5Z" />
-                    </svg>
-                  </button>
-                )}
-              </div>
-            )}
+            {controls}
           </div>
 
           <div className="h-10 shrink-0 flex items-center justify-between z-20">
@@ -1419,6 +1295,151 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
           </div>
         </div>
       </div>
+    );
+    const DeckView = game.DeckView;
+    if (DeckView) {
+      return (
+        <DeckView
+          initialSavedState={initialSavedState}
+          bridgeRef={viewBridgeRef}
+          paused={editMode || isExiting}
+          mirrored={activeLayout.mirrored}
+          renderModules={(screen, controls) => renderModules(screen,
+            renderEditableCluster('leftCluster', controls, 'w-full max-w-[340px] h-full max-h-[178px]')
+          )}
+        />
+      );
+    }
+
+    return renderModules(
+      <canvas
+        ref={mainCanvasRef}
+        onPointerDown={handleCanvasPointerDown}
+        onPointerMove={handleCanvasPointerMove}
+        onContextMenu={(e) => e.preventDefault()}
+        className="w-full h-full block touch-none"
+        data-testid="amc-main-canvas"
+      />,
+      <>
+        {model === 'dpad-only' &&
+          renderEditableCluster(
+            'leftCluster',
+            <DpadControl
+              size={134}
+              pressed={pressedUi}
+              onButtonChange={setButtonState}
+              disabled={editMode}
+            />
+          )}
+
+        {model === 'dpad-action' && (
+          <div className="w-full grid grid-cols-[1fr_auto_1fr] items-center">
+            <div className="flex items-center justify-start pl-1">
+              {activeLayout.mirrored
+                ? renderEditableCluster(
+                    'rightCluster',
+                    <button
+                      type="button"
+                      aria-label={game.actionLabel ?? 'Action'}
+                      {...bindActionControl('action')}
+                      className={`amc-keycap-accent amc-key-press w-[54px] h-[54px] rounded-full text-white flex items-center justify-center select-none touch-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] ${
+                        pressedUi.action ? 'amc-key-active' : ''
+                      }`}
+                    >
+                      {game.actionIcon === 'bolt' ? (
+                        <SprintFireIcon className="text-[24px] pointer-events-none select-none" />
+                      ) : null}
+                    </button>
+                  )
+                : null}
+            </div>
+            <div className="flex items-center justify-center">
+              {renderEditableCluster(
+                'leftCluster',
+                <DpadControl
+                  size={124}
+                  pressed={pressedUi}
+                  onButtonChange={setButtonState}
+                  disabled={editMode}
+                />
+              )}
+            </div>
+            <div className="flex items-center justify-end pr-1">
+              {!activeLayout.mirrored
+                ? renderEditableCluster(
+                    'rightCluster',
+                    <button
+                      type="button"
+                      aria-label={game.actionLabel ?? 'Action'}
+                      {...bindActionControl('action')}
+                      className={`amc-keycap-accent amc-key-press w-[54px] h-[54px] rounded-full text-white flex items-center justify-center select-none touch-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] ${
+                        pressedUi.action ? 'amc-key-active' : ''
+                      }`}
+                    >
+                      {game.actionIcon === 'bolt' ? (
+                        <SprintFireIcon className="text-[24px] pointer-events-none select-none" />
+                      ) : null}
+                    </button>
+                  )
+                : null}
+            </div>
+          </div>
+        )}
+
+        {model === 'single-button' &&
+          renderEditableCluster(
+            'rightCluster',
+            <button
+              type="button"
+              aria-label="Action"
+              {...bindActionControl('action')}
+              className={`amc-keycap-accent amc-key-press w-[106px] h-[106px] rounded-full flex items-center justify-center select-none touch-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] ${
+                pressedUi.action ? 'amc-key-active' : ''
+              }`}
+            >
+              <span className="w-8 h-8 rounded-full border-[3px] border-white/55 pointer-events-none" />
+            </button>
+          )}
+
+        {model === 'dual-button' && (
+          <div
+            className={`flex items-center justify-center gap-7 ${
+              activeLayout.mirrored ? 'flex-row-reverse' : 'flex-row'
+            }`}
+          >
+            {renderEditableCluster(
+              'leftCluster',
+              <button
+                type="button"
+                aria-label="Left action"
+                {...bindActionControl('leftAction')}
+                className={`amc-keycap amc-key-press w-[94px] h-[94px] rounded-full border border-[#CBD5E1] text-[#334155] flex items-center justify-center select-none touch-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] ${
+                  pressedUi.leftAction ? 'amc-key-active bg-[#DBEAFE] text-[#2563EB]' : ''
+                }`}
+              >
+                <svg viewBox="0 0 24 24" fill="currentColor" className="w-8 h-8 pointer-events-none" aria-hidden="true">
+                  <path d="M15.5 5.5 9 12l6.5 6.5-1.5 1.5L6 12l8-8 1.5 1.5Z" />
+                </svg>
+              </button>
+            )}
+            {renderEditableCluster(
+              'rightCluster',
+              <button
+                type="button"
+                aria-label="Right action"
+                {...bindActionControl('rightAction')}
+                className={`amc-keycap-accent amc-key-press w-[94px] h-[94px] rounded-full text-white flex items-center justify-center select-none touch-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] ${
+                  pressedUi.rightAction ? 'amc-key-active' : ''
+                }`}
+              >
+                <svg viewBox="0 0 24 24" fill="currentColor" className="w-8 h-8 pointer-events-none" aria-hidden="true">
+                  <path d="M8.5 5.5 15 12l-6.5 6.5L10 20l8-8-8-8-1.5 1.5Z" />
+                </svg>
+              </button>
+            )}
+          </div>
+        )}
+      </>
     );
   };
 

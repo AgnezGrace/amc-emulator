@@ -19,10 +19,10 @@ type SceneProps = Pick<TillState, 'customer' | 'seed'> & { result: 'served' | 'm
 export function drawMarket(ctx: CanvasRenderingContext2D, width: number, height: number, scene: SceneProps, arrival = 1) {
   const { shop, people } = getArt();
   ctx.save();
-  ctx.scale(width / 320, height / 152);
+  ctx.scale(width / 320, height / 170);
   ctx.imageSmoothingEnabled = false;
-  ctx.fillStyle = '#f5d7a4';
-  ctx.fillRect(0, 0, 320, 152);
+  ctx.fillStyle = '#babcdf';
+  ctx.fillRect(0, 0, 320, 170);
   if (shop.naturalWidth) ctx.drawImage(shop, 0, 0);
   if (people.naturalWidth) {
     const places = [150, 89, 31, -28];
@@ -32,7 +32,7 @@ export function drawMarket(ctx: CanvasRenderingContext2D, width: number, height:
       const x = Math.round(places[slot + 1] + (places[slot] - places[slot + 1]) * arrival);
       const floor = 132 - slot * 3;
       const step = Math.round(Math.abs(Math.sin(arrival * Math.PI * 3)) * 2);
-      ctx.fillStyle = '#a77e6766';
+      ctx.fillStyle = '#61628c66';
       ctx.beginPath();
       ctx.ellipse(x, floor, 18 - slot, 3, 0, 0, Math.PI * 2);
       ctx.fill();
@@ -41,12 +41,12 @@ export function drawMarket(ctx: CanvasRenderingContext2D, width: number, height:
       ctx.drawImage(people, sprite * 36, 0, 36, 56, x - Math.floor(w / 2), floor - h - step, w, h);
       if (slot === 0 && arrival === 1) {
         const y = floor - h - 12;
-        ctx.fillStyle = '#66534b';
+        ctx.fillStyle = '#433c60';
         ctx.fillRect(x - 6, y, 15, 11);
         ctx.fillRect(x - 2, y + 10, 4, 3);
-        ctx.fillStyle = '#fff3ca';
+        ctx.fillStyle = '#eef1ff';
         ctx.fillRect(x - 5, y + 1, 13, 9);
-        ctx.fillStyle = scene.result === 'missed' ? '#b65c46' : '#4d806b';
+        ctx.fillStyle = scene.result === 'missed' ? '#a94768' : '#376e86';
         if (scene.result === 'served') {
           ctx.fillRect(x - 3, y + 5, 3, 2); ctx.fillRect(x, y + 7, 2, 1);
           ctx.fillRect(x + 1, y + 5, 2, 2); ctx.fillRect(x + 3, y + 3, 2, 2);
@@ -75,7 +75,7 @@ export const ShopScene = memo(function ShopScene({ customer, seed, result }: Sce
     const paint = () => {
       cancelAnimationFrame(frame);
       const t = animate ? Math.min(1, (performance.now() - start) / 480) : 1;
-      drawMarket(ctx, 320, 152, { customer, seed, result }, 1 - (1 - t) ** 2);
+      drawMarket(ctx, 320, 170, { customer, seed, result }, 1 - (1 - t) ** 2);
       if (t < 1) frame = requestAnimationFrame(paint);
     };
     assets.shop.addEventListener('load', paint);
@@ -87,5 +87,5 @@ export const ShopScene = memo(function ShopScene({ customer, seed, result }: Sce
       assets.people.removeEventListener('load', paint);
     };
   }, [customer, seed, result]);
-  return <canvas ref={canvasRef} width={320} height={152} role="img" aria-label="Kasir di balik mesin kasir Toko Mentari dan pelanggan yang mengantre" />;
+  return <canvas ref={canvasRef} width={320} height={170} role="img" aria-label="Kasir di balik meja kasir dan pelanggan yang mengantre" />;
 });
