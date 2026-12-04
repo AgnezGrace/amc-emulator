@@ -190,3 +190,87 @@ describe('Alpha in the regular formation', () => {
     }
   });
 });
+
+describe('Star Breaker laser', () => {
+  function bossEncounter() {
+    const state = createStarBreakerState();
+    deserializeStarBreaker(state, { wave: 33, score: 103940, weaponMode: 1, powerLevel: 3 });
+    Object.assign(state.boss, { entering: false, y: 0.21, vx: 0 });
+    state.enemies = [];
+    const input = createInput();
+    input.held.a = true;
+    return { state, input };
+  }
+
+  it('holds a continuous beam to the boss and deals damage only at the firing cadence', () => {
+    const { state, input } = bossEncounter();
+    const hp = state.boss.hp;
+    for (let i = 0; i < 15; i++) {
+      stepStarBreaker(state, 1 / 60, input);
+      assert.equal(state.laserEndY, state.boss.y + 0.11);
+      assert.equal(state.boss.hp, hp - 3);
+    }
+    const active = state.projectiles.filter(p => p.active);
+    assert.equal(active.length, 2);
+    assert.ok(active.every(p => p.visual === 'shotMissile' && p.homing));
+
+    for (let i = 0; i < 4; i++) stepStarBreaker(state, 1 / 60, input);
+    assert.equal(state.boss.hp, hp - 6);
+    input.held.a = false;
+    state.hitstop = 0.025;
+    stepStarBreaker(state, 1 / 60, input);
+    assert.equal(state.laserEndY, null);
+  });
+
+  it('tracks a moving cannon during cooldown and clears the beam on toggle, pause and restore', () => {
+    const { state, input } = bossEncounter();
+    state.px = 0.25;
+    input.held.right = true;
+    const hp = state.boss.hp;
+    stepStarBreaker(state, 0.05, input);
+    assert.equal(state.laserEndY, 0);
+    stepStarBreaker(state, 0.05, input);
+    assert.equal(state.laserEndY, state.boss.y + 0.11);
+    assert.equal(state.boss.hp, hp);
+    input.justPressed.select = true;
+    stepStarBreaker(state, 1 / 60, input);
+    assert.equal(state.laserEndY, null);
+    stepStarBreaker(state, 1 / 60, input);
+    assert.notEqual(state.laserEndY, null);
+    input.justPressed.select = false;
+    input.justPressed.start = true;
+    stepStarBreaker(state, 1 / 60, input);
+    assert.equal(state.laserEndY, null);
+    input.justPressed.start = false;
+    stepStarBreaker(state, 1 / 60, input);
+    assert.equal(state.laserEndY, null);
+
+    deserializeStarBreaker(state, serializeStarBreaker(state));
+    input.held.a = false;
+    input.justPressed.a = true;
+    stepStarBreaker(state, 1 / 60, input);
+    assert.notEqual(state.laserEndY, null);
+    deserializeStarBreaker(state, serializeStarBreaker(state));
+    assert.equal(state.laserEndY, null);
+  });
+
+  it('pierces the nearest targets in order and leaves targets behind the ship unharmed', () => {
+    for (const level of [1, 4] as const) {
+      const state = createStarBreakerState();
+      state.weaponMode = 1;
+      state.powerLevel = level;
+      const targets = [0.18, 0.96, 0.38, 0.6].map((y, id) => ({
+        ...state.enemies[0], id, kind: 'scout' as const, x: state.px, y, radius: 0.045,
+        maxHp: 10, hp: 10, vx: 0, rowIndex: -1,
+      }));
+      state.enemies = targets;
+      const input = createInput();
+      input.held.a = true;
+      stepStarBreaker(state, 0, input);
+      const damage = level === 4 ? 3 : 2;
+      assert.deepEqual(targets.map(e => e.hp), [level === 4 ? 7 : 10, 10, 10 - damage, 10 - damage]);
+      const last = level === 4 ? targets[0] : targets[2];
+      assert.equal(state.laserEndY, last.y + last.radius);
+    }
+  });
+});
