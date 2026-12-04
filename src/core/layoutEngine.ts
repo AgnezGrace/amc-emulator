@@ -48,6 +48,7 @@ export function getDefaultDeckHeightPercent(model: ConsoleModelId): number {
     case 'classic-dual':
     case 'classic-slim':
       return 41;
+    case 'cashier-deck':
     case 'platformer-deck':
       return 36;
     case 'arcade-rotate':

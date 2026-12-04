@@ -1,9 +1,10 @@
-import type { FC, MutableRefObject } from 'react';
+import type { FC, MutableRefObject, ReactNode } from 'react';
 
 export type ConsoleModelId =
   | 'classic-dual'
   | 'classic-slim'
   | 'platformer-deck'
+  | 'cashier-deck'
   | 'arcade-rotate'
   | 'dpad-only'
   | 'dpad-action'
@@ -67,6 +68,14 @@ export type AmcTouchViewProps = {
   bridgeRef: MutableRefObject<AmcTouchBridge | null>;
 };
 
+export type AmcDeckViewProps = {
+  initialSavedState?: Record<string, unknown>;
+  bridgeRef: MutableRefObject<AmcTouchBridge | null>;
+  paused: boolean;
+  mirrored: boolean;
+  renderModules: (screen: ReactNode, controls: ReactNode) => ReactNode;
+};
+
 export type AmcGameEngineConfig = {
   playerCount: number;
   savedState?: Record<string, unknown>;
@@ -83,6 +92,7 @@ export type AmcGameDefinition = {
   Icon: FC<{ className?: string }>;
   createEngine: (config: AmcGameEngineConfig) => AmcGameEngine;
   TouchView?: FC<AmcTouchViewProps>;
+  DeckView?: FC<AmcDeckViewProps>;
 };
 
 export type ControlClusterOffset = {
@@ -145,6 +155,7 @@ export const ALL_CONSOLE_MODELS: readonly ConsoleModelId[] = [
   'classic-dual',
   'classic-slim',
   'platformer-deck',
+  'cashier-deck',
   'arcade-rotate',
   'dpad-only',
   'dpad-action',
