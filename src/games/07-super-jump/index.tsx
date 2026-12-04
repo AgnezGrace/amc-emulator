@@ -1,6 +1,12 @@
 import type { FC } from 'react';
 import { amcAudio } from '../../core/audioSynth';
-import type { AmcGameDefinition, AmcGameEngine, AmcInputState } from '../../types/amc';
+import {
+  ALL_AMC_BUTTONS,
+  createEmptyButtonRecord,
+  type AmcGameDefinition,
+  type AmcGameEngine,
+  type AmcInputState,
+} from '../../types/amc';
 import { createMarioWorld, stepMarioWorld, type MarioSoundEvent } from './physics';
 import { renderMarioMainCanvas, renderMarioTopHud } from './spriteRenderer';
 import type { HeroPowerState, MarioWorldState } from './types';
@@ -70,6 +76,7 @@ const FIXED_DT = 1 / 60;
 function createSuperJumpEngine(saved?: Record<string, unknown>): AmcGameEngine {
   let world: MarioWorldState = createMarioWorld(0);
   let accumulator = 0;
+  let pendingPresses = createEmptyButtonRecord();
 
   const deserialize = (state: Record<string, unknown>): boolean => {
     if (typeof state.score !== 'number' || typeof state.stageIndex !== 'number') {
@@ -87,6 +94,7 @@ function createSuperJumpEngine(saved?: Record<string, unknown>): AmcGameEngine {
       power,
     });
     accumulator = 0;
+    pendingPresses = createEmptyButtonRecord();
     return true;
   };
 
@@ -99,6 +107,7 @@ function createSuperJumpEngine(saved?: Record<string, unknown>): AmcGameEngine {
       power: 'small',
     });
     accumulator = 0;
+    pendingPresses = createEmptyButtonRecord();
   };
 
   if (saved) {
@@ -108,30 +117,13 @@ function createSuperJumpEngine(saved?: Record<string, unknown>): AmcGameEngine {
   return {
     update(dt: number, input: AmcInputState) {
       accumulator = Math.min(accumulator + dt, FIXED_DT * 4);
-      let firstStep = true;
-      const emptyJustPressed = {
-        up: false,
-        down: false,
-        left: false,
-        right: false,
-        a: false,
-        b: false,
-        select: false,
-        start: false,
-        rotateCw: false,
-        rotateCcw: false,
-        action: false,
-        leftAction: false,
-        rightAction: false,
-      };
+      // A display frame can arrive before the next 60 Hz physics step.
+      for (const button of ALL_AMC_BUTTONS) {
+        pendingPresses[button] ||= input.justPressed[button];
+      }
       while (accumulator >= FIXED_DT) {
-        stepMarioWorld(
-          world,
-          FIXED_DT,
-          firstStep ? input : { held: input.held, justPressed: emptyJustPressed },
-          playMarioSound
-        );
-        firstStep = false;
+        stepMarioWorld(world, FIXED_DT, { held: input.held, justPressed: pendingPresses }, playMarioSound);
+        for (const button of ALL_AMC_BUTTONS) pendingPresses[button] = false;
         accumulator -= FIXED_DT;
       }
     },

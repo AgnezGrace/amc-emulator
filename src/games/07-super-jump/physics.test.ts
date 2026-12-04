@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createEmptyButtonRecord, type AmcInputState } from '../../types/amc';
+import superJumpGame from './index';
 import { createMarioWorld, MARIO_PHYSICS, stepMarioWorld } from './physics';
 import { TILE_SIZE, TileType } from './types';
 
@@ -15,6 +16,16 @@ function makeInput(
     justPressed: { ...createEmptyButtonRecord(), ...justPressed },
   };
 }
+
+test('A quick tap between physics steps is delivered once at 120 Hz', () => {
+  const engine = superJumpGame.createEngine({ playerCount: 1 });
+  engine.update(1 / 120, makeInput({}, { start: true }));
+  assert.equal(engine.getStatus().state, 'playing');
+  engine.update(1 / 120, makeInput());
+  assert.equal(engine.getStatus().state, 'paused');
+  engine.update(1 / 30, makeInput());
+  assert.equal(engine.getStatus().state, 'paused');
+});
 
 test('Hero accelerates faster when sprinting with B and supports variable jump height', () => {
   const walkWorld = createMarioWorld(0);

@@ -26,7 +26,7 @@ export const PlayerSelectView: FC<PlayerSelectViewProps> = ({
     let raf2 = 0;
     const raf1 = window.requestAnimationFrame(() => {
       raf2 = window.requestAnimationFrame(() => {
-        setStage('idle');
+        setStage((current) => current === 'entering' ? 'idle' : current);
       });
     });
     return () => {
@@ -97,7 +97,7 @@ export const PlayerSelectView: FC<PlayerSelectViewProps> = ({
         type="button"
         aria-label="Back to catalog"
         onClick={handleBack}
-        className={`amc-keycap amc-key-press absolute top-4 left-4 w-11 h-11 rounded-full border border-[#CBD5E1] text-[#334155] hover:text-[#2563EB] flex items-center justify-center focus-visible:outline-2 focus-visible:outline-[#2563EB] cursor-pointer transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+        className={`amc-keycap amc-key-press absolute top-4 left-4 w-11 h-11 rounded-full border border-[#CBD5E1] text-[#334155] hover:text-[#2563EB] flex items-center justify-center focus-visible:outline-2 focus-visible:outline-[#2563EB] cursor-pointer transition-[scale,translate,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
           isEntering || isLeaving
             ? '-translate-x-4 opacity-0 pointer-events-none'
             : 'translate-x-0 opacity-100'
@@ -108,7 +108,7 @@ export const PlayerSelectView: FC<PlayerSelectViewProps> = ({
 
       <div className="flex flex-col items-center gap-10 w-full">
         <div
-          className={`amc-cartridge-tile w-32 h-32 rounded-[26px] border border-[#CBD5E1] text-[#2563EB] flex items-center justify-center p-4 transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+          className={`amc-cartridge-tile w-32 h-32 rounded-[26px] border border-[#CBD5E1] text-[#2563EB] flex items-center justify-center p-4 transition-[scale,translate,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
             isEntering
               ? 'scale-[0.82] opacity-0'
               : stage === 'exiting'
@@ -141,7 +141,7 @@ export const PlayerSelectView: FC<PlayerSelectViewProps> = ({
                 aria-label={`${count} Player${count > 1 ? 's' : ''}`}
                 onClick={() => handlePickMode(count)}
                 style={stage === 'idle' ? { transitionDelay: `${idx * 35}ms` } : undefined}
-                className={`amc-cartridge-tile aspect-square rounded-[22px] border border-[#CBD5E1] text-[#1E293B] hover:text-[#2563EB] hover:border-[#93C5FD] flex items-center justify-center p-2.5 transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] cursor-pointer ${tileMotion}`}
+                className={`amc-cartridge-tile aspect-square rounded-[22px] border border-[#CBD5E1] text-[#1E293B] hover:text-[#2563EB] hover:border-[#93C5FD] flex items-center justify-center p-2.5 transition-[scale,translate,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] cursor-pointer ${tileMotion}`}
               >
                 <PlayerCountIcon count={count} className="w-[82%] h-[82%]" />
               </button>

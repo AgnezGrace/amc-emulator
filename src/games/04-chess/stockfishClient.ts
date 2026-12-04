@@ -115,6 +115,31 @@ async function queryLichessCloudEval(
   };
 }
 
+type LocalResult = ReturnType<typeof computeLocalFallbackMove>;
+
+async function searchLocalMove(fen: string, tier: BotTier, signal?: AbortSignal): Promise<LocalResult> {
+  if (signal?.aborted) return null;
+  try {
+    const worker = new Worker(new URL('./chessSearch.worker.ts', import.meta.url), { type: 'module' });
+    const listeners = new AbortController();
+    try {
+      return await new Promise<LocalResult>((resolve, reject) => {
+        signal?.addEventListener('abort', () => resolve(null), { signal: listeners.signal });
+        worker.onmessage = (event: MessageEvent<LocalResult>) => resolve(event.data);
+        worker.onerror = reject;
+        worker.onmessageerror = reject;
+        worker.postMessage({ fen, tier });
+      });
+    } finally {
+      listeners.abort();
+      worker.terminate();
+    }
+  } catch {
+    // Embedded browsers may disallow workers. Preserve offline play there.
+    return signal?.aborted ? null : computeLocalFallbackMove(fen, tier);
+  }
+}
+
 export async function requestProfessionalBotMove(
   fen: string,
   tier: BotTier,
@@ -175,7 +200,7 @@ export async function requestProfessionalBotMove(
       return null;
     }
 
-    const fallback = computeLocalFallbackMove(fen, tier);
+    const fallback = await searchLocalMove(fen, tier, externalSignal);
     if (!fallback) {
       return null;
     }
