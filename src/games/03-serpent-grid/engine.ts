@@ -1,4 +1,4 @@
-import { createWildlife, wildOccupies, playerWildContact, defeatWild, updateWildlife, stepWildlife, serializeWildlife, restoreWildlife } from './wildlife';
+import { createWildlife, wildOccupies, playerWildContact, defeatWild, updateWildlife, serializeWildlife, restoreWildlife } from './wildlife';
 import { hasAnyJustPressed, type AmcInputState } from '../../types/amc';
 import { decidePreyMove } from './preyAi';
 import type {
@@ -398,23 +398,21 @@ export function activateLightningBoost(
   const activeDir = world.dirQueue.length > 0 ? world.dirQueue[0] : world.dir;
   const shortened = world.segments.slice(0, -1);
 
-  const firstProbe = stepSerpent(
-    shortened,
-    activeDir,
-    { x: world.prey.x, y: world.prey.y },
-    world.gridCols,
-    world.gridRows
-  );
   const firstHead = {
     x: shortened[0].x + activeDir.x,
     y: shortened[0].y + activeDir.y,
   };
   const firstWildContact = playerWildContact(world, firstHead, true);
+  const firstProbe = stepSerpent(
+    shortened, activeDir,
+    firstWildContact === 'bite' ? firstHead : world.prey,
+    world.gridCols, world.gridRows
+  );
   const firstHitsRock = world.rocks.some(
     (r) => r.solid && r.x === firstHead.x && r.y === firstHead.y
   );
 
-  if (firstProbe.collided || firstHitsRock || firstWildContact === 'block') {
+  if (firstProbe.collided || firstHitsRock) {
     world.boostDeniedFlash = 0.45;
     onSound?.('boostDenied');
     return false;
@@ -441,13 +439,13 @@ export function activateLightningBoost(
       (r) => r.solid && r.x === nextHead.x && r.y === nextHead.y
     );
     const contact = playerWildContact(world, nextHead, true);
-    if (hitsRock || contact === 'block') {
+    if (hitsRock) {
       break;
     }
     const res = stepSerpent(
       currentSegments,
       world.dir,
-      { x: world.prey.x, y: world.prey.y },
+      contact === 'bite' ? nextHead : world.prey,
       world.gridCols,
       world.gridRows
     );
@@ -519,6 +517,7 @@ function awardWildDefeat(world: SerpentWorldState, onSound?: (event: SerpentSoun
   const points = defeatWild(world);
   if (!points) return;
   world.score += points;
+  world.digestPulse = 0;
   world.highScore = Math.max(world.score, world.highScore);
   world.shakeTrauma = Math.min(1, world.shakeTrauma + 0.22);
   const head = world.segments[0];
@@ -737,7 +736,6 @@ export function stepSerpentWorld(
 
   const profile = computeDifficultyProfile(world.elapsedTime, world.eatenCount);
   const effectiveInterval = profile.stepInterval;
-  updateWildlife(world, clampedDt, effectiveInterval);
 
   world.moveTimer += clampedDt;
 
@@ -753,16 +751,16 @@ export function stepSerpentWorld(
       (r) => r.solid && r.x === nextHead.x && r.y === nextHead.y
     );
 
+    const wildContact = playerWildContact(world, nextHead);
     const stepResult = stepSerpent(
       world.segments,
       world.dir,
-      { x: world.prey.x, y: world.prey.y },
+      wildContact === 'bite' ? nextHead : world.prey,
       world.gridCols,
       world.gridRows
     );
 
-    const wildContact = playerWildContact(world, nextHead);
-    if (stepResult.collided || hitSolidRock || wildContact === 'block') {
+    if (stepResult.collided || hitSolidRock) {
       world.gameOver = true;
       world.boostTimer = 0;
       world.lungeFlashTimer = 0;
@@ -792,7 +790,7 @@ export function stepSerpentWorld(
     world.segments = stepResult.segments;
     if (wildContact === 'bite') awardWildDefeat(world, onSound);
 
-    if (stepResult.ate) {
+    if (stepResult.ate && wildContact !== 'bite') {
       handlePreyCaptured(world, false, onSound);
     } else {
       world.prey.fleeCooldown = Math.max(0, world.prey.fleeCooldown - 1);
@@ -866,8 +864,11 @@ export function stepSerpentWorld(
         }
       }
     }
-    const wildTick = stepWildlife(world);
-    if (wildTick === 'ate') {
+  }
+
+  // Advance on every active frame, independently of the player's grid tick.
+  const wildTick = updateWildlife(world, clampedDt, effectiveInterval);
+  if (wildTick === 'ate') {
       // Stolen prey does not reward the player or advance the player's AI difficulty.
       spawnPrey(world);
     } else if (wildTick === 'player-hit') {
@@ -879,7 +880,6 @@ export function stepSerpentWorld(
       world.highScore = Math.max(world.highScore, world.score);
       emitParticles(world, world.segments[0].x, world.segments[0].y, 18, ['#E13660', '#F45C7F', '#E2E8F0'], 1.4, 4.6, 2, 4.2);
       onSound?.('hit');
-    }
   }
 
   world.moveProgress = Math.min(1, world.moveTimer / Math.max(0.01, effectiveInterval));

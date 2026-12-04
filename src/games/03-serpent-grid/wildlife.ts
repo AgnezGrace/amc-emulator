@@ -3,15 +3,15 @@ import type { GridPoint, SerpentWorldState } from './types';
 export type WildSpecies = 'ashen' | 'amethyst' | 'obsidian';
 export type WildSerpent = {
   species: WildSpecies; segments: GridPoint[]; prevSegments: GridPoint[];
-  dir: GridPoint; moveProgress: number; stepClock: number; age: number; lifetime: number;
+  dir: GridPoint; moveProgress: number; stepClock: number; stepDuration?: number; age: number; lifetime: number;
   digestPulse: number; memory: GridPoint | null; memoryTicks: number;
   history: GridPoint[]; mode: 'hunt' | 'forage' | 'evade' | 'leave';
 };
 export type WildlifeState = { rng: number; spawnIn: number; active: WildSerpent | null };
 export const WILD_SPECIES = {
-  ashen: { length: 5, sense: 10, cadence: 2, aggression: false, space: 0.15 },
-  amethyst: { length: 7, sense: 12, cadence: 1, aggression: true, space: 0.20 },
-  obsidian: { length: 9, sense: 13, cadence: 1, aggression: true, space: 0.24 },
+  ashen: { length: 5, sense: 10, speed: 1.32, aggression: false, space: 0.15 },
+  amethyst: { length: 7, sense: 12, speed: 1.48, aggression: true, space: 0.20 },
+  obsidian: { length: 9, sense: 13, speed: 1.60, aggression: true, space: 0.24 },
 } as const;
 const DIRS: readonly GridPoint[] = [{x:1,y:0},{x:0,y:1},{x:-1,y:0},{x:0,y:-1}];
 const same = (a: GridPoint, b: GridPoint) => a.x === b.x && a.y === b.y;
@@ -32,11 +32,10 @@ function nextArrival(s: WildlifeState) { s.spawnIn = 24+random(s)*32; }
 export function wildOccupies(w: SerpentWorldState,p: GridPoint): boolean {
   return !!w.wildlife.active?.segments.some(s=>same(s,p));
 }
-export function playerWildContact(w:SerpentWorldState,p:GridPoint,boost=false): 'none'|'block'|'bite' {
+export function playerWildContact(w:SerpentWorldState,p:GridPoint,_boost=false): 'none'|'block'|'bite' {
   const wild=w.wildlife.active;
   if(!wild || !wild.segments.some(s=>same(s,p))) return 'none';
-  if(same(wild.segments[0],p) && w.segments.length >= wild.segments.length + (boost?0:2)) return 'bite';
-  return 'block';
+  return 'bite'; // A successful player head contact consumes any part of the rival. 
 }
 export function removeWild(w:SerpentWorldState): void { w.wildlife.active=null; nextArrival(w.wildlife); }
 export function defeatWild(w:SerpentWorldState): number {
@@ -64,11 +63,33 @@ function spawn(w:SerpentWorldState): boolean {
   s.active={species,segments:o.segments,prevSegments:o.segments.map(copy),dir:o.dir,moveProgress:1,stepClock:0,age:0,lifetime:35+random(s)*30,digestPulse:-1,memory:null,memoryTicks:0,history:[],mode:'forage'};
   return true;
 }
-export function updateWildlife(w:SerpentWorldState,dt:number,stepInterval:number): void {
+// Independent fixed-step clock. Logical moves and rendering use the same duration.
+export function wildStepInterval(a:WildSerpent, playerInterval:number):number {
+  return Math.max(0.058, playerInterval / WILD_SPECIES[a.species].speed);
+}
+export function updateWildlife(w:SerpentWorldState,dt:number,stepInterval:number): WildTick {
   const s=w.wildlife;
-  if(s.active){const a=s.active;a.age+=dt;a.moveProgress=Math.min(1,a.moveProgress+dt/Math.max(0.09,stepInterval));if(a.digestPulse>=0){a.digestPulse+=dt*3.8;if(a.digestPulse>1.15)a.digestPulse=-1;}return;}
-  s.spawnIn-=dt;
-  if(s.spawnIn<=0){if(w.eatenCount<3&&w.elapsedTime<40){s.spawnIn=5;return;} if(!spawn(w))s.spawnIn=5+random(s)*5;}
+  const elapsed=Math.max(0,Math.min(0.05,Number.isFinite(dt)?dt:0));
+  if(s.active){
+    const a=s.active; a.age+=elapsed;
+    if(a.digestPulse>=0){a.digestPulse+=elapsed*3.8;if(a.digestPulse>1.15)a.digestPulse=-1;}
+    const duration=a.stepDuration ?? wildStepInterval(a,stepInterval);
+    a.stepDuration=duration;
+    a.stepClock+=elapsed;
+    a.moveProgress=Math.min(1,a.stepClock/duration);
+    if(a.stepClock+1e-9<duration)return 'none';
+    const carry=Math.max(0,a.stepClock-duration);
+    const event=stepWildlife(w);
+    if(s.active===a && event!=='player-hit'){
+      a.stepDuration=wildStepInterval(a,stepInterval);
+      a.stepClock=Math.min(carry,a.stepDuration);
+      a.moveProgress=a.stepClock/a.stepDuration;
+    }
+    return event;
+  }
+  s.spawnIn-=elapsed;
+  if(s.spawnIn<=0){if(w.eatenCount<3&&w.elapsedTime<40){s.spawnIn=5;return 'none';} if(!spawn(w))s.spawnIn=5+random(s)*5;}
+  return 'none';
 }
 
 // Bounded pathfinding: at most one BFS per legal next step; queue is arena-sized.
@@ -89,8 +110,9 @@ function territory(w:SerpentWorldState,start:GridPoint,blocked:Set<number>,targe
 function canHunt(w:SerpentWorldState,a:WildSerpent){return WILD_SPECIES[a.species].aggression && a.segments.length>=w.segments.length+2;}
 export function chooseWildMove(w:SerpentWorldState,a:WildSerpent): GridPoint|null {
   const cfg=WILD_SPECIES[a.species], head=a.segments[0], player=w.segments[0];
-  const seePlayer=dist(head,player)<=cfg.sense, seePrey=dist(head,w.prey)<=cfg.sense;
-  const hunter=canHunt(w,a); const danger=seePlayer&&!hunter&&dist(head,player)<=7;
+  const seePlayer=a.segments.some(p=>dist(p,player)<=cfg.sense), seePrey=dist(head,w.prey)<=cfg.sense;
+  const hunter=canHunt(w,a); const nearestBody=Math.min(...a.segments.map(p=>dist(p,player)));
+  const danger=seePlayer&&!hunter&&nearestBody<=8;
   let target:GridPoint|null=null;
   if(a.age>=a.lifetime){a.mode='leave';a.memory=null;a.memoryTicks=0;}
   else if(danger){a.mode='evade';a.memory=null;a.memoryTicks=0;}
@@ -110,6 +132,20 @@ export function chooseWildMove(w:SerpentWorldState,a:WildSerpent): GridPoint|nul
   const own=new Set(a.segments.slice(0,-1).map(id));
   const nextPlayer=DIRS.filter(d=>!(d.x===-w.dir.x&&d.y===-w.dir.y)).map(d=>add(player,d)).filter(p=>inBounds(w,p)&&!rocks.has(id(p)));
   const lunge:GridPoint[]=[];if(w.segments.length>3&&w.boostCooldown<=0){let p=player;for(let i=0;i<3;i++){p=add(p,w.dir);if(!inBounds(w,p)||rocks.has(id(p)))break;lunge.push(p);}}
+  // Predict all legal player turns and up to three straight steps, including boost.
+  const dangerCells=new Map<number,number>();
+  if(seePlayer){
+    for(const d of DIRS){
+      if(d.x===-w.dir.x&&d.y===-w.dir.y)continue;
+      let q=player;
+      for(let j=1;j<=3;j++){
+        q=add(q,d);if(!inBounds(w,q)||rocks.has(id(q)))break;
+        const weight=j===1?34:j===2?16:8;
+        dangerCells.set(id(q),Math.max(weight,dangerCells.get(id(q))??0));
+      }
+    }
+    for(const q of lunge)dangerCells.set(id(q),Math.max(60,dangerCells.get(id(q))??0));
+  }
   let best:GridPoint|null=null, bestScore=-Infinity;
   for(const d of DIRS){
     if(d.x===-a.dir.x&&d.y===-a.dir.y)continue;
@@ -127,7 +163,15 @@ export function chooseWildMove(w:SerpentWorldState,a:WildSerpent): GridPoint|nul
     if(eating)score+=38;
     if(a.mode==='leave')score-=edge(w,p)*12+(space.escape?0:25);
     else score+=Math.min(edge(w,p),3)*0.7;
-    if(seePlayer&&!hunter){score+=dist(p,player)*3;if(nextPlayer.some(q=>same(q,p)))score-=28;if(lunge.some(q=>same(q,p)))score-=45;}
+    if(seePlayer){
+      // Being touched anywhere is fatal to the rival, so protect its entire next body.
+      const body=[p,...(eating?a.segments:a.segments.slice(0,-1))];
+      const headRisk=dangerCells.get(i)??0;
+      const bodyRisk=body.reduce((n,q)=>n+(dangerCells.get(id(q))??0),0);
+      score-=headRisk*(hunter?0.85:1.5)+bodyRisk*(hunter?0.7:1.2);
+      if(!hunter)score+=dist(p,player)*3;
+      if(nextPlayer.some(q=>same(q,p)))score-=20;
+    }
     if(a.history.some(q=>same(q,p)))score-=5;
     score+=random(w.wildlife)*0.45;
     if(score>bestScore){bestScore=score;best=p;}
@@ -137,9 +181,9 @@ export function chooseWildMove(w:SerpentWorldState,a:WildSerpent): GridPoint|nul
 export type WildTick = 'none'|'ate'|'player-hit';
 export function stepWildlife(w:SerpentWorldState):WildTick {
   const a=w.wildlife.active;if(!a)return 'none';
-  a.stepClock++;if(a.stepClock<WILD_SPECIES[a.species].cadence)return 'none';a.stepClock=0;
-  if(a.age>=a.lifetime&&edge(w,a.segments[0])===0){removeWild(w);return 'none';}
-  const p=chooseWildMove(w,a);if(!p){removeWild(w);return 'none';} // trapped: leave the board rather than create an immovable obstacle
+  a.stepClock=0;
+  if(a.age>=a.lifetime&&edge(w,a.segments[0])===0&&dist(a.segments[0],w.segments[0])>5){removeWild(w);return 'none';}
+  const p=chooseWildMove(w,a);if(!p){a.prevSegments=a.segments.map(copy);a.moveProgress=1;return 'none';} // cornered rivals remain catchable
   if(w.segments.some(q=>same(q,p)))return 'player-hit';
   const old=a.segments,ate=same(p,w.prey);
   a.dir={x:p.x-old[0].x,y:p.y-old[0].y};a.history=[copy(old[0]),...a.history].slice(0,8);
@@ -166,5 +210,5 @@ export function restoreWildlife(w:SerpentWorldState,raw:unknown):void {
   if(new Set(segments.map(p=>`${p.x},${p.y}`)).size!==segments.length||segments.some((p,i)=>i>0&&dist(p,segments[i-1])!==1)||segments.some(p=>w.segments.some(q=>same(p,q))||w.rocks.some(r=>same(p,r))))return;
   const dir={x:segments[0].x-segments[1].x,y:segments[0].y-segments[1].y};
   const mode:WildSerpent['mode']=a.mode==='hunt'||a.mode==='evade'||a.mode==='leave'?a.mode:'forage';
-  restored.active={species:a.species as WildSpecies,segments,prevSegments:segments.map(copy),dir,moveProgress:1,stepClock:finite(a.stepClock,0,1)?Math.floor(a.stepClock):0,age:a.age,lifetime:a.lifetime,digestPulse:-1,memory:point(a.memory)?copy(a.memory):null,memoryTicks:finite(a.memoryTicks,0,7)?Math.floor(a.memoryTicks):0,history:Array.isArray(a.history)?a.history.filter(point).slice(0,8).map(copy):[],mode};
+  restored.active={species:a.species as WildSpecies,segments,prevSegments:segments.map(copy),dir,moveProgress:1,stepClock:0,age:a.age,lifetime:a.lifetime,digestPulse:-1,memory:point(a.memory)?copy(a.memory):null,memoryTicks:finite(a.memoryTicks,0,7)?Math.floor(a.memoryTicks):0,history:Array.isArray(a.history)?a.history.filter(point).slice(0,8).map(copy):[],mode};
 }

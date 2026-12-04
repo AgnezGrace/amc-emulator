@@ -29,9 +29,9 @@ test('wild eats prey and grows without adding player score or eaten count',()=>{
  const a=makeWild([{x:10,y:1},{x:9,y:1},{x:8,y:1}],'amethyst');w.wildlife.active=a;
  assert.equal(stepWildlife(w),'ate');assert.equal(a.segments.length,4);assert.equal(w.score,0);assert.equal(w.eatenCount,0);
 });
-test('normal and boosted head contact obey size rules; body remains hazardous',()=>{
+test('all rival segments are edible, with or without boost',()=>{
  const w=createSerpentWorld();w.wildlife.active=makeWild([{x:9,y:13},{x:10,y:13},{x:11,y:13}]);
- assert.equal(playerWildContact(w,{x:9,y:13}),'block');assert.equal(playerWildContact(w,{x:9,y:13},true),'bite');assert.equal(playerWildContact(w,{x:10,y:13},true),'block');assert.equal(wildOccupies(w,{x:10,y:13}),true);
+ assert.equal(playerWildContact(w,{x:9,y:13}),'bite');assert.equal(playerWildContact(w,{x:9,y:13},true),'bite');assert.equal(playerWildContact(w,{x:10,y:13},true),'bite');assert.equal(wildOccupies(w,{x:10,y:13}),true);
  w.segments.push({x:4,y:13},{x:3,y:13});assert.equal(playerWildContact(w,{x:9,y:13}),'bite');
 });
 test('save round trip and invalid wildlife data never inject overlapping body',()=>{
@@ -41,12 +41,19 @@ test('save round trip and invalid wildlife data never inject overlapping body',(
  const invalid=serializeWildlife(w.wildlife);(invalid.active as any).segments=[{x:7,y:13},{x:6,y:13},{x:5,y:13}];restoreWildlife(restored,invalid);assert.equal(restored.wildlife.active,null);
  const old={...save};delete old.wildlife;assert.equal(deserializeSerpentWorld(restored,old),true);assert.equal(restored.wildlife.active,null);
 });
-test('engine boost defeats an eligible wild head and stops before a body',()=>{
+test('engine boost consumes head or body and retains net length',()=>{
  const w=createSerpentWorld();w.segments.push({x:4,y:13});w.prevSegments=w.segments.map(p=>({...p}));w.prey.x=18;w.prey.y=2;
- w.wildlife.active=makeWild([{x:9,y:13},{x:10,y:13},{x:11,y:13}]);assert.equal(activateLightningBoost(w),true);assert.equal(w.wildlife.active,null);assert.ok(w.score>0);assert.equal(w.segments.length,3);
- const x=createSerpentWorld();x.segments.push({x:4,y:13});x.wildlife.active=makeWild([{x:9,y:12},{x:9,y:13},{x:10,y:13}]);x.prey.x=18;x.prey.y=2;assert.equal(activateLightningBoost(x),true);assert.equal(x.segments[0].x,8);assert.ok(x.wildlife.active);
+ w.wildlife.active=makeWild([{x:9,y:13},{x:10,y:13},{x:11,y:13}]);assert.equal(activateLightningBoost(w),true);assert.equal(w.wildlife.active,null);assert.ok(w.score>0);assert.equal(w.segments.length,4);
+ const x=createSerpentWorld();x.segments.push({x:4,y:13});x.wildlife.active=makeWild([{x:9,y:12},{x:9,y:13},{x:10,y:13}]);x.prey.x=18;x.prey.y=2;assert.equal(activateLightningBoost(x),true);assert.equal(x.segments[0].x,9);assert.equal(x.wildlife.active,null);
 });
-test('engine player body collision is fatal and cannot silently overlap',()=>{
+test('engine player body contact eats rival and does not end game',()=>{
  const w=createSerpentWorld();w.wildlife.active=makeWild([{x:8,y:12},{x:8,y:13},{x:9,y:13}]);w.prey.x=17;w.prey.y=2;w.moveTimer=0.16;
- stepSerpentWorld(w,0.02,idle);assert.equal(w.gameOver,true);
+ stepSerpentWorld(w,0.02,idle);assert.equal(w.gameOver,false);assert.equal(w.wildlife.active,null);assert.equal(w.segments.length,4);assert.ok(w.score>0);
+});
+
+test('independent rival clock produces multiple moves before two player ticks',()=>{
+ const w=createSerpentWorld(); const a=makeWild([{x:10,y:1},{x:9,y:1},{x:8,y:1}],'ashen');w.wildlife.active=a;w.prey.x=18;w.prey.y=23;
+ let moved=0, prev=a.segments[0];
+ for(let i=0;i<16;i++){updateWildlife(w,0.02,0.168);if(a.segments[0]!==prev){moved++;prev=a.segments[0];}assert.ok(a.moveProgress>=0&&a.moveProgress<=1);}
+ assert.ok(moved>=2);
 });
