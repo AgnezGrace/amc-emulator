@@ -1,3 +1,6 @@
+import { FELINE_COATS, type FelineCoatPalette } from './felineCoats';
+export type { FelineCoatPalette } from './felineCoats';
+
 export type Vec2 = {
   x: number;
   y: number;
@@ -70,23 +73,6 @@ export const FELINE_ANATOMY = {
   neckLen: 5.4,
 } as const;
 
-export type FelineCoatPalette = {
-  base: string;
-  mid: string;
-  dark: string;
-  stripe: string;
-  cream: string;
-  ink: string;
-  innerEar: string;
-  nose: string;
-  eyeIris: string;
-  eyeAlert: string;
-  rimLight: string;
-  farUpper: string;
-  farLower: string;
-  farPaw: string;
-};
-
 export type FelineBodyPlan = {
   build: 'slender' | 'ordinary' | 'stocky';
   torsoRadii: {
@@ -105,7 +91,7 @@ export type FelineBodyPlan = {
   coat: FelineCoatPalette;
 };
 
-export function createDefaultFelineBodyPlan(): FelineBodyPlan {
+export function createDefaultFelineBodyPlan(coat: FelineCoatPalette = FELINE_COATS.orange): FelineBodyPlan {
   return {
     build: 'ordinary',
     torsoRadii: {
@@ -121,22 +107,7 @@ export function createDefaultFelineBodyPlan(): FelineBodyPlan {
     earRoundness: 0.3,
     earTufted: false,
     tailThickness: 3.3,
-    coat: {
-      base: '#FB923C',
-      mid: '#EA580C',
-      dark: '#C2410C',
-      stripe: '#9A3412',
-      cream: '#FEF3C7',
-      ink: '#29150C',
-      innerEar: '#FBCFE8',
-      nose: '#F43F5E',
-      eyeIris: '#FDE047',
-      eyeAlert: '#FEF08A',
-      rimLight: 'rgba(254, 243, 199, 0.54)',
-      farUpper: '#9A3412',
-      farLower: '#B43C0A',
-      farPaw: '#FDBA74',
-    },
+    coat,
   };
 }
 
