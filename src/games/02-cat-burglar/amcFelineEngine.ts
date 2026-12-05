@@ -13,6 +13,7 @@ export type GroundSurfaceSampler = (worldX: number, refY: number) => number;
 
 export const LIMB_ORDER: readonly LimbId[] = ['rh', 'rf', 'lh', 'lf'];
 
+/** Lateral-sequence walk (RH → RF → LH → LF), the default feline walk. */
 export const GAIT_PHASE_OFFSETS: Readonly<Record<LimbId, number>> = {
   rh: 0.0,
   rf: 0.25,
@@ -20,26 +21,52 @@ export const GAIT_PHASE_OFFSETS: Readonly<Record<LimbId, number>> = {
   lf: 0.75,
 };
 
+/**
+ * Diagonal trot: RH+LF move together, LH+RF move together. Cats switch to this
+ * gait at higher speeds. Offsets are chosen so each one is a continuous
+ * interpolation of the walk offsets (lf 0.75 → 1.0 ≡ 0.0), so blending between
+ * the two gaits never makes a limb's phase jump.
+ */
+export const TROT_PHASE_OFFSETS: Readonly<Record<LimbId, number>> = {
+  rh: 0.0,
+  rf: 0.5,
+  lh: 0.5,
+  lf: 1.0,
+};
+
 export const DEFAULT_STANCE_RATIO = 0.68;
+export const TROT_STANCE_RATIO = 0.46;
+
+/** Horizontal speed (px/s) band where the walk blends into a trot. */
+export const TROT_BLEND_START_SPEED = 92;
+export const TROT_BLEND_FULL_SPEED = 136;
 
 export const FELINE_ANATOMY = {
-  shoulderOffsetX: 10.2,
-  pelvisOffsetX: -10.4,
-  standingBodyHeight: 15.6,
-  sneakBodyHeight: 12.0,
-  crouchBodyHeight: 10.4,
-  foreUpperLen: 9.6,
-  foreLowerLen: 9.5,
-  forePawLen: 2.8,
-  hindFemurLen: 9.8,
-  hindTibiaLen: 9.8,
-  hindMetatarsusLen: 6.1,
-  strideLength: 42.0,
-  sneakStrideLength: 32.0,
-  swingLiftHeight: 4.6,
-  sneakLiftHeight: 3.2,
-  tailSegmentCount: 6,
-  tailSegmentLen: 4.5,
+  // Real cats have a long, flexible trunk (shoulder → hip ≈ 1.4× shoulder height).
+  shoulderOffsetX: 11.6,
+  pelvisOffsetX: -11.4,
+  standingBodyHeight: 16.0,
+  // Hindquarters ride slightly higher than the withers.
+  rumpLift: 0.9,
+  sneakBodyHeight: 11.2,
+  crouchBodyHeight: 9.2,
+  // Forelimb: humerus, radius/ulna, metacarpus. Kept nearly columnar under the chest when standing.
+  foreUpperLen: 7.8,
+  foreLowerLen: 8.0,
+  forePawLen: 2.6,
+  // Hindlimb: femur, tibia, metatarsus. Longer than the forelimb (digitigrade Z-leg).
+  hindFemurLen: 8.2,
+  hindTibiaLen: 8.6,
+  hindMetatarsusLen: 5.8,
+  // Stride lengths are tuned so legs sweep roughly ±25° from vertical, like a real cat.
+  strideLength: 30.0,
+  sneakStrideLength: 24.0,
+  trotStrideLength: 44.0,
+  swingLiftHeight: 3.8,
+  sneakLiftHeight: 2.4,
+  trotLiftHeight: 5.0,
+  tailSegmentCount: 8,
+  tailSegmentLen: 3.7,
   neckLen: 5.4,
 } as const;
 
@@ -82,18 +109,18 @@ export function createDefaultFelineBodyPlan(): FelineBodyPlan {
   return {
     build: 'ordinary',
     torsoRadii: {
-      pelvis: 5.3,
+      pelvis: 5.2,
       lumbar: 4.5,
       midSpine: 4.9,
-      thorax: 5.5,
-      shoulders: 5.2,
-      neck: 3.7,
+      thorax: 5.9,
+      shoulders: 5.5,
+      neck: 3.9,
     },
-    chestRuff: 1.4,
-    earSize: 7.4,
-    earRoundness: 0.24,
-    earTufted: true,
-    tailThickness: 4.4,
+    chestRuff: 1.2,
+    earSize: 5.2,
+    earRoundness: 0.3,
+    earTufted: false,
+    tailThickness: 3.3,
     coat: {
       base: '#FB923C',
       mid: '#EA580C',
@@ -165,6 +192,8 @@ export type FelineSkeletonPose = {
   sneakBlend: number;
   crouchBlend: number;
   airBlend: number;
+  /** 0 = lateral-sequence walk, 1 = diagonal trot. */
+  trotBlend: number;
   masterPhase: number;
   stanceRatio: number;
   bodyCenter: Vec2;
@@ -197,6 +226,8 @@ export type FelineLocomotionState = {
   sneakBlend: number;
   crouchBlend: number;
   airBlend: number;
+  trotBlend: number;
+  smoothedSpeed: number;
   airTime: number;
   lungePitch: number;
   travelDir: 1 | -1;
@@ -388,8 +419,11 @@ export function buildFelineBodySilhouette(
     }
 
     const breatheExpand = i === 2 || i === 3 ? breathe : breathe * 0.45;
-    const dorsalRad = seg.radius * (i === 0 ? 0.94 : i === 4 ? 0.98 : 1.04) + breatheExpand * 0.5;
-    const waistTaper = i === 1 ? 0.78 : i === 2 ? 0.88 : i === 3 ? 1.05 : i === 4 ? 1.02 : 0.92;
+    // Dorsal line: rounded rump, gentle dip behind the withers, slight rise over the shoulder blades.
+    const dorsalScale = i === 0 ? 1.0 : i === 1 ? 1.0 : i === 2 ? 0.96 : i === 3 ? 0.94 : 1.0;
+    const dorsalRad = seg.radius * dorsalScale + breatheExpand * 0.5;
+    // Ventral line: deep keel-shaped chest tapering into a tucked waist, then the flank fold.
+    const waistTaper = i === 1 ? 0.8 : i === 2 ? 0.9 : i === 3 ? 1.2 : i === 4 ? 1.12 : 0.96;
     const loadBulge = i === 2 ? bellyExtra : i === 1 || i === 3 ? bellyExtra * 0.62 : 0;
     const ventralRad = seg.radius * waistTaper + loadBulge + breatheExpand;
 
@@ -607,7 +641,7 @@ function createInitialSpineChain(
       radius: plan.torsoRadii.shoulders,
     },
     { id: 'neckBase', x: neckBase.x, y: neckBase.y, angle: dirAngle, radius: plan.torsoRadii.neck },
-    { id: 'head', x: head.x, y: head.y, angle: dirAngle, radius: 6.4 },
+    { id: 'head', x: head.x, y: head.y, angle: dirAngle, radius: 5.2 },
   ];
 }
 
@@ -634,19 +668,19 @@ export function createFelineLocomotion(
   const clampedStance = clamp(stanceRatio, 0.52, 0.84);
   const pelvis: Vec2 = {
     x: x + FELINE_ANATOMY.pelvisOffsetX * facing,
-    y: y - FELINE_ANATOMY.standingBodyHeight,
+    y: y - FELINE_ANATOMY.standingBodyHeight - FELINE_ANATOMY.rumpLift,
   };
   const shoulders: Vec2 = {
     x: x + FELINE_ANATOMY.shoulderOffsetX * facing,
     y: y - FELINE_ANATOMY.standingBodyHeight,
   };
   const neckBase: Vec2 = {
-    x: shoulders.x + facing * 2.2,
-    y: shoulders.y - 1.2,
+    x: shoulders.x + facing * 3.0,
+    y: shoulders.y - 2.0,
   };
   const head: Vec2 = {
-    x: shoulders.x + facing * 5.2,
-    y: shoulders.y - 3.6,
+    x: neckBase.x + facing * 3.4,
+    y: neckBase.y - 3.6,
   };
 
   const spineChain = createInitialSpineChain(pelvis, shoulders, neckBase, head, facing, bodyPlan);
@@ -666,6 +700,7 @@ export function createFelineLocomotion(
     sneakBlend: 0,
     crouchBlend: 0,
     airBlend: 0,
+    trotBlend: 0,
     masterPhase: 0,
     stanceRatio: clampedStance,
     bodyCenter: { x, y: y - FELINE_ANATOMY.standingBodyHeight },
@@ -698,6 +733,8 @@ export function createFelineLocomotion(
     sneakBlend: 0,
     crouchBlend: 0,
     airBlend: 0,
+    trotBlend: 0,
+    smoothedSpeed: 0,
     airTime: 0,
     lungePitch: 0,
     travelDir: facing,
@@ -707,7 +744,7 @@ export function createFelineLocomotion(
     prevGrounded: true,
     time: 0,
     tailTime: 0,
-    stabilizedHeadOffsetY: -3.5,
+    stabilizedHeadOffsetY: -5.0,
     headPitch: 0,
     shoulderBob: 0,
     pelvisBob: 0,
@@ -826,13 +863,13 @@ function updateTailKinematics(
 
   let poise: number;
   if (!input.grounded) {
-    poise = input.vy < -120 ? -0.32 : input.vy > 100 ? 0.72 : 0.28;
+    poise = input.vy < -120 ? -0.28 : input.vy > 100 ? 0.42 : 0.14;
   } else if (input.startled) {
     poise = 1.28;
   } else if (input.sneaking || input.crouching) {
-    poise = -0.22;
+    poise = -0.24;
   } else {
-    poise = 0.58 + Math.min(0.24, speed * 0.0014);
+    poise = 0.46 + Math.min(0.2, speed * 0.0012);
   }
 
   const followRate = 1 - Math.exp(-13.5 * dt);
@@ -843,15 +880,19 @@ function updateTailKinematics(
     const frac = i / (state.tailNodes.length - 1);
 
     const wave =
-      Math.sin(state.tailTime * 1.48 - i * 0.72) *
-      (1.0 + frac * 2.2) *
-      (input.startled ? 0.32 : input.grounded ? 1 : 0.45);
+      Math.sin(state.tailTime * 1.48 - i * 0.62) *
+      (0.85 + frac * 2.1) *
+      (input.startled ? 0.32 : input.grounded ? 1 : 0.65);
+    // Natural feline S-curve: drops slightly out of the rump then sweeps up into a gentle hook.
+    const sDip = !input.startled && !input.sneaking && !input.crouching
+      ? -Math.sin(frac * Math.PI) * (input.grounded ? 0.24 : 0.34)
+      : 0;
     const questionCurl =
-      frac > 0.56 && !input.sneaking && input.grounded ? 1.8 * (frac - 0.52) : 0;
+      frac > 0.52 && !input.sneaking ? (input.grounded ? 1.75 : 1.1) * (frac - 0.5) : 0;
 
     const restAngle =
       (input.facing === 1 ? Math.PI : 0) +
-      input.facing * (poise * (0.38 + frac * 0.78) + wave * 0.13 + questionCurl * 0.14);
+      input.facing * (poise * (0.3 + frac * 0.85) + sDip + wave * 0.12 + questionCurl * 0.18);
 
     const desiredTarget: Vec2 = {
       x: prev.x + Math.cos(restAngle) * segLen - clamp(input.vx * dt * 0.18 * frac, -2.5, 2.5),
@@ -982,8 +1023,23 @@ export function stepFelineLocomotion(
         : clamp(-input.vy * 0.00072, -0.34, -0.07);
   state.lungePitch = lerp(state.lungePitch, targetLungePitch, 1 - Math.exp(-12.5 * safeDt));
 
+  // Smooth the ground speed so the gait doesn't flicker between walk and trot.
+  const speedForGait = input.grounded ? horizSpeed : state.smoothedSpeed;
+  state.smoothedSpeed = lerp(state.smoothedSpeed, speedForGait, 1 - Math.exp(-6 * safeDt));
+  const trotTarget =
+    smootherStep(
+      (state.smoothedSpeed - TROT_BLEND_START_SPEED) /
+        (TROT_BLEND_FULL_SPEED - TROT_BLEND_START_SPEED)
+    ) * (1 - state.sneakBlend);
+  state.trotBlend = lerp(state.trotBlend, trotTarget, 1 - Math.exp(-5 * safeDt));
+  const trot = state.trotBlend;
+
+  for (const id of LIMB_ORDER) {
+    state.limbs[id].phaseOffset = lerp(GAIT_PHASE_OFFSETS[id], TROT_PHASE_OFFSETS[id], trot);
+  }
+
   const activeStride = lerp(
-    FELINE_ANATOMY.strideLength,
+    lerp(FELINE_ANATOMY.strideLength, FELINE_ANATOMY.trotStrideLength, trot),
     FELINE_ANATOMY.sneakStrideLength,
     state.sneakBlend
   );
@@ -995,7 +1051,7 @@ export function stepFelineLocomotion(
     }
   }
 
-  const stanceRatio = state.stanceRatio;
+  const stanceRatio = lerp(state.stanceRatio, TROT_STANCE_RATIO, trot);
   const swingDuration = 1 - stanceRatio;
   const baseBodyHeight =
     lerp(
@@ -1004,56 +1060,69 @@ export function stepFelineLocomotion(
       state.crouchBlend
     ) - state.landingCompression * (1 - state.airBlend);
 
-  const rfPhase = wrap01(state.masterPhase - GAIT_PHASE_OFFSETS.rf);
-  const lfPhase = wrap01(state.masterPhase - GAIT_PHASE_OFFSETS.lf);
-  const rhPhase = wrap01(state.masterPhase - GAIT_PHASE_OFFSETS.rh);
-  const lhPhase = wrap01(state.masterPhase - GAIT_PHASE_OFFSETS.lh);
+  const rfOffset = state.limbs.rf.phaseOffset;
+  const rhOffset = state.limbs.rh.phaseOffset;
+  const rfPhase = wrap01(state.masterPhase - rfOffset);
+  const lfPhase = wrap01(state.masterPhase - state.limbs.lf.phaseOffset);
+  const rhPhase = wrap01(state.masterPhase - rhOffset);
+  const lhPhase = wrap01(state.masterPhase - state.limbs.lh.phaseOffset);
 
-  const foreWave =
-    (Math.sin(rfPhase * Math.PI * 2) + Math.sin(lfPhase * Math.PI * 2)) * 0.5 +
-    Math.sin((rfPhase + 0.15) * Math.PI * 2) * 0.45;
-  const hindWave =
-    (Math.sin(rhPhase * Math.PI * 2) + Math.sin(lhPhase * Math.PI * 2)) * 0.5 +
-    Math.sin((rhPhase + 0.15) * Math.PI * 2) * 0.48;
+  // Each girdle bobs twice per stride (once per supporting leg). In a walk the body
+  // vaults over the planted leg (highest at mid-stance); in a trot the legs act like
+  // springs and the body is lowest at mid-stance.
+  // Shifting the bob by half a period (instead of flipping its sign) keeps the
+  // amplitude constant while the gait blends.
+  const bobShift = Math.PI * trot;
+  const bobAmp = lerp(0.42, 0.75, trot) * lerp(1, 0.55, state.sneakBlend);
+  const foreWave = Math.cos(
+    Math.PI * 4 * (state.masterPhase - rfOffset - stanceRatio * 0.5) + bobShift
+  );
+  const hindWave = Math.cos(
+    Math.PI * 4 * (state.masterPhase - rhOffset - stanceRatio * 0.5) + bobShift
+  );
 
-  const breathe = Math.sin(state.time * 2.15) * 0.44 * (1 - state.walkBlend * 0.55);
+  const breathe = Math.sin(state.time * 2.15) * 0.4 * (1 - state.walkBlend * 0.6);
   const earTwitchPulse =
     Math.max(0, Math.sin(state.time * 1.15) * Math.sin(state.time * 3.7) - 0.84) * 3.2;
   const groundScale = 1 - state.airBlend;
-  const targetShoulderBob = (foreWave * 0.88 * state.walkBlend + breathe) * groundScale;
-  const targetPelvisBob = (hindWave * 1.04 * state.walkBlend + breathe * 0.6) * groundScale;
-  const bobSmooth = 1 - Math.exp(-9.5 * safeDt);
+  const targetShoulderBob = (foreWave * bobAmp * state.walkBlend + breathe * 0.5) * groundScale;
+  const targetPelvisBob = (hindWave * bobAmp * 1.1 * state.walkBlend + breathe * 0.3) * groundScale;
+  const bobSmooth = 1 - Math.exp(-14 * safeDt);
   state.shoulderBob = lerp(state.shoulderBob, targetShoulderBob, bobSmooth);
   state.pelvisBob = lerp(state.pelvisBob, targetPelvisBob, bobSmooth);
 
+  // Scapula and pelvis rock fore/aft with the stride, giving a fluid spine.
   const shoulderProtract =
     (Math.cos(rfPhase * Math.PI * 2) - Math.cos(lfPhase * Math.PI * 2)) *
-    0.46 *
+    0.3 *
     state.walkBlend *
     groundScale;
   const pelvisProtract =
     (Math.cos(rhPhase * Math.PI * 2) - Math.cos(lhPhase * Math.PI * 2)) *
-    0.52 *
+    0.34 *
     state.walkBlend *
     groundScale;
 
   const bodyCenterY = input.y - baseBodyHeight;
-  const lungeStretch = 1 + clamp(state.lungePitch * 0.24, -0.05, 0.14) * state.airBlend;
+  const lungeStretch = 1 + clamp(state.lungePitch * 0.3, -0.05, 0.16) * state.airBlend;
   const shoulderRadius = FELINE_ANATOMY.shoulderOffsetX * lungeStretch;
   const pelvisRadius = Math.abs(FELINE_ANATOMY.pelvisOffsetX) * lungeStretch;
   const cosP = Math.cos(state.lungePitch);
   const sinP = Math.sin(state.lungePitch);
+  // While stalking, cats keep the shoulders low and level and let the hips ride higher.
+  const rumpLift =
+    (FELINE_ANATOMY.rumpLift + state.sneakBlend * 0.9 + state.crouchBlend * 0.6) * groundScale;
 
   const shoulders: Vec2 = {
     x:
       input.x +
-      (shoulderRadius * cosP + shoulderProtract + state.accelLean * 0.65 * groundScale) *
+      (shoulderRadius * cosP + shoulderProtract + state.accelLean * 0.5 * groundScale) *
         input.facing,
     y: bodyCenterY - shoulderRadius * sinP - state.shoulderBob,
   };
   const pelvis: Vec2 = {
     x: input.x + (-pelvisRadius * cosP + pelvisProtract) * input.facing,
-    y: bodyCenterY + pelvisRadius * sinP - state.pelvisBob - state.sneakBlend * 0.72 * groundScale,
+    y: bodyCenterY + pelvisRadius * sinP - state.pelvisBob - rumpLift,
   };
 
   const airArch =
@@ -1066,25 +1135,31 @@ export function stepFelineLocomotion(
       : 0;
 
   const spineArch =
-    state.sneakBlend * 1.45 * groundScale +
-    state.crouchBlend * 2.0 * groundScale +
+    state.sneakBlend * 0.5 * groundScale +
+    state.crouchBlend * 1.6 * groundScale +
     state.landingCompression * 0.68 * groundScale +
     (input.startled ? 4.1 : 0) +
     (input.grounded ? (state.pelvisBob - state.shoulderBob) * 0.36 : airArch);
 
+  // The neck leaves the top-front of the chest; a stalking cat lowers and extends it.
   const neckBase: Vec2 = {
-    x: shoulders.x + input.facing * (2.2 * cosP),
-    y: shoulders.y - 1.15 - 2.2 * sinP + state.sneakBlend * 1.35 * groundScale,
+    x: shoulders.x + input.facing * (3.0 * cosP + state.sneakBlend * 0.6 * groundScale),
+    y: shoulders.y - 2.0 - 3.0 * sinP + state.sneakBlend * 1.4 * groundScale,
   };
 
   const targetHeadOffsetY = input.grounded
-    ? -3.5 + state.sneakBlend * 2.2 + state.crouchBlend * 1.7 + state.shoulderBob * 0.86
-    : -3.1 - state.lungePitch * 4.8;
+    ? -5.0 +
+      state.sneakBlend * 3.6 +
+      state.crouchBlend * 2.2 +
+      state.shoulderBob * 0.86
+    : -4.4 - state.lungePitch * 4.8;
   const headOffsetRate = 1 - Math.exp(-(input.grounded ? 15 : 26) * safeDt);
   state.stabilizedHeadOffsetY = lerp(state.stabilizedHeadOffsetY, targetHeadOffsetY, headOffsetRate);
 
   const rawHeadX =
-    neckBase.x + input.facing * (3.65 * cosP + state.sneakBlend * 1.15 * groundScale);
+    neckBase.x +
+    input.facing *
+      (3.4 * cosP + (state.sneakBlend * 1.8 + state.trotBlend * 0.8) * groundScale);
   const rawHeadY = shoulders.y + state.stabilizedHeadOffsetY;
 
   const neckDx = rawHeadX - neckBase.x;
@@ -1121,7 +1196,7 @@ export function stepFelineLocomotion(
 
   const halfStanceSpan = activeStride * stanceRatio * 0.5;
   const liftHeight = lerp(
-    FELINE_ANATOMY.swingLiftHeight,
+    lerp(FELINE_ANATOMY.swingLiftHeight, FELINE_ANATOMY.trotLiftHeight, state.trotBlend),
     FELINE_ANATOMY.sneakLiftHeight,
     state.sneakBlend
   );
@@ -1301,8 +1376,9 @@ export function stepFelineLocomotion(
     sneakBlend: state.sneakBlend,
     crouchBlend: state.crouchBlend,
     airBlend: state.airBlend,
+    trotBlend: state.trotBlend,
     masterPhase: state.masterPhase,
-    stanceRatio: state.stanceRatio,
+    stanceRatio,
     bodyCenter: { x: (pelvis.x + shoulders.x) * 0.5, y: (pelvis.y + shoulders.y) * 0.5 },
     pelvis,
     lumbar,

@@ -923,6 +923,19 @@ function drawBreakable(ctx: CanvasRenderingContext2D, item: BreakableItem): void
   ctx.restore();
 }
 
+function findShadowGroundY(world: CatBurglarWorld): number {
+  const { cat } = world;
+  let shadowY = world.floorY;
+  for (const plat of world.platforms) {
+    if (cat.x >= plat.x - 4 && cat.x <= plat.x + plat.w + 4 && plat.y >= cat.y - 2) {
+      if (plat.y < shadowY) {
+        shadowY = plat.y;
+      }
+    }
+  }
+  return shadowY;
+}
+
 function drawOrangeCat(
   ctx: CanvasRenderingContext2D,
   world: CatBurglarWorld,
@@ -930,7 +943,7 @@ function drawOrangeCat(
 ): void {
   const { cat } = world;
   drawAmcFeline(ctx, pose, {
-    groundY: cat.y,
+    groundY: cat.grounded ? cat.y : findShadowGroundY(world),
     isHidden: cat.isHidden,
     sneaking: cat.sneaking,
     crouching: cat.crouching,

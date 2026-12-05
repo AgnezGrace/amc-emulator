@@ -187,7 +187,7 @@ function drawArticulatedLimb(
   const coat = pose.bodyPlan.coat;
   const upperColor = isNear ? coat.mid : coat.farUpper;
   const lowerColor = isNear ? coat.base : coat.farLower;
-  const pawColor = isNear ? coat.cream : coat.farPaw;
+  const pawColor = isNear ? '#FDBA74' : coat.farPaw;
   const stripeColor = isNear ? coat.stripe : '#7C2D12';
   const outline = isNear ? 'rgba(41, 21, 12, 0.72)' : 'rgba(24, 12, 8, 0.45)';
 
@@ -198,10 +198,11 @@ function drawArticulatedLimb(
   const ankle: Vec2 = { x: p.x, y: p.y - 1.0 };
 
   const chain: Vec2[] = [s, m, d, ankle];
+  // Hind: heavy haunch tapering to a slim hock. Fore: muscular shoulder/elbow, slender wrist.
   const radii: number[] =
     limb.kind === 'hind'
-      ? [4.6, 2.95, 2.05, 1.55]
-      : [3.65, 2.45, 1.85, 1.48];
+      ? [5.5, 3.0, 1.75, 1.45]
+      : [4.1, 2.55, 1.8, 1.55];
 
   const { loop, outerOpenStroke } = buildOrganicLimbSilhouette(chain, radii);
 
@@ -265,94 +266,173 @@ function drawArticulatedLimb(
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
   if (isNear) {
-    ctx.beginPath();
-    ctx.moveTo(outerOpenStroke[0].x, outerOpenStroke[0].y);
-    for (let i = 1; i < outerOpenStroke.length; i += 1) {
-      ctx.lineTo(outerOpenStroke[i].x, outerOpenStroke[i].y);
+    // Skip the topmost vertices around the hip/shoulder socket so the upper limb
+    // blends smoothly into the torso fur instead of drawing a seam across the body.
+    const trim = Math.min(4, Math.floor((outerOpenStroke.length - 4) * 0.16));
+    const startIdx = trim;
+    const endIdx = outerOpenStroke.length - trim;
+    if (endIdx > startIdx + 1) {
+      ctx.beginPath();
+      ctx.moveTo(outerOpenStroke[startIdx].x, outerOpenStroke[startIdx].y);
+      for (let i = startIdx + 1; i < endIdx; i += 1) {
+        ctx.lineTo(outerOpenStroke[i].x, outerOpenStroke[i].y);
+      }
+      ctx.stroke();
     }
-    ctx.stroke();
   } else {
     traceClosedPolygon(ctx, loop);
     ctx.stroke();
   }
 
+  const toeX = p.x - d.x;
+  const toeY = p.y - d.y;
   const pawAngle =
-    limb.state === 'air'
-      ? Math.max(
-          -0.5,
-          Math.min(0.5, Math.atan2(p.y - d.y, (p.x - d.x) * pose.facing) * 0.4 * pose.facing)
-        )
-      : 0;
+    limb.state === 'stance'
+      ? 0
+      : Math.max(-0.7, Math.min(0.7, Math.atan2(toeY, Math.abs(toeX) + 1e-3) - Math.PI * 0.5)) *
+        -pose.facing *
+        0.6;
   ctx.fillStyle = pawColor;
   ctx.beginPath();
-  ctx.ellipse(p.x + pose.facing * 1.15, p.y - 0.75, 2.85, 1.7, pawAngle, 0, Math.PI * 2);
+  ctx.ellipse(p.x + pose.facing * 0.9, p.y - 0.95, 2.35, 1.3, pawAngle, 0, Math.PI * 2);
   ctx.fill();
   ctx.strokeStyle = outline;
-  ctx.lineWidth = 0.75;
+  ctx.lineWidth = 0.7;
   ctx.stroke();
 
   if (isNear) {
-    ctx.strokeStyle = 'rgba(124, 45, 18, 0.42)';
-    ctx.lineWidth = 0.65;
+    // Toe separations.
+    ctx.strokeStyle = 'rgba(124, 45, 18, 0.45)';
+    ctx.lineWidth = 0.5;
     ctx.beginPath();
-    ctx.moveTo(p.x + pose.facing * 2.15, p.y - 0.25);
-    ctx.lineTo(p.x + pose.facing * 2.9, p.y - 0.9);
+    ctx.moveTo(p.x + pose.facing * 1.5, p.y - 0.15);
+    ctx.lineTo(p.x + pose.facing * 1.6, p.y - 0.95);
+    ctx.moveTo(p.x + pose.facing * 2.6, p.y - 0.3);
+    ctx.lineTo(p.x + pose.facing * 2.5, p.y - 1.0);
     ctx.stroke();
   }
+}
+
+function sampleSmoothTail(nodes: readonly Vec2[], samplesPerSeg: number): Vec2[] {
+  // Catmull-Rom through the tail nodes for a supple, continuous curve.
+  const pts: Vec2[] = [];
+  const n = nodes.length;
+  for (let i = 0; i < n - 1; i += 1) {
+    const p0 = nodes[Math.max(0, i - 1)];
+    const p1 = nodes[i];
+    const p2 = nodes[i + 1];
+    const p3 = nodes[Math.min(n - 1, i + 2)];
+    for (let k = 0; k < samplesPerSeg; k += 1) {
+      const t = k / samplesPerSeg;
+      const t2 = t * t;
+      const t3 = t2 * t;
+      pts.push({
+        x:
+          0.5 *
+          (2 * p1.x + (-p0.x + p2.x) * t + (2 * p0.x - 5 * p1.x + 4 * p2.x - p3.x) * t2 +
+            (-p0.x + 3 * p1.x - 3 * p2.x + p3.x) * t3),
+        y:
+          0.5 *
+          (2 * p1.y + (-p0.y + p2.y) * t + (2 * p0.y - 5 * p1.y + 4 * p2.y - p3.y) * t2 +
+            (-p0.y + 3 * p1.y - 3 * p2.y + p3.y) * t3),
+      });
+    }
+  }
+  pts.push({ x: nodes[n - 1].x, y: nodes[n - 1].y });
+  return pts;
 }
 
 function drawArticulatedTail(ctx: CanvasRenderingContext2D, pose: FelineSkeletonPose): void {
   const nodes = pose.tail;
   if (nodes.length < 2) return;
   const coat = pose.bodyPlan.coat;
-  const baseWidth = pose.bodyPlan.tailThickness;
+  const baseR = pose.bodyPlan.tailThickness * 0.5;
+  const tipR = baseR * 0.62;
 
-  ctx.save();
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-
-  const traceSmoothTail = (): void => {
-    ctx.beginPath();
-    ctx.moveTo(nodes[0].x, nodes[0].y);
-    for (let i = 1; i < nodes.length - 1; i += 1) {
-      const mx = (nodes[i].x + nodes[i + 1].x) * 0.5;
-      const my = (nodes[i].y + nodes[i + 1].y) * 0.5;
-      ctx.quadraticCurveTo(nodes[i].x, nodes[i].y, mx, my);
-    }
-    const last = nodes[nodes.length - 1];
-    ctx.lineTo(last.x, last.y);
-  };
-
-  traceSmoothTail();
-  ctx.strokeStyle = coat.ink;
-  ctx.lineWidth = baseWidth + 1.5;
-  ctx.stroke();
-
-  traceSmoothTail();
-  ctx.strokeStyle = coat.dark;
-  ctx.lineWidth = baseWidth;
-  ctx.stroke();
-
-  traceSmoothTail();
-  ctx.strokeStyle = coat.base;
-  ctx.lineWidth = baseWidth * 0.62;
-  ctx.stroke();
-
-  ctx.fillStyle = coat.stripe;
-  for (let i = 1; i < nodes.length - 1; i += 1) {
-    const prev = nodes[i - 1];
-    const curr = nodes[i];
-    const ang = Math.atan2(curr.y - prev.y, curr.x - prev.x) + Math.PI * 0.5;
-    ctx.beginPath();
-    ctx.ellipse(curr.x, curr.y, 1.55, 0.95, ang, 0, Math.PI * 2);
-    ctx.fill();
+  const spine = sampleSmoothTail(nodes, 4);
+  // Extend past the last node so the tip closes in a soft rounded point.
+  {
+    const a = spine[spine.length - 2];
+    const b = spine[spine.length - 1];
+    const t = normalizeVec(b.x - a.x, b.y - a.y, -pose.facing, 0);
+    spine.push({ x: b.x + t.x * tipR * 0.6, y: b.y + t.y * tipR * 0.6 });
+    spine.push({ x: b.x + t.x * tipR * 1.0, y: b.y + t.y * tipR * 1.0 });
+  }
+  const count = spine.length;
+  const left: Vec2[] = [];
+  const right: Vec2[] = [];
+  const radii: number[] = [];
+  for (let i = 0; i < count; i += 1) {
+    const a = spine[Math.max(0, i - 1)];
+    const b = spine[Math.min(count - 1, i + 1)];
+    const t = normalizeVec(b.x - a.x, b.y - a.y, -pose.facing, 0);
+    const u = i / (count - 1);
+    // Thick root that blends into the rump, then an even taper to a rounded tip.
+    let r = u < 0.12 ? baseR * (1.25 - u * 2.1) : baseR + (tipR - baseR) * ((u - 0.12) / 0.88);
+    if (i === count - 2) r = tipR * 0.78;
+    if (i === count - 1) r = tipR * 0.25;
+    radii.push(r);
+    left.push({ x: spine[i].x - t.y * r, y: spine[i].y + t.x * r });
+    right.push({ x: spine[i].x + t.y * r, y: spine[i].y - t.x * r });
   }
 
-  const tip = nodes[nodes.length - 1];
-  ctx.fillStyle = coat.cream;
-  ctx.beginPath();
-  ctx.arc(tip.x, tip.y, 1.85, 0, Math.PI * 2);
+  const traceTail = (): void => {
+    ctx.beginPath();
+    ctx.moveTo(left[0].x, left[0].y);
+    for (let i = 1; i < count; i += 1) ctx.lineTo(left[i].x, left[i].y);
+    for (let i = count - 1; i >= 0; i -= 1) ctx.lineTo(right[i].x, right[i].y);
+    ctx.closePath();
+  };
+
+  ctx.save();
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+
+  traceTail();
+  ctx.fillStyle = coat.mid;
   ctx.fill();
+
+  ctx.save();
+  traceTail();
+  ctx.clip();
+  // Lighter upper half for volume.
+  ctx.strokeStyle = coat.base;
+  ctx.lineWidth = baseR * 0.9;
+  ctx.beginPath();
+  ctx.moveTo(spine[0].x, spine[0].y - baseR * 0.35);
+  for (let i = 1; i < count; i += 1) ctx.lineTo(spine[i].x, spine[i].y - radii[i] * 0.35);
+  ctx.stroke();
+
+  // Tabby rings, getting closer together towards the tip, and a dark tip.
+  ctx.strokeStyle = coat.stripe;
+  ctx.globalAlpha = 0.85;
+  const ringStops = [0.3, 0.45, 0.58, 0.69, 0.79, 0.88];
+  for (const stop of ringStops) {
+    const idx = Math.round(stop * (count - 1));
+    const a = spine[Math.max(0, idx - 1)];
+    const b = spine[Math.min(count - 1, idx + 1)];
+    const t = normalizeVec(b.x - a.x, b.y - a.y, -pose.facing, 0);
+    const r = radii[idx] + 1;
+    ctx.lineWidth = 0.9 + radii[idx] * 0.35;
+    ctx.beginPath();
+    ctx.moveTo(spine[idx].x - t.y * r, spine[idx].y + t.x * r);
+    ctx.lineTo(spine[idx].x + t.y * r, spine[idx].y - t.x * r);
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = coat.stripe;
+  const tipStart = Math.round(0.9 * (count - 1));
+  for (let i = tipStart; i < count; i += 1) {
+    ctx.beginPath();
+    ctx.arc(spine[i].x, spine[i].y, radii[i] + 0.6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+
+  traceTail();
+  ctx.strokeStyle = 'rgba(41, 21, 12, 0.72)';
+  ctx.lineWidth = 0.9;
+  ctx.stroke();
   ctx.restore();
 }
 
@@ -361,15 +441,22 @@ function drawProceduralTorso(ctx: CanvasRenderingContext2D, pose: FelineSkeleton
   const silhouette = pose.bodySilhouette;
   if (silhouette.length < 3) return;
 
+  const cosP = Math.cos(pose.lungePitch);
+  const sinP = Math.sin(pose.lungePitch);
+  const dorsalX = -pose.facing * sinP;
+  const dorsalY = -cosP;
+
+  // Light from above: warm back, deeper flank, paler belly.
   const torsoGrad = ctx.createLinearGradient(
-    pose.midSpine.x,
-    pose.midSpine.y - 7.5,
-    pose.midSpine.x,
-    pose.midSpine.y + 8.5
+    pose.midSpine.x + dorsalX * 6,
+    pose.midSpine.y + dorsalY * 6,
+    pose.midSpine.x - dorsalX * 7,
+    pose.midSpine.y - dorsalY * 7
   );
-  torsoGrad.addColorStop(0, coat.base);
-  torsoGrad.addColorStop(0.58, coat.mid);
-  torsoGrad.addColorStop(1, coat.dark);
+  torsoGrad.addColorStop(0, coat.mid);
+  torsoGrad.addColorStop(0.32, coat.base);
+  torsoGrad.addColorStop(0.78, coat.mid);
+  torsoGrad.addColorStop(1, '#FDBA74');
 
   traceClosedPolygon(ctx, silhouette);
   ctx.fillStyle = torsoGrad;
@@ -379,77 +466,75 @@ function drawProceduralTorso(ctx: CanvasRenderingContext2D, pose: FelineSkeleton
   traceClosedPolygon(ctx, silhouette);
   ctx.clip();
 
+  // Pale chest / throat bib.
   ctx.fillStyle = coat.cream;
-  ctx.globalAlpha = 0.88;
+  ctx.globalAlpha = 0.75;
   ctx.beginPath();
   ctx.ellipse(
-    pose.shoulders.x + pose.facing * 3.8,
-    pose.shoulders.y + 2.5,
-    4.1,
-    3.5,
-    pose.facing * 0.18,
+    pose.shoulders.x + pose.facing * 4.6,
+    pose.shoulders.y + 3.4,
+    3.0,
+    3.6,
+    pose.facing * 0.35,
     0,
     Math.PI * 2
   );
   ctx.fill();
 
-  const cosP = Math.cos(pose.lungePitch);
-  const sinP = Math.sin(pose.lungePitch);
-  const dorsalX = -pose.facing * sinP;
-  const dorsalY = -cosP;
-
-  ctx.globalAlpha = 0.44;
-  ctx.beginPath();
-  ctx.ellipse(
-    pose.midSpine.x - dorsalX * 5.2,
-    pose.midSpine.y - dorsalY * 5.2,
-    8.8,
-    3.1,
-    -pose.facing * pose.lungePitch,
-    0,
-    Math.PI * 2
-  );
-  ctx.fill();
-
-  ctx.globalAlpha = 0.72;
+  // Darker dorsal line along the spine, as on a real mackerel tabby.
+  ctx.globalAlpha = 0.55;
   ctx.strokeStyle = coat.stripe;
   ctx.lineCap = 'round';
-  const spineTargets = [pose.spineChain[1], pose.spineChain[2], pose.spineChain[3]];
-  for (let i = 0; i < spineTargets.length; i += 1) {
-    const seg = spineTargets[i];
-    if (!seg) continue;
-    const nx = -Math.sin(seg.angle);
-    const ny = Math.cos(seg.angle);
-    const upSign = ny > 0 ? -1 : 1;
-    const ux = nx * upSign;
-    const uy = ny * upSign;
-    const topX = seg.x + ux * (seg.radius + 1.2);
-    const topY = seg.y + uy * (seg.radius + 1.2);
-    const midX = seg.x - pose.facing * 0.9 + ux * 0.4;
-    const midY = seg.y + uy * 0.4;
-    const botX = seg.x - pose.facing * 0.2 - ux * 2.1;
-    const botY = seg.y - uy * 2.1;
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  const dorsalPts = pose.spineChain.slice(0, 5).map((seg) => ({
+    x: seg.x + dorsalX * (seg.radius + 0.4),
+    y: seg.y + dorsalY * (seg.radius + 0.4),
+  }));
+  ctx.moveTo(dorsalPts[0].x, dorsalPts[0].y);
+  for (let i = 1; i < dorsalPts.length - 1; i += 1) {
+    const mx = (dorsalPts[i].x + dorsalPts[i + 1].x) * 0.5;
+    const my = (dorsalPts[i].y + dorsalPts[i + 1].y) * 0.5;
+    ctx.quadraticCurveTo(dorsalPts[i].x, dorsalPts[i].y, mx, my);
+  }
+  ctx.stroke();
 
-    ctx.lineWidth = i === 1 ? 2.1 : 1.75;
+  // Mackerel stripes: thin, slightly curved bands sweeping down and back from the spine.
+  ctx.globalAlpha = 0.62;
+  const torso = pose.spineChain.slice(0, 5);
+  const stripeCount = 7;
+  for (let i = 0; i < stripeCount; i += 1) {
+    const u = 0.08 + (i / (stripeCount - 1)) * 0.8;
+    const fi = u * (torso.length - 1);
+    const i0 = Math.floor(fi);
+    const i1 = Math.min(torso.length - 1, i0 + 1);
+    const f = fi - i0;
+    const cx = torso[i0].x + (torso[i1].x - torso[i0].x) * f;
+    const cy = torso[i0].y + (torso[i1].y - torso[i0].y) * f;
+    const rad = torso[i0].radius + (torso[i1].radius - torso[i0].radius) * f;
+    const len = rad * (i < 2 || i > stripeCount - 2 ? 1.25 : 1.55);
+    const topX = cx + dorsalX * (rad + 1);
+    const topY = cy + dorsalY * (rad + 1);
+    const endX = cx - dorsalX * (len - rad * 0.4) - pose.facing * 1.6;
+    const endY = cy - dorsalY * (len - rad * 0.4);
+    ctx.lineWidth = i % 2 === 0 ? 1.35 : 1.0;
     ctx.beginPath();
     ctx.moveTo(topX, topY);
-    ctx.quadraticCurveTo(midX, midY, botX, botY);
+    ctx.quadraticCurveTo(cx - pose.facing * 0.2, cy, endX, endY);
     ctx.stroke();
   }
 
+  // Soft rim light along the back.
   ctx.globalAlpha = 1;
   ctx.strokeStyle = coat.rimLight;
-  ctx.lineWidth = 1.35;
+  ctx.lineWidth = 0.9;
   ctx.beginPath();
-  ctx.moveTo(
-    pose.pelvis.x - pose.facing * cosP * 2.8 + dorsalX * 4.1,
-    pose.pelvis.y + sinP * 2.8 + dorsalY * 4.1
-  );
+  ctx.moveTo(dorsalPts[0].x - dorsalX * 0.9, dorsalPts[0].y - dorsalY * 0.9);
   ctx.quadraticCurveTo(
-    pose.midSpine.x + dorsalX * 5.6,
-    pose.midSpine.y + dorsalY * 5.6,
-    pose.shoulders.x + pose.facing * cosP * 3.4 + dorsalX * 4.2,
-    pose.shoulders.y - sinP * 3.4 + dorsalY * 4.2
+    dorsalPts[2].x - dorsalX * 0.9,
+    dorsalPts[2].y - dorsalY * 0.9,
+    dorsalPts[4].x - dorsalX * 0.9,
+    dorsalPts[4].y - dorsalY * 0.9
   );
   ctx.stroke();
 
@@ -457,8 +542,75 @@ function drawProceduralTorso(ctx: CanvasRenderingContext2D, pose: FelineSkeleton
 
   traceClosedPolygon(ctx, silhouette);
   ctx.strokeStyle = 'rgba(41, 21, 12, 0.72)';
-  ctx.lineWidth = 1.1;
+  ctx.lineWidth = 1.0;
   ctx.lineJoin = 'round';
+  ctx.stroke();
+}
+
+/**
+ * Thick, muscular neck that grows out of the chest and disappears under the
+ * back of the skull — no visible seam with the torso.
+ */
+function drawNeck(ctx: CanvasRenderingContext2D, pose: FelineSkeletonPose): void {
+  const coat = pose.bodyPlan.coat;
+  const root = pose.spineChain[3] ?? pose.shoulders;
+  const s = pose.shoulders;
+  const h = pose.head;
+  const dir = normalizeVec(h.x - root.x, h.y - root.y, pose.facing, -0.5);
+  let nx = -dir.y;
+  let ny = dir.x;
+  if (ny > 0) {
+    nx = -nx;
+    ny = -ny;
+  }
+  const rootR = pose.bodyPlan.torsoRadii.shoulders * 0.95;
+  const headR = pose.bodyPlan.torsoRadii.neck;
+  const midX = (s.x + h.x) * 0.5;
+  const midY = (s.y + h.y) * 0.5;
+
+  const topA = { x: root.x + nx * rootR * 0.9, y: root.y + ny * rootR * 0.9 };
+  const topB = { x: h.x + nx * headR - dir.x * 1.5, y: h.y + ny * headR - dir.y * 1.5 };
+  const botA = { x: s.x - nx * rootR * 0.6 + dir.x * 1.5, y: s.y - ny * rootR * 0.6 + dir.y * 1.5 };
+  const botB = { x: h.x - nx * headR * 0.9, y: h.y - ny * headR * 0.9 };
+
+  ctx.beginPath();
+  ctx.moveTo(topA.x, topA.y);
+  ctx.quadraticCurveTo(midX + nx * (headR + 1.2), midY + ny * (headR + 1.2), topB.x, topB.y);
+  ctx.lineTo(botB.x, botB.y);
+  ctx.quadraticCurveTo(
+    midX - nx * (headR + 0.6) + dir.x * 1.2,
+    midY - ny * (headR + 0.6) + dir.y * 1.2,
+    botA.x,
+    botA.y
+  );
+  ctx.closePath();
+  const grad = ctx.createLinearGradient(
+    midX + nx * headR,
+    midY + ny * headR,
+    midX - nx * headR,
+    midY - ny * headR
+  );
+  grad.addColorStop(0, coat.mid);
+  grad.addColorStop(0.4, coat.base);
+  grad.addColorStop(1, coat.cream);
+  ctx.fillStyle = grad;
+  ctx.fill();
+
+  ctx.strokeStyle = 'rgba(41, 21, 12, 0.72)';
+  ctx.lineWidth = 1.0;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(topA.x + dir.x * 1.2, topA.y + dir.y * 1.2);
+  ctx.quadraticCurveTo(midX + nx * (headR + 1.2), midY + ny * (headR + 1.2), topB.x, topB.y);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(botB.x, botB.y);
+  ctx.quadraticCurveTo(
+    midX - nx * (headR + 0.6) + dir.x * 1.2,
+    midY - ny * (headR + 0.6) + dir.y * 1.2,
+    botA.x,
+    botA.y
+  );
   ctx.stroke();
 }
 
@@ -468,32 +620,17 @@ function drawProceduralHead(
   renderCtx: FelineRenderContext
 ): void {
   const coat = pose.bodyPlan.coat;
-  const s = pose.shoulders;
-
-  const nhx = pose.head.x - s.x;
-  const nhy = pose.head.y - s.y;
-  const nhLen = Math.hypot(nhx, nhy) || 1;
-  const nux = nhx / nhLen;
-  const nuy = nhy / nhLen;
-
-  drawTaperedSegment(
-    ctx,
-    s.x + nux * 0.8,
-    s.y + nuy * 0.8,
-    pose.head.x - nux * 1.1,
-    pose.head.y - nuy * 1.1,
-    4.4,
-    3.7,
-    coat.mid
-  );
+  const ink = 'rgba(41, 21, 12, 0.78)';
 
   ctx.save();
   ctx.translate(pose.head.x, pose.head.y);
-  ctx.rotate(pose.headPitch);
+  ctx.rotate(pose.headPitch * pose.facing);
   ctx.scale(pose.facing, 1);
 
-  const earFlatten = renderCtx.startled ? 1.8 : renderCtx.sneaking ? 1.1 : 0;
+  // Ears flatten and rotate back when alarmed or stalking.
+  const earFlatten = renderCtx.startled ? 2.2 : renderCtx.sneaking ? 1.0 : 0;
   const twitch = pose.earTwitch;
+  const earScale = pose.bodyPlan.earSize / 5.2;
 
   const drawEarShape = (inner: Vec2, tip: Vec2, outer: Vec2, isFront: boolean): void => {
     const geom = buildFelineEarGeometry(inner, tip, outer, pose.bodyPlan.earRoundness);
@@ -501,24 +638,25 @@ function drawProceduralHead(
     ctx.fillStyle = isFront ? coat.mid : coat.dark;
     ctx.fill();
     ctx.strokeStyle = coat.ink;
-    ctx.lineWidth = 0.95;
+    ctx.lineWidth = 0.8;
     ctx.lineJoin = 'round';
     ctx.stroke();
 
     if (isFront) {
       const base = { x: (inner.x + outer.x) * 0.5, y: (inner.y + outer.y) * 0.5 };
-      const pinkInner = { x: inner.x * 0.65 + base.x * 0.35, y: inner.y * 0.65 + base.y * 0.35 };
-      const pinkOuter = { x: outer.x * 0.65 + base.x * 0.35, y: outer.y * 0.65 + base.y * 0.35 };
-      const pinkTip = { x: geom.apex.x * 0.76 + base.x * 0.24, y: geom.apex.y * 0.76 + base.y * 0.24 };
+      const pinkInner = { x: inner.x * 0.55 + base.x * 0.45, y: inner.y * 0.55 + base.y * 0.45 };
+      const pinkOuter = { x: outer.x * 0.7 + base.x * 0.3, y: outer.y * 0.7 + base.y * 0.3 };
+      const pinkTip = { x: geom.apex.x * 0.72 + base.x * 0.28, y: geom.apex.y * 0.72 + base.y * 0.28 };
       ctx.fillStyle = coat.innerEar;
+      ctx.globalAlpha = 0.85;
       ctx.beginPath();
       ctx.moveTo(pinkInner.x, pinkInner.y);
       ctx.quadraticCurveTo(pinkTip.x, pinkTip.y, pinkOuter.x, pinkOuter.y);
       ctx.closePath();
       ctx.fill();
-
-      ctx.strokeStyle = 'rgba(41, 21, 12, 0.35)';
-      ctx.lineWidth = 0.55;
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = 'rgba(254, 243, 199, 0.7)';
+      ctx.lineWidth = 0.45;
       for (const [a, b] of geom.interiorStrokes) {
         ctx.beginPath();
         ctx.moveTo(a.x, a.y);
@@ -528,132 +666,176 @@ function drawProceduralHead(
     }
   };
 
+  // Far ear (partly hidden behind the skull).
   drawEarShape(
-    { x: 0.6, y: -4.6 },
-    { x: 5.5 - earFlatten * 0.6, y: -12.1 + earFlatten - twitch * 0.3 },
-    { x: 6.4, y: -3.6 },
+    { x: 0.2, y: -3.6 },
+    {
+      x: 1.6 - earFlatten * 1.1,
+      y: -3.6 - 5.2 * earScale + earFlatten * 1.3 - twitch * 0.25,
+    },
+    { x: 3.4, y: -3.0 },
     false
   );
-  drawEarShape(
-    { x: -5.1, y: -3.5 },
-    { x: -6.9 - earFlatten * 0.9 - twitch * 0.5, y: -11.8 + earFlatten + twitch * 0.45 },
-    { x: -0.2, y: -5.6 },
-    true
-  );
 
-  const headGrad = ctx.createRadialGradient(-1.5, -2.2, 1.5, 0.4, 0, 9.2);
+  // Skull built from overlapping masses (cranium, cheek, muzzle, chin).
+  // Stroke them all first, then fill, so only the outer silhouette is outlined.
+  const masses: [number, number, number, number, number][] = [
+    [0, -0.4, 4.9, 4.3, 0],
+    [0.9, 1.2, 4.4, 3.4, 0.1],
+    [4.3, 0.9, 2.5, 2.1, 0.05],
+    [3.6, 2.6, 1.9, 1.15, 0.15],
+  ];
+  ctx.strokeStyle = ink;
+  ctx.lineWidth = 1.8;
+  for (const [x, y, rx, ry, rot] of masses) {
+    ctx.beginPath();
+    ctx.ellipse(x, y, rx, ry, rot, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  const headGrad = ctx.createRadialGradient(-0.8, -2.4, 0.8, 0.8, 0.4, 6.6);
   headGrad.addColorStop(0, '#FDBA74');
-  headGrad.addColorStop(0.55, coat.base);
+  headGrad.addColorStop(0.5, coat.base);
   headGrad.addColorStop(1, coat.mid);
-
-  ctx.beginPath();
-  ctx.ellipse(0.4, 0, 8.3, 6.8, 0, 0, Math.PI * 2);
   ctx.fillStyle = headGrad;
-  ctx.fill();
+  for (const [x, y, rx, ry, rot] of masses) {
+    ctx.beginPath();
+    ctx.ellipse(x, y, rx, ry, rot, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
   ctx.save();
   ctx.beginPath();
-  ctx.ellipse(0.4, 0, 8.3, 6.8, 0, 0, Math.PI * 2);
+  for (const [x, y, rx, ry, rot] of masses) {
+    ctx.moveTo(x + rx, y);
+    ctx.ellipse(x, y, rx, ry, rot, 0, Math.PI * 2);
+  }
   ctx.clip();
 
+  // Cream muzzle, chin and lower cheek.
+  ctx.fillStyle = coat.cream;
+  ctx.beginPath();
+  ctx.ellipse(4.0, 1.9, 2.6, 1.9, 0.1, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(1.6, 3.4, 3.4, 1.5, 0.05, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Tabby "M" on the forehead and cheek stripes.
   ctx.strokeStyle = coat.stripe;
-  ctx.globalAlpha = 0.62;
-  ctx.lineWidth = 1.25;
+  ctx.globalAlpha = 0.7;
+  ctx.lineWidth = 0.8;
   ctx.lineCap = 'round';
-  for (let i = -1; i <= 1; i += 1) {
+  for (let i = 0; i < 3; i += 1) {
     ctx.beginPath();
-    ctx.moveTo(-1.2 + i * 2.0, -6.5);
-    ctx.quadraticCurveTo(0.2 + i * 1.3, -4.4, 0.8 + i * 1.1, -3.1);
+    ctx.moveTo(-1.6 + i * 1.3, -4.6);
+    ctx.quadraticCurveTo(-0.6 + i * 1.1, -3.2, 0.1 + i * 1.0, -2.4);
     ctx.stroke();
   }
   for (let c = 0; c < 2; c += 1) {
     ctx.beginPath();
-    ctx.moveTo(-5.8, 0.4 + c * 1.9);
-    ctx.quadraticCurveTo(-3.4, 0.9 + c * 1.7, -1.6, 1.2 + c * 1.6);
+    ctx.moveTo(-3.8, 0.2 + c * 1.4);
+    ctx.quadraticCurveTo(-2.2, 0.5 + c * 1.3, -0.6, 0.7 + c * 1.2);
     ctx.stroke();
   }
-
-  ctx.globalAlpha = 1;
-  ctx.fillStyle = coat.cream;
+  // Line running back from the outer corner of the eye.
   ctx.beginPath();
-  ctx.ellipse(3.7, 2.2, 4.5, 3.2, 0, 0, Math.PI * 2);
-  ctx.fill();
+  ctx.moveTo(1.2, -0.7);
+  ctx.quadraticCurveTo(0.0, -0.4, -1.4, -0.9);
+  ctx.stroke();
+  ctx.globalAlpha = 1;
   ctx.restore();
 
-  ctx.strokeStyle = 'rgba(41, 21, 12, 0.68)';
-  ctx.lineWidth = 0.95;
-  ctx.beginPath();
-  ctx.ellipse(0.4, 0, 8.3, 6.8, 0, 0, Math.PI * 2);
-  ctx.stroke();
+  // Near ear, set high and slightly back on the skull, opening forward.
+  drawEarShape(
+    { x: -3.4, y: -2.6 },
+    {
+      x: -2.4 - earFlatten * 1.6 - twitch * 0.4,
+      y: -2.8 - 5.6 * earScale + earFlatten * 1.6 + twitch * 0.35,
+    },
+    { x: 0.6, y: -4.1 },
+    true
+  );
 
+  // Nose leather at the front of the muzzle, plus mouth line.
   ctx.fillStyle = coat.nose;
   ctx.beginPath();
-  ctx.moveTo(7.4, 0.2);
-  ctx.lineTo(8.6, 1.0);
-  ctx.lineTo(7.3, 1.9);
-  ctx.lineTo(6.3, 1.0);
+  ctx.moveTo(6.2, -0.1);
+  ctx.lineTo(6.9, 0.35);
+  ctx.lineTo(6.5, 1.15);
+  ctx.lineTo(5.7, 0.55);
   ctx.closePath();
   ctx.fill();
-
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.62)';
-  ctx.lineWidth = 0.85;
-  const whiskerSway = pose.breathe * 1.1;
+  ctx.strokeStyle = ink;
+  ctx.lineWidth = 0.55;
   ctx.beginPath();
-  ctx.moveTo(5.6, 1.1);
-  ctx.quadraticCurveTo(9.2, 0.4 + whiskerSway * 0.4, 12.8, 0.1 + whiskerSway);
-  ctx.moveTo(5.6, 2.2);
-  ctx.quadraticCurveTo(9.0, 2.5 + whiskerSway * 0.3, 12.5, 3.1 + whiskerSway * 0.8);
+  ctx.moveTo(6.4, 1.15);
+  ctx.lineTo(6.2, 2.0);
+  ctx.quadraticCurveTo(5.3, 2.6, 4.4, 2.3);
   ctx.stroke();
 
   if (renderCtx.carriedCount > 0) {
     ctx.fillStyle = '#93C5FD';
     ctx.beginPath();
-    ctx.ellipse(10.3, 3.8, 5.6, 2.7, 0.2, 0, Math.PI * 2);
+    ctx.ellipse(7.6, 2.9, 4.4, 2.0, 0.25, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = '#60A5FA';
     ctx.beginPath();
-    ctx.moveTo(14.9, 4.8);
-    ctx.lineTo(18.7, 2.2);
-    ctx.lineTo(17.9, 7.2);
+    ctx.moveTo(11.2, 3.9);
+    ctx.lineTo(14.1, 1.8);
+    ctx.lineTo(13.6, 5.9);
     ctx.closePath();
     ctx.fill();
   }
 
-  ctx.globalAlpha = 1;
+  // Whiskers fan out from the muzzle pad.
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.6)';
+  ctx.lineWidth = 0.45;
+  const whiskerSway = pose.breathe * 0.8;
+  ctx.beginPath();
+  ctx.moveTo(4.8, 1.3);
+  ctx.quadraticCurveTo(7.8, 0.4 + whiskerSway * 0.3, 10.6, 0.0 + whiskerSway);
+  ctx.moveTo(4.8, 1.8);
+  ctx.quadraticCurveTo(7.9, 1.8 + whiskerSway * 0.3, 10.8, 2.0 + whiskerSway * 0.7);
+  ctx.moveTo(4.6, 2.3);
+  ctx.quadraticCurveTo(7.4, 3.0 + whiskerSway * 0.3, 10.0, 3.9 + whiskerSway * 0.6);
+  ctx.stroke();
+
+  // Almond-shaped eye; pupils are dilated in the dark room and blow wide when startled.
+  const eyeX = 2.6;
+  const eyeY = -1.0;
   if (renderCtx.blinking && !renderCtx.startled) {
     ctx.strokeStyle = coat.ink;
-    ctx.lineWidth = 1.45;
+    ctx.lineWidth = 0.9;
     ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(1.5, -1.3);
-    ctx.quadraticCurveTo(3.4, -0.7, 5.4, -1.3);
+    ctx.moveTo(eyeX - 1.5, eyeY + 0.1);
+    ctx.quadraticCurveTo(eyeX, eyeY + 0.7, eyeX + 1.5, eyeY - 0.1);
     ctx.stroke();
   } else {
-    const rx = 2.35;
-    const ry = renderCtx.startled ? 2.85 : 2.15;
-    ctx.fillStyle = renderCtx.startled ? coat.eyeAlert : coat.eyeIris;
+    const rx = 1.55;
+    const ry = renderCtx.startled ? 1.45 : 1.15;
     ctx.beginPath();
-    for (let i = 0; i <= 16; i += 1) {
-      const a = (i / 16) * Math.PI * 2;
-      const ex = 3.4 + Math.cos(a) * rx;
-      const ey = -1.55 + Math.sin(a) * ry * (a < Math.PI ? 0.9 : 1.08);
-      if (i === 0) ctx.moveTo(ex, ey);
-      else ctx.lineTo(ex, ey);
-    }
+    ctx.moveTo(eyeX - rx, eyeY + 0.15);
+    ctx.quadraticCurveTo(eyeX - 0.2, eyeY - ry * 1.5, eyeX + rx, eyeY - 0.25);
+    ctx.quadraticCurveTo(eyeX + 0.1, eyeY + ry * 1.3, eyeX - rx, eyeY + 0.15);
     ctx.closePath();
+    ctx.fillStyle = renderCtx.startled ? coat.eyeAlert : coat.eyeIris;
     ctx.fill();
-    ctx.strokeStyle = 'rgba(41, 21, 12, 0.65)';
-    ctx.lineWidth = 0.7;
+    ctx.strokeStyle = coat.ink;
+    ctx.lineWidth = 0.6;
     ctx.stroke();
 
+    ctx.save();
+    ctx.clip();
     ctx.fillStyle = '#0F172A';
     ctx.beginPath();
-    ctx.ellipse(3.9, -1.55, renderCtx.startled ? 1.25 : 0.82, ry * 0.78, 0, 0, Math.PI * 2);
+    ctx.ellipse(eyeX + 0.45, eyeY - 0.05, renderCtx.startled ? 0.95 : 0.55, ry * 1.1, 0, 0, Math.PI * 2);
     ctx.fill();
+    ctx.restore();
 
-    ctx.fillStyle = 'rgba(255, 255, 245, 0.86)';
+    ctx.fillStyle = 'rgba(255, 255, 245, 0.9)';
     ctx.beginPath();
-    ctx.arc(3.0, -2.35, 0.65, 0, Math.PI * 2);
+    ctx.arc(eyeX + 0.85, eyeY - 0.55, 0.32, 0, Math.PI * 2);
     ctx.fill();
   }
 
@@ -669,13 +851,17 @@ export function drawAmcFeline(
 
   ctx.save();
 
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.36)';
+  const airGap = Math.max(0, renderCtx.groundY - (pose.bodyCenter.y + 16));
+  const shadowScale = Math.max(0.42, 1 - airGap * 0.0055);
+  const shadowAlpha = Math.max(0.1, 0.36 * shadowScale);
+
+  ctx.fillStyle = `rgba(0, 0, 0, ${shadowAlpha.toFixed(3)})`;
   ctx.beginPath();
   ctx.ellipse(
     pose.bodyCenter.x,
     renderCtx.groundY + 1,
-    renderCtx.crouching ? 18.5 : 16,
-    3.6,
+    (renderCtx.crouching ? 19.5 : 17.5) * shadowScale,
+    3.2 * shadowScale,
     0,
     0,
     Math.PI * 2
@@ -712,6 +898,7 @@ export function drawAmcFeline(
   }
 
   drawProceduralTorso(ctx, pose);
+  drawNeck(ctx, pose);
 
   for (const id of nearLimbs) {
     drawArticulatedLimb(ctx, pose.limbs[id], pose, true);
