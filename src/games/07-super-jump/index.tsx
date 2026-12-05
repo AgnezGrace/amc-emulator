@@ -79,18 +79,31 @@ function createSuperJumpEngine(saved?: Record<string, unknown>): AmcGameEngine {
   let pendingPresses = createEmptyButtonRecord();
 
   const deserialize = (state: Record<string, unknown>): boolean => {
-    if (typeof state.score !== 'number' || typeof state.stageIndex !== 'number') {
+    if (
+      typeof state.score !== 'number' ||
+      !Number.isFinite(state.score) ||
+      typeof state.stageIndex !== 'number' ||
+      !Number.isFinite(state.stageIndex)
+    ) {
       return false;
     }
-    const power: HeroPowerState = 'small';
+    const power: HeroPowerState =
+      state.power === 'big' || state.power === 'fire' ? state.power : 'small';
+    const safeScore = Math.max(0, Math.floor(state.score));
     world = createMarioWorld(Math.max(0, Math.floor(state.stageIndex)), {
-      score: Math.max(0, Math.floor(state.score)),
+      score: safeScore,
       highScore:
-        typeof state.highScore === 'number'
-          ? Math.max(0, Math.floor(state.highScore))
-          : Math.max(0, Math.floor(state.score)),
-      coins: typeof state.coins === 'number' ? Math.max(0, Math.floor(state.coins)) : 0,
-      lives: typeof state.lives === 'number' ? Math.max(1, Math.min(9, Math.floor(state.lives))) : 3,
+        typeof state.highScore === 'number' && Number.isFinite(state.highScore)
+          ? Math.max(safeScore, Math.floor(state.highScore))
+          : safeScore,
+      coins:
+        typeof state.coins === 'number' && Number.isFinite(state.coins)
+          ? Math.max(0, Math.floor(state.coins))
+          : 0,
+      lives:
+        typeof state.lives === 'number' && Number.isFinite(state.lives)
+          ? Math.max(1, Math.min(9, Math.floor(state.lives)))
+          : 3,
       power,
     });
     accumulator = 0;

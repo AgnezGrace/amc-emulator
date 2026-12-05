@@ -18,6 +18,9 @@ import {
   getLegalTokenMoves,
   getStepProgressSequence,
   getTokenBoardCoords,
+  getUniqueMoveOptions,
+  isActiveSeat,
+  isHumanColor,
   PLAYER_ORDER,
   resolveDiceRoll,
   rollFairDie,
@@ -38,14 +41,6 @@ import {
   LudoPawnToken,
 } from './LudoAssets';
 
-type ActivePawnMotion = {
-  col: number;
-  row: number;
-  liftPx: number;
-  scaleX: number;
-  scaleY: number;
-};
-
 type CaptureRipple = {
   id: number;
   row: number;
@@ -59,15 +54,33 @@ type ClusterSlotOffset = {
   scale: number;
 };
 
-function easeInOutSine(t: number): number {
-  return 0.5 - 0.5 * Math.cos(Math.PI * t);
+type HopSegmentPlan = {
+  from: BoardCoord;
+  to: BoardCoord;
+  startMs: number;
+  durationMs: number;
+  arcHeight: number;
+  isLongArc: boolean;
+};
+
+const EMPTY_ANIMATING_SET: ReadonlySet<string> = new Set();
+
+function easeInOutQuad(t: number): number {
+  return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+}
+
+function easeOutCubic(t: number): number {
+  return 1 - Math.pow(1 - t, 3);
 }
 
 function easeInOutCubic(t: number): number {
   return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 }
 
-function computeHopKinematics(u: number, arcHeight: number): {
+function computeHopKinematics(
+  u: number,
+  arcHeight: number
+): {
   liftPx: number;
   scaleX: number;
   scaleY: number;
@@ -75,26 +88,26 @@ function computeHopKinematics(u: number, arcHeight: number): {
   const clamped = Math.max(0, Math.min(1, u));
   const arc = Math.sin(clamped * Math.PI);
   const liftPx = arc * arcHeight;
-  if (clamped < 0.14) {
-    const p = Math.sin((clamped / 0.14) * Math.PI);
+  if (clamped < 0.16) {
+    const p = Math.sin((clamped / 0.16) * Math.PI);
+    return {
+      liftPx,
+      scaleX: 1 + p * 0.09,
+      scaleY: 1 - p * 0.08,
+    };
+  }
+  if (clamped > 0.84) {
+    const p = Math.sin(((clamped - 0.84) / 0.16) * Math.PI);
     return {
       liftPx,
       scaleX: 1 + p * 0.11,
       scaleY: 1 - p * 0.09,
     };
   }
-  if (clamped > 0.86) {
-    const p = Math.sin(((clamped - 0.86) / 0.14) * Math.PI);
-    return {
-      liftPx,
-      scaleX: 1 + p * 0.13,
-      scaleY: 1 - p * 0.11,
-    };
-  }
   return {
     liftPx,
-    scaleX: 1 - arc * 0.05,
-    scaleY: 1 + arc * 0.11,
+    scaleX: 1 - arc * 0.045,
+    scaleY: 1 + arc * 0.095,
   };
 }
 
@@ -126,39 +139,47 @@ function getClusterOffset(index: number, count: number): ClusterSlotOffset {
   return { dx, dy, scale: 0.62 };
 }
 
+function computeCellPercent(col: number, row: number, dx = 0, dy = 0): { x: number; y: number } {
+  return {
+    x: ((col + 0.5 + dx) / 0.96) * 100 - 50,
+    y: ((row + 0.5 + dy) / 0.96) * 100 - 50,
+  };
+}
+
 function playLudoSound(
   kind: 'roll' | 'roll-tick' | 'hop' | 'capture' | 'home' | 'win' | 'skip',
   stepIndex = 0
 ): void {
   switch (kind) {
     case 'roll':
-      amcAudio.playTone(300, 36, 'triangle', 0.04, 460);
+      amcAudio.playTone(300, 34, 'triangle', 0.04, 460);
       break;
     case 'roll-tick':
-      amcAudio.playTone(380 + (stepIndex % 3) * 45, 18, 'triangle', 0.022, 320);
+      amcAudio.playTone(380 + (stepIndex % 3) * 45, 16, 'triangle', 0.022, 320);
       break;
     case 'hop': {
-      const pitch = 430 + Math.min(stepIndex, 6) * 28;
-      amcAudio.playTone(pitch, 38, 'sine', 0.042, pitch + 75);
+      const pitch = 440 + Math.min(stepIndex, 6) * 30;
+      amcAudio.playTone(pitch, 34, 'sine', 0.04, pitch + 80);
       break;
     }
     case 'capture':
-      amcAudio.playTone(220, 105, 'sawtooth', 0.06, 115);
-      amcAudio.playTone(580, 120, 'triangle', 0.05, 840);
+      amcAudio.playTone(220, 100, 'sawtooth', 0.058, 115);
+      amcAudio.playTone(580, 115, 'triangle', 0.05, 840);
       break;
     case 'home':
-      amcAudio.playTone(587, 125, 'triangle', 0.065, 880);
+      amcAudio.playTone(587, 120, 'triangle', 0.065, 880);
       break;
     case 'win':
-      amcAudio.playTone(523, 190, 'triangle', 0.08, 784);
+      amcAudio.playTone(523, 185, 'triangle', 0.08, 784);
       break;
     case 'skip':
-      amcAudio.playTone(240, 85, 'sine', 0.038, 175);
+      amcAudio.playTone(240, 80, 'sine', 0.036, 175);
       break;
   }
 }
 
 export const LudoTouchView: FC<AmcTouchViewProps> = ({
+  playerCount = 1,
   initialSavedState,
   layoutScale,
   editMode,
@@ -166,21 +187,22 @@ export const LudoTouchView: FC<AmcTouchViewProps> = ({
   onCloseSettings,
   bridgeRef,
 }) => {
+  const requestedPlayers = Math.max(1, Math.min(4, Math.round(playerCount)));
   const [gameState, setGameState] = useState<LudoGameState>(() => {
     if (initialSavedState) {
       const restored = deserializeLudoState(initialSavedState);
-      if (restored) {
+      if (restored && restored.humanColors.length === requestedPlayers) {
         return restored;
       }
     }
-    return createInitialLudoState('cobalt', 3, false);
+    return createInitialLudoState('cobalt', 3, false, requestedPlayers);
   });
 
   const [rollingVisual, setRollingVisual] = useState<number | null>(null);
   const [displayDice, setDisplayDice] = useState<number>(gameState.diceValue ?? 6);
   const [diceLandKey, setDiceLandKey] = useState<number>(0);
   const [statusCue, setStatusCue] = useState<'none' | 'extra' | 'triple-six' | 'no-move' | 'capture'>('none');
-  const [activeMotions, setActiveMotions] = useState<Record<string, ActivePawnMotion>>({});
+  const [animatingKeys, setAnimatingKeys] = useState<ReadonlySet<string>>(EMPTY_ANIMATING_SET);
   const [captureRipple, setCaptureRipple] = useState<CaptureRipple | null>(null);
   const [isBusy, setIsBusy] = useState<boolean>(false);
 
@@ -189,6 +211,58 @@ export const LudoTouchView: FC<AmcTouchViewProps> = ({
   const rippleIdRef = useRef<number>(1);
   const stateRef = useRef<LudoGameState>(gameState);
   stateRef.current = gameState;
+
+  const pawnButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const pawnBodyRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const pawnShadowRefs = useRef<Map<string, HTMLSpanElement>>(new Map());
+  const animatedDomKeysRef = useRef<string[]>([]);
+
+  const applyPawnDomPose = useCallback(
+    (
+      key: string,
+      col: number,
+      row: number,
+      liftPx: number,
+      scaleX: number,
+      scaleY: number
+    ): void => {
+      const btn = pawnButtonRefs.current.get(key);
+      if (btn) {
+        const { x, y } = computeCellPercent(col, row);
+        btn.style.transform = `translate3d(${x.toFixed(3)}%, ${y.toFixed(3)}%, 0) scale(1)`;
+      }
+      const body = pawnBodyRefs.current.get(key);
+      if (body) {
+        body.style.transform =
+          liftPx > 0.01 || Math.abs(scaleX - 1) > 0.002 || Math.abs(scaleY - 1) > 0.002
+            ? `translate3d(0, ${(-liftPx).toFixed(2)}px, 0) scale(${scaleX.toFixed(3)}, ${scaleY.toFixed(3)})`
+            : '';
+      }
+      const shadow = pawnShadowRefs.current.get(key);
+      if (shadow) {
+        const shadowScale = Math.max(0.56, 1 - liftPx * 0.017);
+        const shadowOpacity = Math.max(0.28, 1 - liftPx * 0.026);
+        shadow.style.transform = `translate3d(-50%, 0, 0) scale(${shadowScale.toFixed(3)})`;
+        shadow.style.opacity = shadowOpacity.toFixed(3);
+      }
+    },
+    []
+  );
+
+  const resetAnimatedDomPoses = useCallback((): void => {
+    for (const key of animatedDomKeysRef.current) {
+      const body = pawnBodyRefs.current.get(key);
+      if (body) {
+        body.style.transform = '';
+      }
+      const shadow = pawnShadowRefs.current.get(key);
+      if (shadow) {
+        shadow.style.transform = 'translate3d(-50%, 0, 0) scale(1)';
+        shadow.style.opacity = '1';
+      }
+    }
+    animatedDomKeysRef.current = [];
+  }, []);
 
   const clearScheduledTimers = useCallback((): void => {
     for (const id of timersRef.current) {
@@ -199,7 +273,8 @@ export const LudoTouchView: FC<AmcTouchViewProps> = ({
       window.cancelAnimationFrame(activeRafRef.current);
       activeRafRef.current = null;
     }
-  }, []);
+    resetAnimatedDomPoses();
+  }, [resetAnimatedDomPoses]);
 
   const schedule = useCallback((fn: () => void, ms: number): void => {
     const id = window.setTimeout(() => {
@@ -240,16 +315,22 @@ export const LudoTouchView: FC<AmcTouchViewProps> = ({
     (
       nextHumanColor: LudoColorId = stateRef.current.humanColor,
       nextBotTier: LudoBotTier = stateRef.current.botTier,
-      nextFastBots: boolean = stateRef.current.fastBots
+      nextFastBots: boolean = stateRef.current.fastBots,
+      nextPlayerCount: number = stateRef.current.humanColors.length
     ): void => {
       clearScheduledTimers();
-      const fresh = createInitialLudoState(nextHumanColor, nextBotTier, nextFastBots);
+      const fresh = createInitialLudoState(
+        nextHumanColor,
+        nextBotTier,
+        nextFastBots,
+        nextPlayerCount
+      );
       setGameState(fresh);
       setRollingVisual(null);
       setDisplayDice(6);
       setDiceLandKey(0);
       setStatusCue('none');
-      setActiveMotions({});
+      setAnimatingKeys(EMPTY_ANIMATING_SET);
       setCaptureRipple(null);
       setIsBusy(false);
     },
@@ -268,7 +349,7 @@ export const LudoTouchView: FC<AmcTouchViewProps> = ({
         setDiceLandKey(0);
         setRollingVisual(null);
         setStatusCue('none');
-        setActiveMotions({});
+        setAnimatingKeys(EMPTY_ANIMATING_SET);
         setCaptureRipple(null);
         setIsBusy(false);
         return true;
@@ -283,7 +364,8 @@ export const LudoTouchView: FC<AmcTouchViewProps> = ({
   }, [bridgeRef, clearScheduledTimers, gameState.phase, gameState.turnCount, startFreshMatch]);
 
   const activeColor = getActiveColor(gameState);
-  const isHumanTurn = activeColor === gameState.humanColor && gameState.phase !== 'finished';
+  const isHumanTurn = isHumanColor(gameState, activeColor) && gameState.phase !== 'finished';
+  const isMultiplayer = gameState.humanColors.length > 1;
 
   const legalMoves = useMemo<LudoMoveOption[]>(() => {
     if (gameState.phase !== 'await-move' || gameState.diceValue === null || isBusy) {
@@ -304,7 +386,12 @@ export const LudoTouchView: FC<AmcTouchViewProps> = ({
     (baseState: LudoGameState, move: LudoMoveOption): void => {
       const moverColor = getActiveColor(baseState);
       const moverKey = `${moverColor}-${move.tokenId}`;
-      const isFastBot = baseState.fastBots && moverColor !== baseState.humanColor;
+      const isBotTurn = !isHumanColor(baseState, moverColor);
+      const isFastBot = baseState.fastBots && isBotTurn;
+      const reducedMotion =
+        typeof window !== 'undefined' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
       const seq = getStepProgressSequence(move.fromProgress, move.toProgress);
       const waypoints: BoardCoord[] = [
         getTokenBoardCoords(moverColor, move.tokenId, move.fromProgress),
@@ -315,8 +402,9 @@ export const LudoTouchView: FC<AmcTouchViewProps> = ({
       setStatusCue('none');
 
       const finalizeTurn = (): void => {
+        resetAnimatedDomPoses();
+        setAnimatingKeys(EMPTY_ANIMATING_SET);
         const result = applyTokenMove(baseState, move.tokenId);
-        setActiveMotions({});
         if (result) {
           if (result.finishedGame) {
             playLudoSound('win');
@@ -332,139 +420,149 @@ export const LudoTouchView: FC<AmcTouchViewProps> = ({
         }
         schedule(() => {
           setIsBusy(false);
-        }, isFastBot ? 180 : 380);
+        }, reducedMotion ? 40 : isFastBot ? 75 : 150);
       };
 
-      const animateVictimsHome = (attackerLandCoord: BoardCoord): void => {
-        if (move.captures.length === 0) {
-          finalizeTurn();
-          return;
+      if (reducedMotion || waypoints.length < 2) {
+        if (move.captures.length > 0) {
+          playLudoSound('capture');
+        } else {
+          playLudoSound('hop', 0);
         }
+        finalizeTurn();
+        return;
+      }
 
-        playLudoSound('capture');
-        amcAudio.haptic(14);
-        const rippleId = rippleIdRef.current++;
-        setCaptureRipple({
-          id: rippleId,
-          row: attackerLandCoord.row,
-          col: attackerLandCoord.col,
-          color: moverColor,
-        });
-        schedule(() => {
-          setCaptureRipple((prev) => (prev && prev.id === rippleId ? null : prev));
-        }, 560);
-
-        const victimRoutes = move.captures.map((cap) => {
-          const victimToken = baseState.tokens[cap.color].find((t) => t.id === cap.tokenId);
-          const fromCoord = victimToken
-            ? getTokenBoardCoords(cap.color, cap.tokenId, victimToken.progress)
-            : attackerLandCoord;
-          const toCoord = getTokenBoardCoords(cap.color, cap.tokenId, -1);
-          return {
-            key: `${cap.color}-${cap.tokenId}`,
-            fromCoord,
-            toCoord,
-          };
-        });
-
-        const retreatDuration = isFastBot ? 260 : 440;
-        const arcHeight = 26;
-
-        runRafLoop(
-          (elapsed) => {
-            const rawU = Math.min(1, elapsed / retreatDuration);
-            const eased = easeInOutCubic(rawU);
-            const lift = Math.sin(rawU * Math.PI) * arcHeight;
-            const nextMotions: Record<string, ActivePawnMotion> = {
-              [moverKey]: {
-                col: attackerLandCoord.col,
-                row: attackerLandCoord.row,
-                liftPx: 0,
-                scaleX: 1,
-                scaleY: 1,
-              },
-            };
-            for (const route of victimRoutes) {
-              nextMotions[route.key] = {
-                col: route.fromCoord.col + (route.toCoord.col - route.fromCoord.col) * eased,
-                row: route.fromCoord.row + (route.toCoord.row - route.fromCoord.row) * eased,
-                liftPx: lift,
-                scaleX: 1 - Math.sin(rawU * Math.PI) * 0.1,
-                scaleY: 1 + Math.sin(rawU * Math.PI) * 0.1,
-              };
-            }
-            setActiveMotions(nextMotions);
-            return rawU < 1;
-          },
-          () => {
-            finalizeTurn();
-          }
-        );
-      };
-
-      const runHopSegment = (segIndex: number): void => {
-        if (segIndex >= waypoints.length - 1) {
-          animateVictimsHome(waypoints[waypoints.length - 1]);
-          return;
-        }
-
-        const fromCoord = waypoints[segIndex];
-        const toCoord = waypoints[segIndex + 1];
-        const isYardLaunch = move.exitsYard && segIndex === 0;
-        const isFinishArc = move.finishes && segIndex === waypoints.length - 2;
+      const segments: HopSegmentPlan[] = [];
+      let totalHopMs = 0;
+      for (let i = 0; i < waypoints.length - 1; i += 1) {
+        const isYardLaunch = move.exitsYard && i === 0;
+        const isFinishArc = move.finishes && i === waypoints.length - 2;
         const durationMs = isYardLaunch
           ? isFastBot
-            ? 230
-            : 370
+            ? 145
+            : 235
           : isFinishArc
             ? isFastBot
-              ? 195
-              : 320
-            : isFastBot
               ? 135
-              : 230;
-        const arcHeight = isYardLaunch ? 25 : isFinishArc ? 21 : 12.5;
-        const settlePauseMs = isFastBot ? 18 : 34;
+              : 215
+            : isFastBot
+              ? 82
+              : 142;
+        const arcHeight = isYardLaunch ? 23 : isFinishArc ? 19 : 11.5;
+        segments.push({
+          from: waypoints[i],
+          to: waypoints[i + 1],
+          startMs: totalHopMs,
+          durationMs,
+          arcHeight,
+          isLongArc: isYardLaunch || isFinishArc,
+        });
+        totalHopMs += durationMs;
+      }
 
-        runRafLoop(
-          (elapsed) => {
-            const rawU = Math.min(1, elapsed / durationMs);
-            const posU = isYardLaunch ? easeInOutCubic(rawU) : easeInOutSine(rawU);
-            const kin = computeHopKinematics(rawU, arcHeight);
-            setActiveMotions({
-              [moverKey]: {
-                col: fromCoord.col + (toCoord.col - fromCoord.col) * posU,
-                row: fromCoord.row + (toCoord.row - fromCoord.row) * posU,
-                liftPx: kin.liftPx,
-                scaleX: kin.scaleX,
-                scaleY: kin.scaleY,
-              },
-            });
-            return rawU < 1;
-          },
-          () => {
-            playLudoSound('hop', segIndex);
-            setActiveMotions({
-              [moverKey]: {
-                col: toCoord.col,
-                row: toCoord.row,
-                liftPx: 0,
-                scaleX: 1,
-                scaleY: 1,
-              },
-            });
-            if (segIndex + 1 < waypoints.length - 1) {
-              schedule(() => runHopSegment(segIndex + 1), settlePauseMs);
-            } else {
-              animateVictimsHome(toCoord);
+      const victimRoutes = move.captures.map((cap) => {
+        const victimToken = baseState.tokens[cap.color].find((t) => t.id === cap.tokenId);
+        const fromCoord = victimToken
+          ? getTokenBoardCoords(cap.color, cap.tokenId, victimToken.progress)
+          : waypoints[waypoints.length - 1];
+        const toCoord = getTokenBoardCoords(cap.color, cap.tokenId, -1);
+        return {
+          key: `${cap.color}-${cap.tokenId}`,
+          fromCoord,
+          toCoord,
+        };
+      });
+
+      const animSet = new Set<string>([moverKey]);
+      for (const route of victimRoutes) {
+        animSet.add(route.key);
+      }
+      animatedDomKeysRef.current = Array.from(animSet);
+      setAnimatingKeys(animSet);
+
+      const retreatDurationMs =
+        victimRoutes.length > 0 ? (isFastBot ? 185 : 310) : 0;
+      const totalDurationMs = totalHopMs + retreatDurationMs;
+      const landCoord = waypoints[waypoints.length - 1];
+
+      let soundedSegCount = 0;
+      let triggeredCapture = false;
+
+      runRafLoop(
+        (elapsed) => {
+          if (elapsed < totalHopMs) {
+            let segIdx = segments.length - 1;
+            for (let i = 0; i < segments.length; i += 1) {
+              if (elapsed < segments[i].startMs + segments[i].durationMs) {
+                segIdx = i;
+                break;
+              }
             }
-          }
-        );
-      };
 
-      runHopSegment(0);
+            while (soundedSegCount < segIdx) {
+              playLudoSound('hop', soundedSegCount);
+              soundedSegCount += 1;
+            }
+
+            const seg = segments[segIdx];
+            const rawU = Math.min(1, Math.max(0, (elapsed - seg.startMs) / seg.durationMs));
+            const posU = seg.isLongArc ? easeInOutCubic(rawU) : easeInOutQuad(rawU);
+            const kin = computeHopKinematics(rawU, seg.arcHeight);
+            const col = seg.from.col + (seg.to.col - seg.from.col) * posU;
+            const row = seg.from.row + (seg.to.row - seg.from.row) * posU;
+
+            applyPawnDomPose(moverKey, col, row, kin.liftPx, kin.scaleX, kin.scaleY);
+            return true;
+          }
+
+          while (soundedSegCount < segments.length) {
+            playLudoSound('hop', soundedSegCount);
+            soundedSegCount += 1;
+          }
+
+          applyPawnDomPose(moverKey, landCoord.col, landCoord.row, 0, 1, 1);
+
+          if (victimRoutes.length === 0) {
+            return false;
+          }
+
+          if (!triggeredCapture) {
+            triggeredCapture = true;
+            playLudoSound('capture');
+            amcAudio.haptic(14);
+            const rippleId = rippleIdRef.current++;
+            setCaptureRipple({
+              id: rippleId,
+              row: landCoord.row,
+              col: landCoord.col,
+              color: moverColor,
+            });
+            schedule(() => {
+              setCaptureRipple((prev) => (prev && prev.id === rippleId ? null : prev));
+            }, 480);
+          }
+
+          const retreatU = Math.min(1, (elapsed - totalHopMs) / retreatDurationMs);
+          const eased = easeOutCubic(retreatU);
+          const lift = Math.sin(retreatU * Math.PI) * 24;
+          const sx = 1 - Math.sin(retreatU * Math.PI) * 0.08;
+          const sy = 1 + Math.sin(retreatU * Math.PI) * 0.08;
+
+          for (const route of victimRoutes) {
+            const col = route.fromCoord.col + (route.toCoord.col - route.fromCoord.col) * eased;
+            const row = route.fromCoord.row + (route.toCoord.row - route.fromCoord.row) * eased;
+            applyPawnDomPose(route.key, col, row, lift, sx, sy);
+          }
+
+          return elapsed < totalDurationMs;
+        },
+        () => {
+          finalizeTurn();
+        }
+      );
     },
-    [runRafLoop, schedule]
+    [applyPawnDomPose, resetAnimatedDomPoses, runRafLoop, schedule]
   );
 
   const performDiceRoll = useCallback(
@@ -472,7 +570,7 @@ export const LudoTouchView: FC<AmcTouchViewProps> = ({
       const curr = stateRef.current;
       if (isBusy || editMode || curr.phase !== 'await-roll') return;
       const rollerColor = getActiveColor(curr);
-      if (!forcedByBot && rollerColor !== curr.humanColor) return;
+      if (!forcedByBot && !isHumanColor(curr, rollerColor)) return;
 
       setIsBusy(true);
       setStatusCue('none');
@@ -481,8 +579,15 @@ export const LudoTouchView: FC<AmcTouchViewProps> = ({
 
       const finalRoll = rollFairDie();
       const fast = forcedByBot && curr.fastBots;
-      const stepDelays = fast ? [0, 58, 128, 215] : [0, 58, 126, 212, 320, 452];
-      const settleTime = fast ? 295 : 590;
+      const reducedMotion =
+        typeof window !== 'undefined' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const stepDelays = reducedMotion
+        ? []
+        : fast
+          ? [0, 52, 118]
+          : [0, 48, 106, 178, 268];
+      const settleTime = reducedMotion ? 40 : fast ? 195 : 370;
 
       let prevFace = displayDice;
       stepDelays.forEach((delay, idx) => {
@@ -511,7 +616,7 @@ export const LudoTouchView: FC<AmcTouchViewProps> = ({
           schedule(() => {
             setGameState(resolution.nextState);
             setIsBusy(false);
-          }, fast ? 360 : 760);
+          }, fast ? 240 : 480);
           return;
         }
 
@@ -521,7 +626,7 @@ export const LudoTouchView: FC<AmcTouchViewProps> = ({
           schedule(() => {
             setGameState(resolution.nextState);
             setIsBusy(false);
-          }, fast ? 340 : 720);
+          }, fast ? 210 : 420);
           return;
         }
 
@@ -535,14 +640,15 @@ export const LudoTouchView: FC<AmcTouchViewProps> = ({
             } else {
               setIsBusy(false);
             }
-          }, fast ? 220 : 480);
+          }, fast ? 95 : 210);
           return;
         }
 
-        if (resolution.legalMoves.length === 1) {
+        const uniqueHumanMoves = getUniqueMoveOptions(resolution.legalMoves);
+        if (uniqueHumanMoves.length === 1) {
           schedule(() => {
-            executeAnimatedMove(resolution.nextState, resolution.legalMoves[0]);
-          }, 420);
+            executeAnimatedMove(resolution.nextState, uniqueHumanMoves[0]);
+          }, 185);
           return;
         }
 
@@ -557,12 +663,12 @@ export const LudoTouchView: FC<AmcTouchViewProps> = ({
       return;
     }
     const currColor = getActiveColor(gameState);
-    if (currColor === gameState.humanColor) {
+    if (isHumanColor(gameState, currColor)) {
       return;
     }
 
     if (gameState.phase === 'await-roll') {
-      const delay = gameState.fastBots ? 230 : 540;
+      const delay = gameState.fastBots ? 95 : 220;
       const timer = window.setTimeout(() => {
         performDiceRoll(true);
       }, delay);
@@ -570,7 +676,7 @@ export const LudoTouchView: FC<AmcTouchViewProps> = ({
     }
 
     if (gameState.phase === 'await-move') {
-      const delay = gameState.fastBots ? 210 : 460;
+      const delay = gameState.fastBots ? 95 : 210;
       const timer = window.setTimeout(() => {
         const chosen = chooseSmartLudoMove(gameState, gameState.botTier);
         if (chosen) {
@@ -581,14 +687,40 @@ export const LudoTouchView: FC<AmcTouchViewProps> = ({
     }
   }, [editMode, executeAnimatedMove, gameState, isBusy, performDiceRoll, settingsOpen]);
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (editMode || settingsOpen || isBusy) return;
+      if (e.key === ' ' || e.key === 'Enter') {
+        const curr = stateRef.current;
+        if (curr.phase === 'await-roll' && isHumanColor(curr, getActiveColor(curr))) {
+          e.preventDefault();
+          performDiceRoll(false);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [editMode, isBusy, performDiceRoll, settingsOpen]);
+
   const handleTokenSelect = (color: LudoColorId, tokenId: number): void => {
     if (editMode || isBusy || !isHumanTurn || gameState.phase !== 'await-move') return;
-    if (color !== gameState.humanColor) return;
+    if (color !== activeColor) return;
     const move = legalMovesByTokenId.get(tokenId);
     if (!move) return;
     amcAudio.haptic(6);
     executeAnimatedMove(gameState, move);
   };
+
+  const handleYardAction = useCallback(
+    (yardColor: LudoColorId): void => {
+      const curr = stateRef.current;
+      if (editMode || isBusy || curr.phase !== 'await-roll') return;
+      if (getActiveColor(curr) === yardColor && isHumanColor(curr, yardColor)) {
+        performDiceRoll(false);
+      }
+    },
+    [editMode, isBusy, performDiceRoll]
+  );
 
   const renderedTokens = useMemo(() => {
     type TokenEntry = {
@@ -600,33 +732,28 @@ export const LudoTouchView: FC<AmcTouchViewProps> = ({
       cellKey: string;
       selectable: boolean;
       hopping: boolean;
-      motion: ActivePawnMotion | null;
     };
 
     const entries: TokenEntry[] = [];
 
-    for (const color of PLAYER_ORDER) {
+    for (const color of gameState.activeColors) {
       for (const token of gameState.tokens[color]) {
         const tokenKey = `${color}-${token.id}`;
-        const motion = activeMotions[tokenKey] ?? null;
-        const isHopping = motion !== null;
-        const baseCoord = getTokenBoardCoords(color, token.id, token.progress);
-        const coord: BoardCoord = motion
-          ? { row: motion.row, col: motion.col }
-          : baseCoord;
+        const isHopping = animatingKeys.has(tokenKey);
+        const coord = getTokenBoardCoords(color, token.id, token.progress);
         const cellKey = isHopping
           ? `anim-${tokenKey}`
           : token.progress < 0
             ? `yard-${color}-${token.id}`
             : token.progress === FINISH_PROGRESS
               ? `finish-${color}`
-              : `${baseCoord.row}-${baseCoord.col}`;
+              : `${coord.row}-${coord.col}`;
 
         const selectable =
           isHumanTurn &&
           !isBusy &&
           gameState.phase === 'await-move' &&
-          color === gameState.humanColor &&
+          color === activeColor &&
           legalMovesByTokenId.has(token.id);
 
         entries.push({
@@ -638,7 +765,6 @@ export const LudoTouchView: FC<AmcTouchViewProps> = ({
           cellKey,
           selectable,
           hopping: isHopping,
-          motion,
         });
       }
     }
@@ -660,7 +786,7 @@ export const LudoTouchView: FC<AmcTouchViewProps> = ({
         groupCount: group.length,
       };
     });
-  }, [activeMotions, gameState, isBusy, isHumanTurn, legalMovesByTokenId]);
+  }, [activeColor, animatingKeys, gameState, isBusy, isHumanTurn, legalMovesByTokenId]);
 
   const legalDestinationCoords = useMemo(() => {
     if (!isHumanTurn || gameState.phase !== 'await-move' || isBusy) {
@@ -669,7 +795,7 @@ export const LudoTouchView: FC<AmcTouchViewProps> = ({
     const seen = new Set<string>();
     const coords: { key: string; coord: BoardCoord; move: LudoMoveOption }[] = [];
     for (const move of legalMoves) {
-      const coord = getTokenBoardCoords(gameState.humanColor, move.tokenId, move.toProgress);
+      const coord = getTokenBoardCoords(activeColor, move.tokenId, move.toProgress);
       const key = `${coord.row}-${coord.col}`;
       if (!seen.has(key)) {
         seen.add(key);
@@ -677,22 +803,36 @@ export const LudoTouchView: FC<AmcTouchViewProps> = ({
       }
     }
     return coords;
-  }, [gameState.humanColor, gameState.phase, isBusy, isHumanTurn, legalMoves]);
+  }, [activeColor, gameState.phase, isBusy, isHumanTurn, legalMoves]);
 
   const renderPlayerPod = (color: LudoColorId, align: 'left' | 'right') => {
     const theme = LUDO_FACTION_THEMES[color];
-    const isActive = activeColor === color && gameState.phase !== 'finished';
-    const isHuman = color === gameState.humanColor;
+    const seatActive = isActiveSeat(gameState, color);
+    const isActive = seatActive && activeColor === color && gameState.phase !== 'finished';
+    const humanIdx = gameState.humanColors.indexOf(color);
+    const isHuman = humanIdx !== -1;
     const finishedCount = countFinishedTokens(gameState, color);
+
+    const badgeLabel = !seatActive
+      ? '—'
+      : isHuman
+        ? `P${humanIdx + 1}`
+        : gameState.botTier === 1
+          ? 'I'
+          : gameState.botTier === 2
+            ? 'II'
+            : 'III';
 
     return (
       <div
         className={`flex items-center gap-2 px-2.5 py-1.5 rounded-2xl border transition-all duration-200 min-w-0 ${
           align === 'right' ? 'flex-row-reverse' : 'flex-row'
         } ${
-          isActive
-            ? 'bg-white shadow-[0_6px_14px_-6px_rgba(15,23,42,0.22)]'
-            : 'bg-[#E8EEF5]/85 border-[#CBD5E1]/90 opacity-82'
+          !seatActive
+            ? 'bg-[#E8EEF5]/45 border-[#CBD5E1]/60 opacity-45'
+            : isActive
+              ? 'bg-white shadow-[0_6px_14px_-6px_rgba(15,23,42,0.22)]'
+              : 'bg-[#E8EEF5]/85 border-[#CBD5E1]/90 opacity-82'
         }`}
         style={
           isActive
@@ -707,11 +847,11 @@ export const LudoTouchView: FC<AmcTouchViewProps> = ({
       >
         <div
           className="w-7 h-7 rounded-xl flex items-center justify-center shrink-0 text-white shadow-sm relative"
-          style={{ backgroundColor: theme.primary }}
+          style={{ backgroundColor: seatActive ? theme.primary : '#94A3B8' }}
           aria-hidden="true"
         >
           <span className="material-symbols-rounded text-[16px] amc-icon-filled">
-            {isHuman ? 'person' : 'smart_toy'}
+            {!seatActive ? 'person_off' : isHuman ? 'person' : 'smart_toy'}
           </span>
         </div>
 
@@ -722,16 +862,20 @@ export const LudoTouchView: FC<AmcTouchViewProps> = ({
                 key={idx}
                 className="w-2 h-2 rounded-full border transition-colors"
                 style={{
-                  backgroundColor: idx < finishedCount ? theme.primary : '#E2E8F0',
-                  borderColor: idx < finishedCount ? theme.deep : '#CBD5E1',
+                  backgroundColor: seatActive && idx < finishedCount ? theme.primary : '#E2E8F0',
+                  borderColor: seatActive && idx < finishedCount ? theme.deep : '#CBD5E1',
                 }}
               />
             ))}
           </div>
           <div className="flex items-center gap-1">
-            <FactionCrestSvg color={color} fill={theme.primary} className="w-2.5 h-2.5" />
+            <FactionCrestSvg
+              color={color}
+              fill={seatActive ? theme.primary : '#94A3B8'}
+              className="w-2.5 h-2.5"
+            />
             <span className="font-mono text-[9.5px] font-bold tracking-tight text-[#475569] tabular-nums">
-              {isHuman ? 'P1' : gameState.botTier === 1 ? 'I' : gameState.botTier === 2 ? 'II' : 'III'}
+              {badgeLabel}
             </span>
           </div>
         </div>
@@ -784,21 +928,25 @@ export const LudoTouchView: FC<AmcTouchViewProps> = ({
         }`}
         data-testid="ludo-board"
       >
-        <LudoBoardBackground activeYard={gameState.phase === 'finished' ? null : activeColor} />
+        <LudoBoardBackground
+          activeYard={gameState.phase === 'finished' ? null : activeColor}
+          activeSeats={gameState.activeColors}
+          onYardAction={canHumanRoll ? handleYardAction : undefined}
+        />
 
         {legalDestinationCoords.map(({ key, coord, move }) => (
           <button
             key={`dest-${key}`}
             type="button"
             aria-label={`Move token ${move.tokenId + 1}`}
-            onClick={() => handleTokenSelect(gameState.humanColor, move.tokenId)}
+            onClick={() => handleTokenSelect(activeColor, move.tokenId)}
             style={{
               left: `${((coord.col + 0.5) / 15) * 100}%`,
               top: `${((coord.row + 0.5) / 15) * 100}%`,
               width: `${(0.95 / 15) * 100}%`,
               height: `${(0.95 / 15) * 100}%`,
-              borderColor: LUDO_FACTION_THEMES[gameState.humanColor].primary,
-              backgroundColor: LUDO_FACTION_THEMES[gameState.humanColor].glow,
+              borderColor: activeTheme.primary,
+              backgroundColor: activeTheme.glow,
             }}
             className="absolute -translate-x-1/2 -translate-y-1/2 rounded-full border-2 z-10 cursor-pointer animate-pulse"
           />
@@ -820,13 +968,23 @@ export const LudoTouchView: FC<AmcTouchViewProps> = ({
         )}
 
         {renderedTokens.map((entry) => {
-          // Percentage translations use the pawn's own box (0.96 board cells).
-          const x = ((entry.coord.col + 0.5 + entry.offset.dx) / 0.96) * 100 - 50;
-          const y = ((entry.coord.row + 0.5 + entry.offset.dy) / 0.96) * 100 - 50;
+          const { x, y } = computeCellPercent(
+            entry.coord.col,
+            entry.coord.row,
+            entry.offset.dx,
+            entry.offset.dy
+          );
 
           return (
             <button
               key={entry.key}
+              ref={(el) => {
+                if (el) {
+                  pawnButtonRefs.current.set(entry.key, el);
+                } else {
+                  pawnButtonRefs.current.delete(entry.key);
+                }
+              }}
               type="button"
               disabled={!entry.selectable}
               aria-label={`${entry.color} token ${entry.tokenId + 1}`}
@@ -834,24 +992,34 @@ export const LudoTouchView: FC<AmcTouchViewProps> = ({
               data-selectable={entry.selectable ? 'true' : 'false'}
               onClick={() => handleTokenSelect(entry.color, entry.tokenId)}
               style={{
-                transform: `translate(${x}%, ${y}%) scale(${entry.offset.scale})`,
+                transform: `translate3d(${x.toFixed(3)}%, ${y.toFixed(3)}%, 0) scale(${entry.offset.scale})`,
               }}
-              className={`absolute left-0 top-0 w-[6.4%] h-[6.4%] flex items-center justify-center p-0 border-0 bg-transparent ${
+              className={`absolute left-0 top-0 w-[6.4%] h-[6.4%] flex items-center justify-center p-0 border-0 bg-transparent will-change-transform ${
                 entry.hopping
                   ? 'z-30'
                   : entry.selectable
-                    ? 'z-[25] cursor-pointer transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]'
-                    : 'z-20 pointer-events-none transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]'
+                    ? 'z-[25] cursor-pointer transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]'
+                    : 'z-20 pointer-events-none transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]'
               }`}
             >
               <LudoPawnToken
                 color={entry.color}
-                selectable={entry.selectable}
-                hopping={entry.hopping}
+                selectable={entry.selectable && !entry.hopping}
                 compact={entry.groupCount >= 3}
-                liftPx={entry.motion?.liftPx ?? 0}
-                scaleX={entry.motion?.scaleX ?? 1}
-                scaleY={entry.motion?.scaleY ?? 1}
+                bodyRef={(el) => {
+                  if (el) {
+                    pawnBodyRefs.current.set(entry.key, el);
+                  } else {
+                    pawnBodyRefs.current.delete(entry.key);
+                  }
+                }}
+                shadowRef={(el) => {
+                  if (el) {
+                    pawnShadowRefs.current.set(entry.key, el);
+                  } else {
+                    pawnShadowRefs.current.delete(entry.key);
+                  }
+                }}
               />
             </button>
           );
@@ -919,9 +1087,9 @@ export const LudoTouchView: FC<AmcTouchViewProps> = ({
               ? `0 0 0 3px ${activeTheme.soft}, 0 4px 0 ${activeTheme.deep}`
               : undefined,
           }}
-          className={`w-[54px] h-[54px] rounded-[16px] border-2 bg-white flex items-center justify-center transition-all shrink-0 ${
+          className={`w-[54px] h-[54px] rounded-[16px] border-2 bg-white flex items-center justify-center transition-all duration-150 shrink-0 ${
             canHumanRoll
-              ? 'cursor-pointer active:translate-y-[2px] hover:scale-[1.03]'
+              ? 'cursor-pointer active:translate-y-[2px] hover:scale-[1.04]'
               : 'amc-keycap cursor-default opacity-92'
           }`}
         >
@@ -974,23 +1142,25 @@ export const LudoTouchView: FC<AmcTouchViewProps> = ({
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                aria-label="Toggle bot speed"
-                aria-pressed={gameState.fastBots}
-                onClick={() => {
-                  amcAudio.click();
-                  setGameState((prev) => ({ ...prev, fastBots: !prev.fastBots }));
-                }}
-                className={`h-11 rounded-2xl flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
-                  gameState.fastBots
-                    ? 'amc-keycap-accent text-white'
-                    : 'amc-keycap border border-[#CBD5E1] text-[#1E293B] hover:text-[#2563EB]'
-                }`}
-              >
-                <span className="material-symbols-rounded text-[21px]">fast_forward</span>
-              </button>
+            <div className={`grid gap-2 ${isMultiplayer ? 'grid-cols-1' : 'grid-cols-2'}`}>
+              {!isMultiplayer && (
+                <button
+                  type="button"
+                  aria-label="Toggle bot speed"
+                  aria-pressed={gameState.fastBots}
+                  onClick={() => {
+                    amcAudio.click();
+                    setGameState((prev) => ({ ...prev, fastBots: !prev.fastBots }));
+                  }}
+                  className={`h-11 rounded-2xl flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
+                    gameState.fastBots
+                      ? 'amc-keycap-accent text-white'
+                      : 'amc-keycap border border-[#CBD5E1] text-[#1E293B] hover:text-[#2563EB]'
+                  }`}
+                >
+                  <span className="material-symbols-rounded text-[21px]">fast_forward</span>
+                </button>
+              )}
 
               <button
                 type="button"
@@ -1006,62 +1176,66 @@ export const LudoTouchView: FC<AmcTouchViewProps> = ({
               </button>
             </div>
 
-            <div className="bg-[#E8EEF5] border border-[#CBD5E1]/80 p-1 rounded-2xl grid grid-cols-4 gap-1">
-              {PLAYER_ORDER.map((color) => {
-                const t = LUDO_FACTION_THEMES[color];
-                const selected = gameState.humanColor === color;
-                return (
-                  <button
-                    key={color}
-                    type="button"
-                    aria-label={`Play as ${color}`}
-                    aria-pressed={selected}
-                    onClick={() => {
-                      if (color === gameState.humanColor) return;
-                      amcAudio.select();
-                      startFreshMatch(color, gameState.botTier, gameState.fastBots);
-                    }}
-                    className={`h-10 rounded-xl flex items-center justify-center transition-all cursor-pointer ${
-                      selected
-                        ? 'bg-white border border-[#93C5FD] shadow-[0_2px_0_#CBD5E1]'
-                        : 'hover:bg-white/60'
-                    }`}
-                  >
-                    <span
-                      className="w-6 h-6 rounded-full flex items-center justify-center shadow-sm"
-                      style={{ backgroundColor: t.primary }}
-                    >
-                      <FactionCrestSvg color={color} fill="#FFFFFF" className="w-3 h-3" />
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
+            {!isMultiplayer && (
+              <>
+                <div className="bg-[#E8EEF5] border border-[#CBD5E1]/80 p-1 rounded-2xl grid grid-cols-4 gap-1">
+                  {PLAYER_ORDER.map((color) => {
+                    const t = LUDO_FACTION_THEMES[color];
+                    const selected = gameState.humanColor === color;
+                    return (
+                      <button
+                        key={color}
+                        type="button"
+                        aria-label={`Play as ${color}`}
+                        aria-pressed={selected}
+                        onClick={() => {
+                          if (color === gameState.humanColor) return;
+                          amcAudio.select();
+                          startFreshMatch(color, gameState.botTier, gameState.fastBots, 1);
+                        }}
+                        className={`h-10 rounded-xl flex items-center justify-center transition-all cursor-pointer ${
+                          selected
+                            ? 'bg-white border border-[#93C5FD] shadow-[0_2px_0_#CBD5E1]'
+                            : 'hover:bg-white/60'
+                        }`}
+                      >
+                        <span
+                          className="w-6 h-6 rounded-full flex items-center justify-center shadow-sm"
+                          style={{ backgroundColor: t.primary }}
+                        >
+                          <FactionCrestSvg color={color} fill="#FFFFFF" className="w-3 h-3" />
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
 
-            <div className="bg-[#E8EEF5] border border-[#CBD5E1]/80 p-1 rounded-2xl grid grid-cols-3 gap-1">
-              {([1, 2, 3] as const).map((tier) => (
-                <button
-                  key={tier}
-                  type="button"
-                  aria-label={`Ludo bot level ${tier}`}
-                  aria-pressed={gameState.botTier === tier}
-                  onClick={() => {
-                    amcAudio.click();
-                    setGameState((prev) => ({ ...prev, botTier: tier }));
-                  }}
-                  className={`h-10 rounded-xl font-mono text-[13px] font-bold tracking-wider flex items-center justify-center gap-1 transition-all cursor-pointer ${
-                    gameState.botTier === tier
-                      ? 'bg-[#2563EB] text-white shadow-[0_2px_0_#1D4ED8]'
-                      : 'text-[#475569] hover:bg-white/60 hover:text-[#0F172A]'
-                  }`}
-                >
-                  <span className="material-symbols-rounded text-[15px] amc-icon-filled">
-                    smart_toy
-                  </span>
-                  <span>{tier === 1 ? 'I' : tier === 2 ? 'II' : 'III'}</span>
-                </button>
-              ))}
-            </div>
+                <div className="bg-[#E8EEF5] border border-[#CBD5E1]/80 p-1 rounded-2xl grid grid-cols-3 gap-1">
+                  {([1, 2, 3] as const).map((tier) => (
+                    <button
+                      key={tier}
+                      type="button"
+                      aria-label={`Ludo bot level ${tier}`}
+                      aria-pressed={gameState.botTier === tier}
+                      onClick={() => {
+                        amcAudio.click();
+                        setGameState((prev) => ({ ...prev, botTier: tier }));
+                      }}
+                      className={`h-10 rounded-xl font-mono text-[13px] font-bold tracking-wider flex items-center justify-center gap-1 transition-all cursor-pointer ${
+                        gameState.botTier === tier
+                          ? 'bg-[#2563EB] text-white shadow-[0_2px_0_#1D4ED8]'
+                          : 'text-[#475569] hover:bg-white/60 hover:text-[#0F172A]'
+                      }`}
+                    >
+                      <span className="material-symbols-rounded text-[15px] amc-icon-filled">
+                        smart_toy
+                      </span>
+                      <span>{tier === 1 ? 'I' : tier === 2 ? 'II' : 'III'}</span>
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
           </div>
         </div>
       )}

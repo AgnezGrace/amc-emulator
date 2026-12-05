@@ -25,8 +25,12 @@ function getStartArrowDirection(color: LudoColorId): string {
 
 export const LudoBoardBackground = memo(function LudoBoardBackground({
   activeYard,
+  activeSeats = PLAYER_ORDER,
+  onYardAction,
 }: {
   activeYard: LudoColorId | null;
+  activeSeats?: readonly LudoColorId[];
+  onYardAction?: (color: LudoColorId) => void;
 }) {
   const trackCellMap = useMemo(() => {
     const map = new Map<string, number>();
@@ -56,21 +60,31 @@ export const LudoBoardBackground = memo(function LudoBoardBackground({
 
   const renderYard = (color: LudoColorId, gridPosClass: string) => {
     const theme = LUDO_FACTION_THEMES[color];
-    const isActive = activeYard === color;
+    const isSeatEnabled = activeSeats.includes(color);
+    const isActive = isSeatEnabled && activeYard === color;
 
     return (
       <div
-        className={`${gridPosClass} relative p-[7%] flex items-center justify-center transition-colors duration-200`}
+        onClick={isActive && onYardAction ? () => onYardAction(color) : undefined}
+        className={`${gridPosClass} relative p-[7%] flex items-center justify-center transition-all duration-200 ${
+          !isSeatEnabled ? 'opacity-45 grayscale-[0.5]' : isActive && onYardAction ? 'cursor-pointer' : ''
+        }`}
         style={{
           backgroundColor: theme.surface,
-          boxShadow: isActive ? `inset 0 0 0 2.5px ${theme.primary}` : `inset 0 0 0 1px ${theme.border}`,
+          boxShadow: isActive
+            ? `inset 0 0 0 2.5px ${theme.primary}`
+            : `inset 0 0 0 1px ${theme.border}`,
         }}
       >
         <div
           className="w-full h-full rounded-[12px] bg-white border flex items-center justify-center relative shadow-[inset_0_2px_6px_rgba(15,23,42,0.06)]"
           style={{ borderColor: theme.border }}
         >
-          <div className="opacity-[0.12] pointer-events-none">
+          <div
+            className={`pointer-events-none transition-opacity duration-200 ${
+              isActive ? 'opacity-[0.22]' : 'opacity-[0.11]'
+            }`}
+          >
             <FactionCrestSvg color={color} fill={theme.primary} className="w-8 h-8" />
           </div>
         </div>
@@ -160,7 +174,7 @@ export const LudoBoardBackground = memo(function LudoBoardBackground({
       </div>
 
       <div className="absolute inset-0 pointer-events-none">
-        {PLAYER_ORDER.map((color) =>
+        {PLAYER_ORDER.filter((color) => activeSeats.includes(color)).map((color) =>
           YARD_SLOT_COORDS[color].map((slot, idx) => (
             <div
               key={`dock-${color}-${idx}`}

@@ -1,20 +1,25 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
-</div>
+# AMC — Adaptive Modular Console
 
-# Run and deploy your AI Studio app
+Mobile-first adaptive modular console emulator built with React, TypeScript, Vite, and Tailwind CSS. Each game cartridge dynamically reconfigures the console shell, physical/touch controls, universal layout editor, and `.amc` portable memory card saves.
 
-This contains everything you need to run your app locally.
+## Features
 
-View your app in AI Studio: https://ai.studio/apps/322c7b4d-2597-4d60-81d0-ed6095c2f117
+- **Adaptive Hardware Shells:** Automatically switches between console models (`classic-dual`, `classic-slim`, `platformer-deck`, `cashier-deck`, `dpad-action`, `single-button`, `dual-button`, `touch-direct`, and more) per cartridge.
+- **Auto-Discovered Cartridges:** Games under `src/games/*/index.tsx` are discovered automatically at build time.
+- **Universal Layout Editor:** Drag, resize, mirror, and adjust screen/deck proportions with live collision detection.
+- **Portable `.amc` Memory Cards:** Export and import all game autosaves and custom control layouts with integrity and safety validation.
 
-## Run Locally
+## Development
 
-**Prerequisites:**  Node.js
+```bash
+npm install
+npm run dev
+```
 
+## Scripts
 
-1. Install dependencies:
-   `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
-   `npm run dev`
+- `npm run dev` — Start development server on port `3000`
+- `npm run build` — Build production bundle to `dist/`
+- `npm run preview` — Preview production build locally
+- `npm run lint` — Type-check with TypeScript (`strict` mode)
+- `npm test` — Run all unit tests via `node:test`

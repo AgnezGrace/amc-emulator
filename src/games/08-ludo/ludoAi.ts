@@ -6,8 +6,8 @@ import {
   getActiveColor,
   getLegalTokenMoves,
   getTokenTrackIndex,
+  getUniqueMoveOptions,
   HOME_COLUMN_START,
-  PLAYER_ORDER,
   resolveDiceRoll,
   SAFE_TRACK_INDICES,
   START_TRACK_INDEX,
@@ -50,7 +50,7 @@ export function computeSquareDangerProbability(
 
   let survivalProb = 1;
 
-  for (const oppColor of PLAYER_ORDER) {
+  for (const oppColor of state.activeColors) {
     if (oppColor === victimColor) continue;
     let oppHitProb = 0;
 
@@ -100,7 +100,7 @@ function computeStalkingOpportunity(
     if (nextProg >= HOME_COLUMN_START) break;
     const trackIdx = (START_TRACK_INDEX[attackerColor] + nextProg) % TRACK_LENGTH;
     if (SAFE_TRACK_INDICES.has(trackIdx)) continue;
-    for (const oppColor of PLAYER_ORDER) {
+    for (const oppColor of state.activeColors) {
       if (oppColor === attackerColor) continue;
       for (const oppToken of state.tokens[oppColor]) {
         if (getTokenTrackIndex(oppColor, oppToken.progress) === trackIdx) {
@@ -188,23 +188,25 @@ export function evaluateLudoState(
   const ownEquity = evaluatePlayerBoardEquity(state, perspective, tier);
   let bestOpponentEquity = -Infinity;
   let totalOpponentEquity = 0;
+  let oppCount = 0;
 
-  for (const opp of PLAYER_ORDER) {
+  for (const opp of state.activeColors) {
     if (opp === perspective) continue;
     const eq = evaluatePlayerBoardEquity(state, opp, tier);
     totalOpponentEquity += eq;
+    oppCount += 1;
     if (eq > bestOpponentEquity) {
       bestOpponentEquity = eq;
     }
   }
 
-  if (tier === 1) {
+  if (tier === 1 || oppCount === 0) {
     return ownEquity;
   }
   if (tier === 2) {
     return ownEquity - bestOpponentEquity * 0.32;
   }
-  return ownEquity - bestOpponentEquity * 0.58 - (totalOpponentEquity / 3) * 0.22;
+  return ownEquity - bestOpponentEquity * 0.58 - (totalOpponentEquity / oppCount) * 0.22;
 }
 
 function evaluateImmediateMoveBonus(
@@ -225,7 +227,7 @@ function evaluateImmediateMoveBonus(
 
   if (move.captures.length > 0) {
     let leaderProgress = 0;
-    for (const opp of PLAYER_ORDER) {
+    for (const opp of state.activeColors) {
       if (opp === color) continue;
       leaderProgress = Math.max(leaderProgress, computePlayerProgressTotal(state, opp));
     }
@@ -344,18 +346,10 @@ export function chooseSmartLudoMove(
   if (legalMoves.length === 0) {
     return null;
   }
-  if (legalMoves.length === 1) {
-    return legalMoves[0];
-  }
 
-  const seenSignatures = new Set<string>();
-  const uniqueMoves: LudoMoveOption[] = [];
-  for (const move of legalMoves) {
-    const sig = `${move.fromProgress}->${move.toProgress}`;
-    if (!seenSignatures.has(sig)) {
-      seenSignatures.add(sig);
-      uniqueMoves.push(move);
-    }
+  const uniqueMoves = getUniqueMoveOptions(legalMoves);
+  if (uniqueMoves.length === 1) {
+    return uniqueMoves[0];
   }
 
   let bestMove = uniqueMoves[0];

@@ -8,6 +8,7 @@ import {
   getActiveColor,
   getLegalTokenMoves,
   getTokenTrackIndex,
+  getUniqueMoveOptions,
   HOME_COLUMN_COORDS,
   MAIN_TRACK_COORDS,
   PLAYER_ORDER,
@@ -165,4 +166,26 @@ test('Ludo state serializes and deserializes cleanly for AMC autosave', () => {
   assert.equal(restored.tokens.emerald[0].progress, 22);
   assert.equal(restored.tokens.amber[2].progress, 53);
   assert.equal(restored.turnCount, 17);
+});
+
+test('Ludo supports 2P/3P/4P pass-and-play seats and collapses identical move options', () => {
+  const twoPlayer = createInitialLudoState('cobalt', 3, false, 2);
+  assert.deepEqual(twoPlayer.activeColors, ['cobalt', 'emerald']);
+  assert.deepEqual(twoPlayer.humanColors, ['cobalt', 'emerald']);
+  assert.equal(getActiveColor(twoPlayer), 'cobalt');
+
+  const rollMiss = resolveDiceRoll(twoPlayer, 2);
+  assert.equal(rollMiss.noLegalMoves, true);
+  assert.equal(getActiveColor(rollMiss.nextState), 'emerald');
+
+  const rollSix = resolveDiceRoll(twoPlayer, 6);
+  assert.equal(rollSix.legalMoves.length, 4);
+  const uniqueMoves = getUniqueMoveOptions(rollSix.legalMoves);
+  assert.equal(uniqueMoves.length, 1);
+
+  const saved = serializeLudoState(twoPlayer);
+  const restored = deserializeLudoState(saved);
+  assert.ok(restored);
+  assert.deepEqual(restored.activeColors, ['cobalt', 'emerald']);
+  assert.deepEqual(restored.humanColors, ['cobalt', 'emerald']);
 });

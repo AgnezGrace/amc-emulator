@@ -3,11 +3,11 @@ import { ChessTouchView } from './ChessTouchView';
 import { ChessCartridgeIcon } from './StauntonPieces';
 import type { AmcGameDefinition, AmcGameEngine } from '../../types/amc';
 
-function createChessStubEngine(saved?: Record<string, unknown>): AmcGameEngine {
-  let payload = createDefaultChessPayload();
+function createChessStubEngine(playerCount: 1 | 2, saved?: Record<string, unknown>): AmcGameEngine {
+  let payload = createDefaultChessPayload(playerCount);
   if (saved) {
     const restored = restoreChessFromPayload(saved);
-    if (restored) {
+    if (restored && (restored.payload.playerCount ?? 1) === playerCount) {
       payload = restored.payload;
     }
   }
@@ -27,7 +27,7 @@ function createChessStubEngine(saved?: Record<string, unknown>): AmcGameEngine {
       return true;
     },
     reset() {
-      payload = createDefaultChessPayload();
+      payload = createDefaultChessPayload(playerCount);
     },
     getStatus() {
       return {
@@ -43,9 +43,10 @@ const chessGame: AmcGameDefinition = {
   title: 'Chess',
   order: 4,
   consoleModel: 'touch-direct',
-  playerModes: [1],
+  playerModes: [1, 2],
   Icon: ChessCartridgeIcon,
-  createEngine: ({ savedState }) => createChessStubEngine(savedState),
+  createEngine: ({ playerCount, savedState }) =>
+    createChessStubEngine(playerCount >= 2 ? 2 : 1, savedState),
   TouchView: ChessTouchView,
 };
 

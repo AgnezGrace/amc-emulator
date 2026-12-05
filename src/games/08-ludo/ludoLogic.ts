@@ -43,6 +43,8 @@ export type LudoGameState = {
   diceValue: number | null;
   consecutiveSixes: number;
   humanColor: LudoColorId;
+  humanColors: LudoColorId[];
+  activeColors: LudoColorId[];
   botTier: LudoBotTier;
   fastBots: boolean;
   winner: LudoColorId | null;
@@ -227,6 +229,27 @@ export function getStepProgressSequence(fromProgress: number, toProgress: number
   return steps;
 }
 
+export function isHumanColor(state: LudoGameState, color: LudoColorId): boolean {
+  return state.humanColors.includes(color);
+}
+
+export function isActiveSeat(state: LudoGameState, color: LudoColorId): boolean {
+  return state.activeColors.includes(color);
+}
+
+export function getUniqueMoveOptions(moves: readonly LudoMoveOption[]): LudoMoveOption[] {
+  const seen = new Set<string>();
+  const unique: LudoMoveOption[] = [];
+  for (const move of moves) {
+    const sig = `${move.fromProgress}->${move.toProgress}`;
+    if (!seen.has(sig)) {
+      seen.add(sig);
+      unique.push(move);
+    }
+  }
+  return unique;
+}
+
 export function cloneLudoState(state: LudoGameState): LudoGameState {
   return {
     ...state,
@@ -236,15 +259,51 @@ export function cloneLudoState(state: LudoGameState): LudoGameState {
       emerald: state.tokens.emerald.map((t) => ({ ...t })),
       amber: state.tokens.amber.map((t) => ({ ...t })),
     },
+    humanColors: [...state.humanColors],
+    activeColors: [...state.activeColors],
     rankings: [...state.rankings],
     lastCapture: state.lastCapture ? { ...state.lastCapture } : null,
+  };
+}
+
+export function getSeatsForPlayerCount(
+  playerCount: number,
+  primaryColor: LudoColorId = 'cobalt'
+): { activeColors: LudoColorId[]; humanColors: LudoColorId[] } {
+  const clamped = Math.max(1, Math.min(4, Math.round(playerCount)));
+  if (clamped === 1) {
+    return {
+      activeColors: [...PLAYER_ORDER],
+      humanColors: [primaryColor],
+    };
+  }
+  if (clamped === 2) {
+    const idx = PLAYER_ORDER.indexOf(primaryColor);
+    const opposite = PLAYER_ORDER[(idx + 2) % PLAYER_ORDER.length];
+    const pair = PLAYER_ORDER.filter((c) => c === primaryColor || c === opposite);
+    return {
+      activeColors: pair,
+      humanColors: [primaryColor, opposite],
+    };
+  }
+  if (clamped === 3) {
+    const trio: LudoColorId[] = ['cobalt', 'crimson', 'emerald'];
+    return {
+      activeColors: trio,
+      humanColors: [...trio],
+    };
+  }
+  return {
+    activeColors: [...PLAYER_ORDER],
+    humanColors: [...PLAYER_ORDER],
   };
 }
 
 export function createInitialLudoState(
   humanColor: LudoColorId = 'cobalt',
   botTier: LudoBotTier = 3,
-  fastBots = false
+  fastBots = false,
+  playerCount = 1
 ): LudoGameState {
   const makeTokens = (color: LudoColorId): LudoToken[] =>
     Array.from({ length: TOKENS_PER_PLAYER }, (_, id) => ({
@@ -253,6 +312,9 @@ export function createInitialLudoState(
       progress: -1,
     }));
 
+  const { activeColors, humanColors } = getSeatsForPlayerCount(playerCount, humanColor);
+  const firstColor = humanColors[0] ?? activeColors[0] ?? 'cobalt';
+
   return {
     tokens: {
       cobalt: makeTokens('cobalt'),
@@ -260,11 +322,13 @@ export function createInitialLudoState(
       emerald: makeTokens('emerald'),
       amber: makeTokens('amber'),
     },
-    turnIndex: PLAYER_ORDER.indexOf(humanColor),
+    turnIndex: PLAYER_ORDER.indexOf(firstColor),
     phase: 'await-roll',
     diceValue: null,
     consecutiveSixes: 0,
-    humanColor,
+    humanColor: firstColor,
+    humanColors,
+    activeColors,
     botTier,
     fastBots,
     winner: null,
@@ -283,7 +347,8 @@ export function countFinishedTokens(state: LudoGameState, color: LudoColorId): n
 }
 
 export function computeStandings(state: LudoGameState): LudoColorId[] {
-  return [...PLAYER_ORDER].sort((a, b) => {
+  const pool = state.activeColors.length > 0 ? state.activeColors : PLAYER_ORDER;
+  return [...pool].sort((a, b) => {
     const rankA = state.rankings.indexOf(a);
     const rankB = state.rankings.indexOf(b);
     if (rankA !== -1 || rankB !== -1) {
@@ -301,7 +366,10 @@ export function findNextTurnIndex(state: LudoGameState, currentIndex: number): n
   for (let offset = 1; offset <= PLAYER_ORDER.length; offset += 1) {
     const candidate = (currentIndex + offset) % PLAYER_ORDER.length;
     const color = PLAYER_ORDER[candidate];
-    if (countFinishedTokens(state, color) < TOKENS_PER_PLAYER) {
+    if (
+      state.activeColors.includes(color) &&
+      countFinishedTokens(state, color) < TOKENS_PER_PLAYER
+    ) {
       return candidate;
     }
   }
@@ -313,7 +381,12 @@ export function getLegalTokenMoves(
   color: LudoColorId,
   dice: number
 ): LudoMoveOption[] {
-  if (dice < 1 || dice > 6 || state.phase === 'finished') {
+  if (
+    dice < 1 ||
+    dice > 6 ||
+    state.phase === 'finished' ||
+    !state.activeColors.includes(color)
+  ) {
     return [];
   }
 
@@ -346,7 +419,7 @@ export function getLegalTokenMoves(
     const captures: LudoCapturedRef[] = [];
 
     if (targetTrackIndex !== null && !landsOnSafe) {
-      for (const oppColor of PLAYER_ORDER) {
+      for (const oppColor of state.activeColors) {
         if (oppColor === color) continue;
         for (const oppToken of state.tokens[oppColor]) {
           const oppTrack = getTokenTrackIndex(oppColor, oppToken.progress);
@@ -525,6 +598,17 @@ function isLudoColor(value: unknown): value is LudoColorId {
   return value === 'cobalt' || value === 'crimson' || value === 'emerald' || value === 'amber';
 }
 
+function parseColorList(raw: unknown): LudoColorId[] | null {
+  if (!Array.isArray(raw)) return null;
+  const unique: LudoColorId[] = [];
+  for (const item of raw) {
+    if (isLudoColor(item) && !unique.includes(item)) {
+      unique.push(item);
+    }
+  }
+  return unique.length > 0 ? unique : null;
+}
+
 export function serializeLudoState(state: LudoGameState): Record<string, unknown> {
   return {
     tokens: {
@@ -538,6 +622,8 @@ export function serializeLudoState(state: LudoGameState): Record<string, unknown
     diceValue: state.diceValue,
     consecutiveSixes: state.consecutiveSixes,
     humanColor: state.humanColor,
+    humanColors: state.humanColors,
+    activeColors: state.activeColors,
     botTier: state.botTier,
     fastBots: state.fastBots,
     winner: state.winner,
@@ -557,7 +643,18 @@ export function deserializeLudoState(raw: Record<string, unknown>): LudoGameStat
     raw.botTier === 1 || raw.botTier === 2 || raw.botTier === 3 ? raw.botTier : 3;
   const fastBots = typeof raw.fastBots === 'boolean' ? raw.fastBots : false;
 
-  const base = createInitialLudoState(humanColor, botTier, fastBots);
+  const parsedHumanColors = parseColorList(raw.humanColors) ?? [humanColor];
+  const parsedActiveColors = parseColorList(raw.activeColors) ?? [...PLAYER_ORDER];
+  for (const hc of parsedHumanColors) {
+    if (!parsedActiveColors.includes(hc)) {
+      parsedActiveColors.push(hc);
+    }
+  }
+
+  const base = createInitialLudoState(parsedHumanColors[0], botTier, fastBots, 1);
+  base.humanColor = parsedHumanColors[0];
+  base.humanColors = parsedHumanColors;
+  base.activeColors = PLAYER_ORDER.filter((c) => parsedActiveColors.includes(c));
 
   for (const color of PLAYER_ORDER) {
     const arr = rawTokens[color];
@@ -574,7 +671,10 @@ export function deserializeLudoState(raw: Record<string, unknown>): LudoGameStat
   }
 
   if (typeof raw.turnIndex === 'number' && Number.isInteger(raw.turnIndex)) {
-    base.turnIndex = ((raw.turnIndex % PLAYER_ORDER.length) + PLAYER_ORDER.length) % PLAYER_ORDER.length;
+    const normalized = ((raw.turnIndex % PLAYER_ORDER.length) + PLAYER_ORDER.length) % PLAYER_ORDER.length;
+    base.turnIndex = base.activeColors.includes(PLAYER_ORDER[normalized])
+      ? normalized
+      : PLAYER_ORDER.indexOf(base.activeColors[0]);
   }
   if (raw.phase === 'await-roll' || raw.phase === 'await-move' || raw.phase === 'finished') {
     base.phase = raw.phase;

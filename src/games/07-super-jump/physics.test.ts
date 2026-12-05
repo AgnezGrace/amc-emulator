@@ -159,3 +159,21 @@ test('Game Over state restarts cleanly when any button is pressed after cooldown
   assert.equal(world.score, 0);
   assert.equal(world.highScore, 500);
 });
+
+test('Aero Dash engine serializes progress and rejects non-finite save payloads', () => {
+  const engine = superJumpGame.createEngine({
+    playerCount: 1,
+    savedState: { stageIndex: 1, score: 1200, highScore: 2400, coins: 12, lives: 4, power: 'big' },
+  });
+  const snap = engine.serialize();
+  assert.equal(snap.stageIndex, 1);
+  assert.equal(snap.score, 1200);
+  assert.equal(snap.highScore, 2400);
+  assert.equal(snap.coins, 12);
+  assert.equal(snap.lives, 4);
+  assert.equal(snap.power, 'small');
+
+  assert.equal(engine.deserialize({ stageIndex: NaN, score: 100 }), false);
+  assert.equal(engine.deserialize({ stageIndex: 0, score: Infinity }), false);
+  assert.equal(engine.serialize().score, 1200);
+});

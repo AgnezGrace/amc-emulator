@@ -8,8 +8,12 @@ import {
 import { LudoCartridgeIcon } from './LudoAssets';
 import { LudoTouchView } from './LudoTouchView';
 
-function createLudoStubEngine(saved?: Record<string, unknown>): AmcGameEngine {
-  let state = saved ? deserializeLudoState(saved) ?? createInitialLudoState() : createInitialLudoState();
+function createLudoStubEngine(playerCount: number, saved?: Record<string, unknown>): AmcGameEngine {
+  const restored = saved ? deserializeLudoState(saved) : null;
+  let state =
+    restored && restored.humanColors.length === playerCount
+      ? restored
+      : createInitialLudoState('cobalt', 3, false, playerCount);
 
   return {
     update() {},
@@ -18,13 +22,18 @@ function createLudoStubEngine(saved?: Record<string, unknown>): AmcGameEngine {
       return serializeLudoState(state);
     },
     deserialize(payload: Record<string, unknown>) {
-      const restored = deserializeLudoState(payload);
-      if (!restored) return false;
-      state = restored;
+      const next = deserializeLudoState(payload);
+      if (!next) return false;
+      state = next;
       return true;
     },
     reset() {
-      state = createInitialLudoState(state.humanColor, state.botTier, state.fastBots);
+      state = createInitialLudoState(
+        state.humanColor,
+        state.botTier,
+        state.fastBots,
+        state.humanColors.length
+      );
     },
     getStatus() {
       return {
@@ -40,9 +49,9 @@ const ludoGame: AmcGameDefinition = {
   title: 'Ludo',
   order: 8,
   consoleModel: 'touch-direct',
-  playerModes: [1],
+  playerModes: [1, 2, 3, 4],
   Icon: LudoCartridgeIcon,
-  createEngine: ({ savedState }) => createLudoStubEngine(savedState),
+  createEngine: ({ playerCount, savedState }) => createLudoStubEngine(playerCount, savedState),
   TouchView: LudoTouchView,
 };
 

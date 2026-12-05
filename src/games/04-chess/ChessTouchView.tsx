@@ -80,6 +80,7 @@ function playChessMoveSound(san: string, isCapture: boolean, isCheckmate: boolea
 }
 
 export const ChessTouchView: FC<AmcTouchViewProps> = ({
+  playerCount = 1,
   initialSavedState,
   layoutScale,
   editMode,
@@ -87,6 +88,7 @@ export const ChessTouchView: FC<AmcTouchViewProps> = ({
   onCloseSettings,
   bridgeRef,
 }) => {
+  const requestedPlayers: 1 | 2 = playerCount >= 2 ? 2 : 1;
   const [initialChess] = useState(() => new Chess());
   const chessRef = useRef(initialChess);
   const boardRef = useRef<HTMLDivElement | null>(null);
@@ -94,6 +96,7 @@ export const ChessTouchView: FC<AmcTouchViewProps> = ({
   const requestEpochRef = useRef<number>(0);
 
   const [revision, setRevision] = useState(0);
+  const [matchPlayers, setMatchPlayers] = useState<1 | 2>(requestedPlayers);
   const [playerColor, setPlayerColor] = useState<Color>('w');
   const [botTier, setBotTier] = useState<BotTier>(2);
   const [timeControl, setTimeControl] = useState<TimeControlId>('rapid');
@@ -108,6 +111,8 @@ export const ChessTouchView: FC<AmcTouchViewProps> = ({
   const [botThinking, setBotThinking] = useState<boolean>(false);
   const [confirmResign, setConfirmResign] = useState<boolean>(false);
 
+  const isPassAndPlay = matchPlayers === 2;
+
   const position = useMemo(() => {
     const chess = chessRef.current;
     return {
@@ -121,6 +126,7 @@ export const ChessTouchView: FC<AmcTouchViewProps> = ({
   const snapshot: PersistedChessPayload = {
     pgn: position.pgn,
     fen: position.fen,
+    playerCount: matchPlayers,
     playerColor,
     botTier,
     timeControl,
@@ -152,6 +158,7 @@ export const ChessTouchView: FC<AmcTouchViewProps> = ({
       }
       abortBotRequest();
       chessRef.current = restored.chess;
+      setMatchPlayers(restored.payload.playerCount ?? 1);
       setPlayerColor(restored.payload.playerColor);
       setBotTier(restored.payload.botTier);
       setTimeControl(restored.payload.timeControl);
@@ -174,17 +181,19 @@ export const ChessTouchView: FC<AmcTouchViewProps> = ({
     (
       nextColor: Color = playerColor,
       nextTier: BotTier = botTier,
-      nextTimeControl: TimeControlId = timeControl
+      nextTimeControl: TimeControlId = timeControl,
+      nextPlayers: 1 | 2 = matchPlayers
     ): void => {
       abortBotRequest();
       chessRef.current = new Chess();
       const baseMs = TIME_CONTROL_MS[nextTimeControl];
+      setMatchPlayers(nextPlayers);
       setPlayerColor(nextColor);
       setBotTier(nextTier);
       setTimeControl(nextTimeControl);
       setWhiteMs(baseMs);
       setBlackMs(baseMs);
-      setFlipped(nextColor === 'b');
+      setFlipped(nextPlayers === 1 ? nextColor === 'b' : false);
       setEvalCp(20);
       setEvalMate(null);
       setOutcome({ kind: 'ongoing' });
@@ -193,27 +202,30 @@ export const ChessTouchView: FC<AmcTouchViewProps> = ({
       setConfirmResign(false);
       setRevision((r) => r + 1);
     },
-    [abortBotRequest, botTier, playerColor, timeControl]
+    [abortBotRequest, botTier, matchPlayers, playerColor, timeControl]
   );
 
   useEffect(() => {
     if (initialSavedState) {
-      applyPayloadState(initialSavedState);
+      const savedMode: 1 | 2 = initialSavedState.playerCount === 2 ? 2 : 1;
+      if (savedMode === requestedPlayers) {
+        applyPayloadState(initialSavedState);
+      }
     }
-  }, [applyPayloadState, initialSavedState]);
+  }, [applyPayloadState, initialSavedState, requestedPlayers]);
 
   useEffect(() => {
     bridgeRef.current = {
       serialize: () => ({ ...stateSnapshotRef.current }),
       deserialize: (payload) => applyPayloadState(payload),
-      reset: () => startFreshGame(playerColor, botTier, timeControl),
+      reset: () => startFreshGame(playerColor, botTier, timeControl, matchPlayers),
       getStatus: () => ({
         score: chessRef.current.history().length,
         state: outcome.kind === 'ongoing' ? 'playing' : 'gameover',
       }),
     };
     document.body.dataset.gameState = outcome.kind === 'ongoing' ? 'playing' : 'gameover';
-  }, [applyPayloadState, botTier, bridgeRef, outcome.kind, playerColor, revision, startFreshGame, timeControl]);
+  }, [applyPayloadState, botTier, bridgeRef, matchPlayers, outcome.kind, playerColor, revision, startFreshGame, timeControl]);
 
   useEffect(() => {
     return () => {
@@ -227,7 +239,8 @@ export const ChessTouchView: FC<AmcTouchViewProps> = ({
   const moveCount = moveHistory.length;
   const lastMove = moveCount > 0 ? moveHistory[moveCount - 1] : null;
   const isOngoing = outcome.kind === 'ongoing';
-  const isPlayerTurn = isOngoing && turn === playerColor;
+  const activeHumanColor: Color = isPassAndPlay ? turn : playerColor;
+  const isPlayerTurn = isOngoing && (isPassAndPlay || turn === playerColor);
 
   useEffect(() => {
     if (!isOngoing || timeControl === 'unlimited' || moveCount === 0 || editMode) {
@@ -264,7 +277,7 @@ export const ChessTouchView: FC<AmcTouchViewProps> = ({
   }, [abortBotRequest, editMode, isOngoing, moveCount, timeControl, turn]);
 
   useEffect(() => {
-    if (!isOngoing || turn === playerColor || editMode) {
+    if (isPassAndPlay || !isOngoing || turn === playerColor || editMode) {
       return;
     }
 
@@ -333,7 +346,7 @@ export const ChessTouchView: FC<AmcTouchViewProps> = ({
     return () => {
       controller.abort();
     };
-  }, [botTier, editMode, isOngoing, playerColor, revision, turn]);
+  }, [botTier, editMode, isOngoing, isPassAndPlay, playerColor, revision, turn]);
 
   const legalTargets = useMemo<Map<Square, LegalTargetInfo>>(() => {
     const map = new Map<Square, LegalTargetInfo>();
@@ -361,7 +374,7 @@ export const ChessTouchView: FC<AmcTouchViewProps> = ({
       }
       if (!promotion && requiresPromotionChoice(chessRef.current, from, to)) {
         const fileIdx = FILES.indexOf(to[0] as (typeof FILES)[number]);
-        setPendingPromo({ from, to, color: playerColor, fileIndex: fileIdx });
+        setPendingPromo({ from, to, color: activeHumanColor, fileIndex: fileIdx });
         setSelectedSquare(null);
         return true;
       }
@@ -391,7 +404,7 @@ export const ChessTouchView: FC<AmcTouchViewProps> = ({
         return false;
       }
     },
-    [botThinking, isPlayerTurn, playerColor]
+    [activeHumanColor, botThinking, isPlayerTurn]
   );
 
   const handleBoardPointerDown = (e: PointerEvent<HTMLDivElement>): void => {
@@ -399,7 +412,7 @@ export const ChessTouchView: FC<AmcTouchViewProps> = ({
     e.preventDefault();
     if (!isOngoing) {
       amcAudio.select();
-      startFreshGame(playerColor, botTier, timeControl);
+      startFreshGame(playerColor, botTier, timeControl, matchPlayers);
       return;
     }
     if (pendingPromo) {
@@ -419,7 +432,7 @@ export const ChessTouchView: FC<AmcTouchViewProps> = ({
     }
 
     const piece = chessRef.current.get(sq);
-    if (piece && piece.color === playerColor) {
+    if (piece && piece.color === activeHumanColor) {
       if (selectedSquare === sq) {
         setSelectedSquare(null);
       } else {
@@ -436,14 +449,16 @@ export const ChessTouchView: FC<AmcTouchViewProps> = ({
     if (editMode) return;
     const historyLen = chessRef.current.history().length;
     if (historyLen === 0) return;
-    if (playerColor === 'b' && historyLen <= 1) return;
+    if (!isPassAndPlay && playerColor === 'b' && historyLen <= 1) return;
 
     abortBotRequest();
     setConfirmResign(false);
     setPendingPromo(null);
     setSelectedSquare(null);
 
-    if (outcome.kind !== 'ongoing') {
+    if (isPassAndPlay) {
+      chessRef.current.undo();
+    } else if (outcome.kind !== 'ongoing') {
       if (chessRef.current.turn() === playerColor && historyLen >= 2) {
         chessRef.current.undo();
         chessRef.current.undo();
@@ -479,7 +494,7 @@ export const ChessTouchView: FC<AmcTouchViewProps> = ({
   const handleSelectSide = (nextColor: Color): void => {
     if (nextColor === playerColor) return;
     amcAudio.select();
-    startFreshGame(nextColor, botTier, timeControl);
+    startFreshGame(nextColor, botTier, timeControl, matchPlayers);
   };
 
   const handleSelectBotTier = (nextTier: BotTier): void => {
@@ -496,7 +511,7 @@ export const ChessTouchView: FC<AmcTouchViewProps> = ({
       setWhiteMs(TIME_CONTROL_MS[nextTc]);
       setBlackMs(TIME_CONTROL_MS[nextTc]);
     } else {
-      startFreshGame(playerColor, botTier, nextTc);
+      startFreshGame(playerColor, botTier, nextTc, matchPlayers);
     }
   };
 
@@ -504,7 +519,7 @@ export const ChessTouchView: FC<AmcTouchViewProps> = ({
     if (editMode) return;
     if (!isOngoing || moveCount === 0) {
       amcAudio.select();
-      startFreshGame(playerColor, botTier, timeControl);
+      startFreshGame(playerColor, botTier, timeControl, matchPlayers);
       onCloseSettings?.();
       return;
     }
@@ -516,7 +531,7 @@ export const ChessTouchView: FC<AmcTouchViewProps> = ({
     abortBotRequest();
     amcAudio.hit();
     setConfirmResign(false);
-    setOutcome({ kind: 'resign', winner: playerColor === 'w' ? 'b' : 'w' });
+    setOutcome({ kind: 'resign', winner: activeHumanColor === 'w' ? 'b' : 'w' });
     onCloseSettings?.();
   };
 
@@ -530,11 +545,11 @@ export const ChessTouchView: FC<AmcTouchViewProps> = ({
   const bottomClockMs = bottomColor === 'w' ? whiteMs : blackMs;
   const topActive = isOngoing && turn === topColor && moveCount > 0;
   const bottomActive = isOngoing && turn === bottomColor && moveCount > 0;
-  const topIsBot = topColor !== playerColor;
-  const bottomIsBot = bottomColor !== playerColor;
+  const topIsBot = !isPassAndPlay && topColor !== playerColor;
+  const bottomIsBot = !isPassAndPlay && bottomColor !== playerColor;
 
   const canUndo =
-    moveCount > 0 && !(playerColor === 'b' && moveCount === 1) && !editMode;
+    moveCount > 0 && !(!isPassAndPlay && playerColor === 'b' && moveCount === 1) && !editMode;
 
   const boardMatrix = position.board;
   const displayRows = flipped ? [7, 6, 5, 4, 3, 2, 1, 0] : [0, 1, 2, 3, 4, 5, 6, 7];
@@ -558,7 +573,7 @@ export const ChessTouchView: FC<AmcTouchViewProps> = ({
             sideColor === 'w'
               ? 'bg-white border-[#CBD5E1] text-[#0F172A]'
               : 'bg-[#0F172A] border-[#0F172A] text-white'
-          }`}
+          } ${isPassAndPlay && isOngoing && turn === sideColor ? 'ring-2 ring-[#2563EB]' : ''}`}
           aria-hidden="true"
         >
           <span className="material-symbols-rounded text-[15px] amc-icon-filled">
@@ -566,7 +581,7 @@ export const ChessTouchView: FC<AmcTouchViewProps> = ({
           </span>
         </div>
 
-        {isBotSide && (
+        {isBotSide ? (
           <div className="flex items-center gap-1 shrink-0">
             <span className="font-mono text-[10px] font-semibold tracking-tight text-[#475569] bg-[#E8EEF5] px-1.5 py-0.5 rounded">
               {botTier === 1 ? 'I' : botTier === 2 ? 'II' : 'III'}
@@ -578,7 +593,11 @@ export const ChessTouchView: FC<AmcTouchViewProps> = ({
               />
             )}
           </div>
-        )}
+        ) : isPassAndPlay ? (
+          <span className="font-mono text-[10px] font-semibold tracking-tight text-[#475569] bg-[#E8EEF5] px-1.5 py-0.5 rounded shrink-0">
+            {sideColor === 'w' ? 'P1' : 'P2'}
+          </span>
+        ) : null}
 
         <div className="flex items-center -space-x-1.5 min-w-0 overflow-hidden">
           {pieces.slice(0, 12).map((p, idx) => (
@@ -814,7 +833,7 @@ export const ChessTouchView: FC<AmcTouchViewProps> = ({
                 onPointerDown={(e) => e.stopPropagation()}
                 onClick={() => {
                   amcAudio.select();
-                  startFreshGame(playerColor, botTier, timeControl);
+                  startFreshGame(playerColor, botTier, timeControl, matchPlayers);
                 }}
                 className="w-12 h-12 rounded-full bg-[#18181B] text-white flex items-center justify-center shadow-md active:scale-90 transition-transform cursor-pointer"
               >
@@ -920,64 +939,68 @@ export const ChessTouchView: FC<AmcTouchViewProps> = ({
               </button>
             </div>
 
-            <div className="bg-[#E8EEF5] border border-[#CBD5E1]/80 p-1 rounded-2xl grid grid-cols-2 gap-1">
-              <button
-                type="button"
-                aria-label="Play as White"
-                aria-pressed={playerColor === 'w'}
-                onContextMenu={(e) => e.preventDefault()}
-                onClick={() => handleSelectSide('w')}
-                className={`h-10 rounded-xl flex items-center justify-center transition-all cursor-pointer ${
-                  playerColor === 'w'
-                    ? 'bg-white border border-[#93C5FD] shadow-[0_2px_0_#CBD5E1] ring-1 ring-[#2563EB]/30'
-                    : 'hover:bg-white/60'
-                }`}
-              >
-                <div className="w-6 h-6 pointer-events-none">
-                  <StauntonPiece type="k" color="w" />
-                </div>
-              </button>
+            {!isPassAndPlay && (
+              <>
+                <div className="bg-[#E8EEF5] border border-[#CBD5E1]/80 p-1 rounded-2xl grid grid-cols-2 gap-1">
+                  <button
+                    type="button"
+                    aria-label="Play as White"
+                    aria-pressed={playerColor === 'w'}
+                    onContextMenu={(e) => e.preventDefault()}
+                    onClick={() => handleSelectSide('w')}
+                    className={`h-10 rounded-xl flex items-center justify-center transition-all cursor-pointer ${
+                      playerColor === 'w'
+                        ? 'bg-white border border-[#93C5FD] shadow-[0_2px_0_#CBD5E1] ring-1 ring-[#2563EB]/30'
+                        : 'hover:bg-white/60'
+                    }`}
+                  >
+                    <div className="w-6 h-6 pointer-events-none">
+                      <StauntonPiece type="k" color="w" />
+                    </div>
+                  </button>
 
-              <button
-                type="button"
-                aria-label="Play as Black"
-                aria-pressed={playerColor === 'b'}
-                onContextMenu={(e) => e.preventDefault()}
-                onClick={() => handleSelectSide('b')}
-                className={`h-10 rounded-xl flex items-center justify-center transition-all cursor-pointer ${
-                  playerColor === 'b'
-                    ? 'bg-white border border-[#93C5FD] shadow-[0_2px_0_#CBD5E1] ring-1 ring-[#2563EB]/30'
-                    : 'hover:bg-white/60'
-                }`}
-              >
-                <div className="w-6 h-6 pointer-events-none">
-                  <StauntonPiece type="k" color="b" />
+                  <button
+                    type="button"
+                    aria-label="Play as Black"
+                    aria-pressed={playerColor === 'b'}
+                    onContextMenu={(e) => e.preventDefault()}
+                    onClick={() => handleSelectSide('b')}
+                    className={`h-10 rounded-xl flex items-center justify-center transition-all cursor-pointer ${
+                      playerColor === 'b'
+                        ? 'bg-white border border-[#93C5FD] shadow-[0_2px_0_#CBD5E1] ring-1 ring-[#2563EB]/30'
+                        : 'hover:bg-white/60'
+                    }`}
+                  >
+                    <div className="w-6 h-6 pointer-events-none">
+                      <StauntonPiece type="k" color="b" />
+                    </div>
+                  </button>
                 </div>
-              </button>
-            </div>
 
-            <div className="bg-[#E8EEF5] border border-[#CBD5E1]/80 p-1 rounded-2xl grid grid-cols-3 gap-1">
-              {([1, 2, 3] as const).map((tier) => (
-                <button
-                  key={tier}
-                  type="button"
-                  aria-label={`Bot strength level ${tier}`}
-                  aria-pressed={botTier === tier}
-                  onContextMenu={(e) => e.preventDefault()}
-                  onClick={() => handleSelectBotTier(tier)}
-                  className={`h-10 rounded-xl font-mono text-[13px] font-bold tracking-wider flex items-center justify-center gap-1 transition-all cursor-pointer ${
-                    botTier === tier
-                      ? 'bg-[#2563EB] text-white shadow-[0_2px_0_#1D4ED8]'
-                      : 'text-[#475569] hover:bg-white/60 hover:text-[#0F172A]'
-                  }`}
-                >
-                  <span className="material-symbols-rounded text-[15px] amc-icon-filled">
-                    smart_toy
-                  </span>
-                  <span>{tier === 1 ? 'I' : tier === 2 ? 'II' : 'III'}</span>
-                </button>
-              ))}
-            </div>
+                <div className="bg-[#E8EEF5] border border-[#CBD5E1]/80 p-1 rounded-2xl grid grid-cols-3 gap-1">
+                  {([1, 2, 3] as const).map((tier) => (
+                    <button
+                      key={tier}
+                      type="button"
+                      aria-label={`Bot strength level ${tier}`}
+                      aria-pressed={botTier === tier}
+                      onContextMenu={(e) => e.preventDefault()}
+                      onClick={() => handleSelectBotTier(tier)}
+                      className={`h-10 rounded-xl font-mono text-[13px] font-bold tracking-wider flex items-center justify-center gap-1 transition-all cursor-pointer ${
+                        botTier === tier
+                          ? 'bg-[#2563EB] text-white shadow-[0_2px_0_#1D4ED8]'
+                          : 'text-[#475569] hover:bg-white/60 hover:text-[#0F172A]'
+                      }`}
+                    >
+                      <span className="material-symbols-rounded text-[15px] amc-icon-filled">
+                        smart_toy
+                      </span>
+                      <span>{tier === 1 ? 'I' : tier === 2 ? 'II' : 'III'}</span>
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
 
             <div className="bg-[#E8EEF5] border border-[#CBD5E1]/80 p-1 rounded-2xl grid grid-cols-3 gap-1">
               {(

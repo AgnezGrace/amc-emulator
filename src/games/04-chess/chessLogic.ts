@@ -37,6 +37,7 @@ export type ParsedUciMove = {
 export type PersistedChessPayload = {
   pgn: string;
   fen: string;
+  playerCount?: 1 | 2;
   playerColor: Color;
   botTier: BotTier;
   timeControl: TimeControlId;
@@ -468,11 +469,12 @@ export function formatChessClock(ms: number): string {
   return `${mins}:${String(secs).padStart(2, '0')}`;
 }
 
-export function createDefaultChessPayload(): PersistedChessPayload {
+export function createDefaultChessPayload(playerCount: 1 | 2 = 1): PersistedChessPayload {
   const chess = new Chess();
   return {
     pgn: '',
     fen: chess.fen(),
+    playerCount,
     playerColor: 'w',
     botTier: 2,
     timeControl: 'rapid',
@@ -533,6 +535,7 @@ export function restoreChessFromPayload(
     return null;
   }
 
+  const playerCount: 1 | 2 = raw.playerCount === 2 ? 2 : 1;
   const playerColor: Color = raw.playerColor === 'b' ? 'b' : 'w';
   const botTier: BotTier = raw.botTier === 1 || raw.botTier === 2 || raw.botTier === 3 ? raw.botTier : 2;
   const timeControl: TimeControlId =
@@ -569,6 +572,7 @@ export function restoreChessFromPayload(
     payload: {
       pgn: chess.pgn(),
       fen: chess.fen(),
+      playerCount,
       playerColor,
       botTier,
       timeControl,

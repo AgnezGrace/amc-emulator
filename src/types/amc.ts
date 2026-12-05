@@ -60,6 +60,7 @@ export type AmcTouchBridge = {
 };
 
 export type AmcTouchViewProps = {
+  playerCount?: number;
   initialSavedState?: Record<string, unknown>;
   layoutScale: number;
   editMode: boolean;

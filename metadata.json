@@ -1,8 +1,0 @@
-{
-  "name": "AMC — Adaptive Modular Console",
-  "description": "Mobile-first adaptive modular console emulator with dynamic per-game hardware layouts, auto-loading game cartridges, universal control customization, and secure .amc save state portability.",
-  "requestFramePermissions": [],
-  "majorCapabilities": [
-    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
-  ]
-}

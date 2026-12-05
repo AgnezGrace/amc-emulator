@@ -1,4 +1,4 @@
-import type { FC } from 'react';
+import { memo, type FC } from 'react';
 import type { LudoColorId } from './ludoLogic';
 
 export type LudoFactionTheme = {
@@ -81,75 +81,63 @@ export const FactionCrestSvg: FC<{
   );
 };
 
-export const LudoPawnToken: FC<{
-  color: LudoColorId;
-  selectable?: boolean;
-  hopping?: boolean;
-  compact?: boolean;
-  liftPx?: number;
-  scaleX?: number;
-  scaleY?: number;
-}> = ({
+export const LudoPawnToken = memo(function LudoPawnToken({
   color,
   selectable = false,
-  hopping = false,
   compact = false,
-  liftPx = 0,
-  scaleX = 1,
-  scaleY = 1,
-}) => {
+  bodyRef,
+  shadowRef,
+}: {
+  color: LudoColorId;
+  selectable?: boolean;
+  compact?: boolean;
+  bodyRef?: (el: HTMLDivElement | null) => void;
+  shadowRef?: (el: HTMLSpanElement | null) => void;
+}) {
   const theme = LUDO_FACTION_THEMES[color];
-  const shadowRatio = Math.max(0.54, 1 - liftPx * 0.018);
-  const shadowOpacity = Math.max(0.14, 0.32 - liftPx * 0.008);
 
   return (
     <div className="relative w-full h-full flex items-center justify-center">
-      {selectable && !hopping && (
+      {selectable && (
         <span
-          className="absolute inset-[-3px] rounded-full amc-ludo-halo pointer-events-none"
+          className="absolute inset-[-4px] rounded-full amc-ludo-halo pointer-events-none"
           style={{ backgroundColor: theme.glow }}
         />
       )}
 
       <span
-        className="absolute left-1/2 bottom-[2%] w-[76%] h-[28%] rounded-full pointer-events-none"
+        ref={shadowRef}
+        className="absolute left-1/2 bottom-[-2%] w-[94%] h-[38%] rounded-full pointer-events-none will-change-[transform,opacity]"
         style={{
-          backgroundColor: `rgba(15, 23, 42, ${shadowOpacity.toFixed(3)})`,
-          filter: `blur(${(1 + liftPx * 0.14).toFixed(1)}px)`,
-          transform: `translateX(-50%) scale(${shadowRatio.toFixed(3)})`,
+          background:
+            'radial-gradient(ellipse at center, rgba(15, 23, 42, 0.40) 0%, rgba(15, 23, 42, 0.16) 54%, rgba(15, 23, 42, 0) 76%)',
+          transform: 'translate3d(-50%, 0, 0) scale(1)',
+          opacity: 1,
         }}
       />
 
       <div
-        className={`relative w-full h-full flex items-center justify-center ${
-          selectable && !hopping ? 'amc-ludo-selectable' : ''
+        ref={bodyRef}
+        className={`relative w-full h-full flex items-center justify-center will-change-transform ${
+          selectable ? 'amc-ludo-selectable' : ''
         }`}
-        style={
-          hopping
-            ? {
-                transform: `translate3d(0, ${(-liftPx).toFixed(2)}px, 0) scale(${scaleX.toFixed(3)}, ${scaleY.toFixed(3)})`,
-                willChange: 'transform',
-              }
-            : undefined
-        }
       >
-        <svg
-          viewBox="0 0 28 28"
-          fill="none"
-          className="w-full h-full"
-          aria-hidden="true"
-        >
+        <svg viewBox="0 0 28 28" fill="none" className="w-full h-full" aria-hidden="true">
           <circle cx="14" cy="14" r="11.5" fill={theme.deep} stroke="#FFFFFF" strokeWidth="2.1" />
           <circle cx="14" cy="13.2" r="9.4" fill={theme.primary} />
           <path
             d="M6.8 10.6C8.1 7.2 11.4 5.4 15.1 5.6C17.8 5.8 20.1 7.1 21.4 9.1C18.8 7.8 15.9 7.4 12.8 7.9C10.3 8.3 8.3 9.3 6.8 10.6Z"
             fill="#FFFFFF"
-            fillOpacity="0.36"
+            fillOpacity="0.38"
           />
           {!compact && (
             <g transform="translate(8, 7.6) scale(0.75)">
-              {theme.crest === 'diamond' && <path d="M8 2.2L13.6 8L8 13.8L2.4 8L8 2.2Z" fill="#FFFFFF" />}
-              {theme.crest === 'triangle' && <path d="M8 2.6L13.8 12.6H2.2L8 2.6Z" fill="#FFFFFF" />}
+              {theme.crest === 'diamond' && (
+                <path d="M8 2.2L13.6 8L8 13.8L2.4 8L8 2.2Z" fill="#FFFFFF" />
+              )}
+              {theme.crest === 'triangle' && (
+                <path d="M8 2.6L13.8 12.6H2.2L8 2.6Z" fill="#FFFFFF" />
+              )}
               {theme.crest === 'square' && (
                 <rect x="3.2" y="3.2" width="9.6" height="9.6" rx="1.8" fill="#FFFFFF" />
               )}
@@ -165,7 +153,7 @@ export const LudoPawnToken: FC<{
       </div>
     </div>
   );
-};
+});
 
 const DIE_PIPS: Record<number, readonly [number, number][]> = {
   1: [[18, 18]],
@@ -213,7 +201,7 @@ export const LudoDieFace: FC<{
   return (
     <div
       key={rolling ? 'rolling' : `land-${landKey}`}
-      className={`${className} flex items-center justify-center ${
+      className={`${className} flex items-center justify-center will-change-transform ${
         rolling ? 'amc-ludo-dice-tumble' : landKey > 0 ? 'amc-ludo-dice-land' : ''
       }`}
     >

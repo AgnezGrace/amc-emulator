@@ -1,5 +1,4 @@
-export const STAR_BREAKER_SHEET_URL =
-  '/assets/aistudio/file_000000008618820790b9a9546a70ae72_818c44b8.png';
+export const STAR_BREAKER_SHEET_URL = '/assets/star-breaker/spritesheet.png';
 
 export const SHEET_WIDTH = 1536;
 export const SHEET_HEIGHT = 1024;

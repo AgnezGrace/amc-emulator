@@ -118,11 +118,13 @@ test('Chess clock, eval bar, and PGN save serialization round-trip safely', () =
     evalCp: 35,
     evalMate: null,
     outcome: { kind: 'ongoing' },
+    playerCount: 2,
   });
   assert.ok(restored);
   assert.equal(restored.chess.history().length, 2);
   assert.equal(restored.payload.botTier, 3);
   assert.equal(restored.payload.timeControl, 'blitz');
+  assert.equal(restored.payload.playerCount, 2);
 
   assert.equal(restoreChessFromPayload({ fen: 'invalid-fen' }), null);
 });
