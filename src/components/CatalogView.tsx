@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FC } from 'react';
+import { useCallback, useRef, useState, type ChangeEvent, type FC } from 'react';
 import {
   ALL_CONSOLE_MODELS,
   type AmcGameDefinition,
@@ -16,7 +16,6 @@ type CatalogViewProps = {
 };
 
 const MIN_CATALOG_SLOTS = 12;
-const LAUNCH_DURATION_MS = 280;
 
 const COOL_CARTRIDGE_ACCENTS: readonly string[] = [
   'text-[#2563EB] hover:border-[#93C5FD]',
@@ -30,45 +29,23 @@ const COOL_CARTRIDGE_ACCENTS: readonly string[] = [
 
 export const CatalogView: FC<CatalogViewProps> = ({ games, onSelectGame }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const launchTimerRef = useRef<number | null>(null);
   const [nudgedSlot, setNudgedSlot] = useState<number | null>(null);
-  const [launchingGameId, setLaunchingGameId] = useState<string | null>(null);
   const [securityError, setSecurityError] = useState<SecurityRejectionReason | null>(null);
   const [memoryFeedback, setMemoryFeedback] = useState<'exported' | 'imported' | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (launchTimerRef.current !== null) {
-        window.clearTimeout(launchTimerRef.current);
-      }
-    };
-  }, []);
 
   const totalSlots = Math.max(MIN_CATALOG_SLOTS, Math.ceil(games.length / 3) * 3);
   const slots = Array.from({ length: totalSlots }, (_, index) => games[index] ?? null);
 
   const handleLaunchGame = useCallback(
     (game: AmcGameDefinition): void => {
-      if (launchingGameId !== null) return;
       amcAudio.select();
       amcAudio.haptic(10);
-      const reduced =
-        typeof window !== 'undefined' &&
-        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      if (reduced) {
-        onSelectGame(game);
-        return;
-      }
-      setLaunchingGameId(game.id);
-      launchTimerRef.current = window.setTimeout(() => {
-        onSelectGame(game);
-      }, LAUNCH_DURATION_MS);
+      onSelectGame(game);
     },
-    [launchingGameId, onSelectGame]
+    [onSelectGame]
   );
 
   const handleEmptyTap = (slotIndex: number): void => {
-    if (launchingGameId !== null) return;
     amcAudio.click();
     amcAudio.haptic(6);
     setNudgedSlot(slotIndex);
@@ -128,11 +105,9 @@ export const CatalogView: FC<CatalogViewProps> = ({ games, onSelectGame }) => {
     }
   }, []);
 
-  const isLaunching = launchingGameId !== null;
-
   return (
     <main
-      className="amc-ceramic-shell w-full h-full rounded-[29px] border border-[#CBD5E1] flex flex-col items-center justify-between p-6 overflow-hidden relative"
+      className="amc-view-enter amc-ceramic-shell w-full h-full rounded-[29px] border border-[#CBD5E1] flex flex-col items-center justify-between p-6 overflow-hidden relative"
       aria-label="Game catalog"
     >
       <input
@@ -152,17 +127,11 @@ export const CatalogView: FC<CatalogViewProps> = ({ games, onSelectGame }) => {
         data-testid="amc-catalog-grid"
       >
         {slots.map((game, index) => {
-          const staggerMs = (index % 3) * 18 + Math.floor(index / 3) * 24;
+          const staggerMs = (index % 3) * 14 + Math.floor(index / 3) * 18;
 
           if (game) {
             const Icon = game.Icon;
             const accentClass = COOL_CARTRIDGE_ACCENTS[index % COOL_CARTRIDGE_ACCENTS.length];
-            const isSelectedTile = launchingGameId === game.id;
-            const motionClass = isLaunching
-              ? isSelectedTile
-                ? 'scale-[1.15] z-20 border-[#93C5FD] shadow-[0_14px_30px_-8px_rgba(37,99,235,0.34)] opacity-100'
-                : 'scale-[0.8] opacity-0 pointer-events-none'
-              : 'amc-catalog-tile-in hover:scale-[1.03] active:translate-y-[2px] active:scale-[0.96]';
 
             return (
               <button
@@ -170,8 +139,8 @@ export const CatalogView: FC<CatalogViewProps> = ({ games, onSelectGame }) => {
                 type="button"
                 aria-label={game.title}
                 onClick={() => handleLaunchGame(game)}
-                style={isLaunching ? undefined : { animationDelay: `${staggerMs}ms` }}
-                className={`amc-cartridge-tile aspect-square rounded-[22px] border border-[#CBD5E1]/90 flex items-center justify-center p-3 transition-[scale,translate,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] cursor-pointer ${accentClass} ${motionClass}`}
+                style={{ animationDelay: `${staggerMs}ms` }}
+                className={`amc-cartridge-tile amc-catalog-tile-in aspect-square rounded-[22px] border border-[#CBD5E1]/90 flex items-center justify-center p-3 transition-[transform,border-color,box-shadow] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:scale-[1.03] active:translate-y-[2px] active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] cursor-pointer ${accentClass}`}
               >
                 <Icon className="w-[72%] h-[72%]" />
               </button>
@@ -185,13 +154,9 @@ export const CatalogView: FC<CatalogViewProps> = ({ games, onSelectGame }) => {
               type="button"
               aria-label={`Empty cartridge slot ${index + 1}`}
               onClick={() => handleEmptyTap(index)}
-              style={isLaunching ? undefined : { animationDelay: `${staggerMs}ms` }}
-              className={`aspect-square rounded-[22px] bg-[#E8EEF5]/80 border border-dashed border-[#CBD5E1] text-[#94A3B8] flex items-center justify-center p-2 hover:bg-[#E2EAF3] transition-[scale,translate,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] cursor-pointer ${
-                isLaunching
-                  ? 'scale-[0.8] opacity-0 pointer-events-none'
-                  : isNudged
-                    ? 'amc-nudge'
-                    : 'amc-catalog-tile-in'
+              style={{ animationDelay: `${staggerMs}ms` }}
+              className={`aspect-square rounded-[22px] bg-[#E8EEF5]/80 border border-dashed border-[#CBD5E1] text-[#94A3B8] flex items-center justify-center p-2 hover:bg-[#E2EAF3] transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] cursor-pointer ${
+                isNudged ? 'amc-nudge' : 'amc-catalog-tile-in'
               }`}
             >
               <EmptyCartridgeIcon className="w-[82%] h-[82%]" />
@@ -201,11 +166,7 @@ export const CatalogView: FC<CatalogViewProps> = ({ games, onSelectGame }) => {
       </div>
 
       <div
-        className={`shrink-0 pt-4 flex items-center justify-center gap-3 transition-[scale,translate,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-          isLaunching
-            ? 'translate-y-6 scale-90 opacity-0 pointer-events-none'
-            : 'amc-bar-rise-in'
-        }`}
+        className="amc-bar-rise-in shrink-0 pt-4 flex items-center justify-center gap-3"
         data-testid="amc-memory-controls"
       >
         <button

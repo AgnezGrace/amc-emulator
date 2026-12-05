@@ -163,9 +163,7 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
     shellHeight: number;
   } | null>(null);
 
-  const [shellTransition, setShellTransition] = useState<'entering' | 'idle' | 'exiting'>(
-    'entering'
-  );
+  const [shellTransition, setShellTransition] = useState<'idle' | 'exiting'>('idle');
   const exitTimerRef = useRef<number | null>(null);
   const activeLayout = editMode ? draftLayout : savedLayout;
 
@@ -181,22 +179,7 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
   draftLayoutRef.current = draftLayout;
 
   useEffect(() => {
-    const reduced =
-      typeof window !== 'undefined' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (reduced) {
-      setShellTransition('idle');
-      return;
-    }
-    let raf2 = 0;
-    const raf1 = window.requestAnimationFrame(() => {
-      raf2 = window.requestAnimationFrame(() => {
-        setShellTransition((current) => current === 'entering' ? 'idle' : current);
-      });
-    });
     return () => {
-      window.cancelAnimationFrame(raf1);
-      window.cancelAnimationFrame(raf2);
       if (exitTimerRef.current !== null) {
         window.clearTimeout(exitTimerRef.current);
       }
@@ -458,7 +441,7 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
     setShellTransition('exiting');
     exitTimerRef.current = window.setTimeout(() => {
       onExitHome();
-    }, 420);
+    }, 210);
   }, [game.id, getActiveStateCarrier, onExitHome]);
 
   const handleCanvasPointerDown = (e: PointerEvent<HTMLCanvasElement>): void => {
@@ -909,14 +892,13 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
     }
   };
 
-  const isCollapsed = shellTransition !== 'idle';
   const isExiting = shellTransition === 'exiting';
 
   const renderExitVeil = () => (
     <div
       aria-hidden="true"
-      className={`pointer-events-none absolute inset-0 bg-[#F4F7FB] transition-opacity duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
-        isExiting ? 'opacity-95 delay-[200ms]' : 'opacity-0'
+      className={`pointer-events-none absolute inset-0 bg-[#F4F7FB] transition-opacity duration-[180ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+        isExiting ? 'opacity-95' : 'opacity-0'
       }`}
     />
   );
@@ -927,7 +909,7 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
       return (
         <div
           ref={shellRef}
-          className="amc-ceramic-shell w-full h-full rounded-[29px] border border-[#CBD5E1] relative flex flex-col items-center justify-between py-5 px-4 overflow-hidden"
+          className="amc-view-enter amc-ceramic-shell w-full h-full rounded-[29px] border border-[#CBD5E1] relative flex flex-col items-center justify-between py-5 px-4 overflow-hidden"
           data-console-model={model}
           data-orientation="portrait"
           data-shell-transition={shellTransition}
@@ -937,16 +919,16 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
             aria-hidden="true"
           />
           <div
-            className={`absolute top-5 left-1/2 -translate-x-1/2 z-30 transition-[translate,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-              isCollapsed ? '-translate-y-6 opacity-0 pointer-events-none' : 'translate-y-0 opacity-100'
+            className={`amc-hud-enter absolute top-5 left-1/2 -translate-x-1/2 z-30 transition-[transform,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+              isExiting ? '-translate-y-4 opacity-0 pointer-events-none' : 'translate-y-0 opacity-100'
             }`}
           >
             {settingsElement('down', 'light-canvas', false)}
           </div>
 
           <div
-            className={`amc-module-primary w-full flex-1 min-h-0 flex items-center justify-center relative ${
-              isExiting ? 'scale-[1.05]' : isCollapsed ? 'scale-[0.94] opacity-0' : 'scale-100 opacity-100'
+            className={`amc-module-primary amc-screen-enter w-full flex-1 min-h-0 flex items-center justify-center relative ${
+              isExiting ? 'scale-[1.03] opacity-0' : 'scale-100 opacity-100'
             }`}
           >
             {TouchComponent ? (
@@ -984,8 +966,8 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
           </div>
 
           <div
-            className={`amc-module-slot h-14 py-1 shrink-0 flex items-center justify-center ${
-              isCollapsed ? 'translate-y-4 opacity-0 pointer-events-none' : 'translate-y-0 opacity-100'
+            className={`amc-module-slot amc-deck-enter h-14 py-1 shrink-0 flex items-center justify-center ${
+              isExiting ? 'translate-y-3 opacity-0 pointer-events-none' : 'translate-y-0 opacity-100'
             }`}
           >
             {renderHomeButton('w-11 h-11')}
@@ -998,15 +980,15 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
       return (
         <div
           ref={shellRef}
-          className="amc-ceramic-shell w-full h-full rounded-[29px] border border-[#CBD5E1] p-[7px] flex flex-col overflow-hidden gap-2"
+          className="amc-view-enter amc-ceramic-shell w-full h-full rounded-[29px] border border-[#CBD5E1] p-[7px] flex flex-col overflow-hidden gap-2"
           data-console-model={model}
           data-orientation="portrait"
           data-shell-transition={shellTransition}
         >
           <div
             style={{ height: `${hudHeightPercent}%` }}
-            className={`amc-module-slot min-h-[34px] border-[2px] amc-screen-well rounded-full shrink-0 border-[#CBD5E1] bg-white overflow-hidden ${
-              isCollapsed
+            className={`amc-module-slot amc-hud-enter min-h-[34px] border-[2px] amc-screen-well rounded-full shrink-0 border-[#CBD5E1] bg-white overflow-hidden ${
+              isExiting
                 ? 'opacity-0 -translate-y-2 pointer-events-none'
                 : 'opacity-100 translate-y-0'
             }`}
@@ -1021,7 +1003,7 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
 
           {renderSeamHandle('hud')}
 
-          <div className="amc-module-primary amc-screen-well flex-1 min-h-[120px] rounded-[22px] border-[2.5px] border-[#CBD5E1] bg-white overflow-hidden relative">
+          <div className="amc-module-primary amc-screen-enter amc-screen-well flex-1 min-h-[120px] rounded-[22px] border-[2.5px] border-[#CBD5E1] bg-white overflow-hidden relative">
             <canvas
               ref={mainCanvasRef}
               onPointerDown={handleCanvasPointerDown}
@@ -1039,8 +1021,8 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
             data-testid="amc-control-deck"
             onPointerDown={handleDeckBackgroundPointerDown}
             style={{ height: `${deckHeightPercent}%` }}
-            className={`amc-module-slot amc-control-deck min-h-[168px] py-2.5 border shrink-0 rounded-[23px] relative flex flex-col justify-between gap-1.5 px-3.5 overflow-hidden ${deckEditBorderClass} ${
-              isCollapsed ? 'opacity-0 translate-y-3 pointer-events-none' : 'opacity-100 translate-y-0'
+            className={`amc-module-slot amc-deck-enter amc-control-deck min-h-[168px] py-2.5 border shrink-0 rounded-[23px] relative flex flex-col justify-between gap-1.5 px-3.5 overflow-hidden ${deckEditBorderClass} ${
+              isExiting ? 'opacity-0 translate-y-3 pointer-events-none' : 'opacity-100 translate-y-0'
             }`}
           >
             <div className="h-10 shrink-0 flex items-center justify-between z-20">
@@ -1126,15 +1108,15 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
       return (
         <div
           ref={shellRef}
-          className="amc-ceramic-shell w-full h-full rounded-[29px] border border-[#CBD5E1] p-[7px] flex flex-col overflow-hidden gap-2"
+          className="amc-view-enter amc-ceramic-shell w-full h-full rounded-[29px] border border-[#CBD5E1] p-[7px] flex flex-col overflow-hidden gap-2"
           data-console-model={model}
           data-orientation="portrait"
           data-shell-transition={shellTransition}
         >
           <div
             style={{ height: `${hudHeightPercent}%` }}
-            className={`amc-module-slot min-h-[34px] border-[2px] amc-screen-well ${topRadiusClass} shrink-0 border-[#CBD5E1] bg-white overflow-hidden ${
-              isCollapsed
+            className={`amc-module-slot amc-hud-enter min-h-[34px] border-[2px] amc-screen-well ${topRadiusClass} shrink-0 border-[#CBD5E1] bg-white overflow-hidden ${
+              isExiting
                 ? 'opacity-0 -translate-y-2 pointer-events-none'
                 : 'opacity-100 translate-y-0'
             }`}
@@ -1149,7 +1131,7 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
 
           {renderSeamHandle('hud')}
 
-          <div className="amc-module-primary amc-screen-well flex-1 min-h-[120px] rounded-[22px] border-[2.5px] border-[#CBD5E1] bg-white overflow-hidden relative">
+          <div className="amc-module-primary amc-screen-enter amc-screen-well flex-1 min-h-[120px] rounded-[22px] border-[2.5px] border-[#CBD5E1] bg-white overflow-hidden relative">
             <canvas
               ref={mainCanvasRef}
               onPointerDown={handleCanvasPointerDown}
@@ -1167,10 +1149,10 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
             data-testid="amc-control-deck"
             onPointerDown={handleDeckBackgroundPointerDown}
             style={{ height: `${deckHeightPercent}%` }}
-            className={`amc-module-slot amc-control-deck ${
+            className={`amc-module-slot amc-deck-enter amc-control-deck ${
               isSlim ? 'min-h-[156px]' : 'min-h-[180px]'
             } py-2.5 border shrink-0 rounded-[23px] relative flex flex-col justify-between gap-1 px-3.5 overflow-hidden ${deckEditBorderClass} ${
-              isCollapsed ? 'opacity-0 translate-y-3 pointer-events-none' : 'opacity-100 translate-y-0'
+              isExiting ? 'opacity-0 translate-y-3 pointer-events-none' : 'opacity-100 translate-y-0'
             }`}
           >
             <div className="h-10 shrink-0 flex items-center justify-end z-20">
@@ -1228,13 +1210,13 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
       return (
         <div
           ref={shellRef}
-          className="amc-ceramic-shell w-full h-full rounded-[29px] border border-[#CBD5E1] p-[7px] flex flex-col overflow-hidden gap-2.5"
+          className="amc-view-enter amc-ceramic-shell w-full h-full rounded-[29px] border border-[#CBD5E1] p-[7px] flex flex-col overflow-hidden gap-2.5"
           data-console-model={model}
           data-orientation="portrait"
           data-shell-transition={shellTransition}
         >
           <div className="amc-control-deck flex-1 min-h-[160px] rounded-[23px] border border-[#CBD5E1]/90 p-[5px] flex flex-col overflow-hidden">
-            <div className="amc-module-primary amc-screen-well flex-1 min-h-0 rounded-[19px] border border-[#CBD5E1] bg-white overflow-hidden relative">
+            <div className="amc-module-primary amc-screen-enter amc-screen-well flex-1 min-h-0 rounded-[19px] border border-[#CBD5E1] bg-white overflow-hidden relative">
               <canvas
                 ref={mainCanvasRef}
                 onPointerDown={handleCanvasPointerDown}
@@ -1245,8 +1227,8 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
               {renderExitVeil()}
             </div>
             <div
-              className={`amc-module-slot h-[52px] shrink-0 px-2 flex items-center justify-end gap-2.5 z-20 overflow-hidden ${
-                isCollapsed ? 'opacity-0 translate-y-2 pointer-events-none' : 'opacity-100 translate-y-0'
+              className={`amc-module-slot amc-deck-enter h-[52px] shrink-0 px-2 flex items-center justify-end gap-2.5 z-20 overflow-hidden ${
+                isExiting ? 'opacity-0 translate-y-2 pointer-events-none' : 'opacity-100 translate-y-0'
               }`}
             >
               {settingsElement('left', 'dark-deck', false)}
@@ -1261,10 +1243,10 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
             data-testid="amc-control-deck"
             onPointerDown={handleDeckBackgroundPointerDown}
             style={{ height: `${deckHeightPercent}%` }}
-            className={`amc-module-slot amc-control-deck min-h-[146px] border shrink-0 rounded-[23px] relative flex items-center justify-between px-4 overflow-hidden ${deckEditBorderClass} ${
+            className={`amc-module-slot amc-deck-enter amc-control-deck min-h-[146px] border shrink-0 rounded-[23px] relative flex items-center justify-between px-4 overflow-hidden ${deckEditBorderClass} ${
               activeLayout.mirrored ? 'flex-row-reverse' : 'flex-row'
             } ${
-              isCollapsed ? 'opacity-0 translate-y-3 pointer-events-none' : 'opacity-100 translate-y-0'
+              isExiting ? 'opacity-0 translate-y-3 pointer-events-none' : 'opacity-100 translate-y-0'
             }`}
           >
             {renderEditableCluster(
@@ -1292,13 +1274,13 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
     const renderModules = ({ screen, controls, status, details, compactControls }: AmcDeckModules) => (
       <div
         ref={shellRef}
-        className="amc-ceramic-shell w-full h-full rounded-[29px] border border-[#CBD5E1] p-[7px] flex flex-col overflow-hidden gap-2.5"
+        className="amc-view-enter amc-ceramic-shell w-full h-full rounded-[29px] border border-[#CBD5E1] p-[7px] flex flex-col overflow-hidden gap-2.5"
         data-console-model={model}
         data-orientation="portrait"
         data-shell-transition={shellTransition}
       >
         {status}
-        <div className="amc-module-primary amc-screen-well flex-1 min-h-[140px] rounded-[22px] border-[2.5px] border-[#CBD5E1] bg-white overflow-hidden relative">
+        <div className="amc-module-primary amc-screen-enter amc-screen-well flex-1 min-h-[140px] rounded-[22px] border-[2.5px] border-[#CBD5E1] bg-white overflow-hidden relative">
           {screen}
           {renderExitVeil()}
         </div>
@@ -1311,8 +1293,8 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
           data-compact={compactControls && !editMode ? 'true' : undefined}
           onPointerDown={handleDeckBackgroundPointerDown}
           style={{ height: DeckView ? `calc(${deckHeightPercent}% - 50px)` : `${deckHeightPercent}%` }}
-          className={`amc-module-slot amc-control-deck min-h-[164px] py-2.5 border shrink-0 rounded-[23px] relative flex flex-col justify-between gap-1.5 px-4 overflow-hidden ${deckEditBorderClass} ${
-            isCollapsed ? 'opacity-0 translate-y-3 pointer-events-none' : 'opacity-100 translate-y-0'
+          className={`amc-module-slot amc-deck-enter amc-control-deck min-h-[164px] py-2.5 border shrink-0 rounded-[23px] relative flex flex-col justify-between gap-1.5 px-4 overflow-hidden ${deckEditBorderClass} ${
+            isExiting ? 'opacity-0 translate-y-3 pointer-events-none' : 'opacity-100 translate-y-0'
           }`}
         >
           <div className="flex-1 min-h-0 w-full flex items-center justify-center">
@@ -1322,7 +1304,7 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
           </div>
           {!DeckView && <div className="h-10 shrink-0 flex items-center justify-between z-20">{navigation}</div>}
         </div>
-        {DeckView && <nav className="amc-module-slot amc-system-nav" aria-label="Navigasi konsol">{navigation}</nav>}
+        {DeckView && <nav className="amc-module-slot amc-deck-enter amc-system-nav" aria-label="Navigasi konsol">{navigation}</nav>}
       </div>
     );
     if (DeckView) {

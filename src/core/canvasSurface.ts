@@ -4,8 +4,9 @@ export function observeCanvas(canvas: HTMLCanvasElement | null) {
   const ctx = canvas?.getContext('2d');
   if (!canvas || !ctx) return null;
 
-  let width = 0;
-  let height = 0;
+  const initialRect = canvas.getBoundingClientRect();
+  let width = initialRect.width;
+  let height = initialRect.height;
   let sizeChanged = true;
   let lastDpr = 0;
   const observer = new ResizeObserver(([entry]) => {

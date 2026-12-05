@@ -166,21 +166,61 @@
   opacity: 1;
 }
 
-.amc-module-slot,
-.amc-module-primary {
-  transition:
-    translate 380ms cubic-bezier(0.22, 1, 0.36, 1),
-    scale 380ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 280ms cubic-bezier(0.22, 1, 0.36, 1);
+@keyframes amcScreenEnter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
 }
 
-[data-shell-transition="entering"] .amc-screen-well.amc-module-primary {
-  scale: 0.96;
-  opacity: 0;
+@keyframes amcHudEnter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -8px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes amcDeckEnter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.amc-module-slot,
+.amc-module-primary {
+  will-change: transform, opacity;
+  transition:
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.amc-screen-enter {
+  animation: amcScreenEnter 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.amc-hud-enter {
+  animation: amcHudEnter 240ms cubic-bezier(0.22, 1, 0.36, 1) 25ms both;
+}
+
+.amc-deck-enter {
+  animation: amcDeckEnter 280ms cubic-bezier(0.22, 1, 0.36, 1) 35ms both;
 }
 
 [data-shell-transition="exiting"] .amc-screen-well.amc-module-primary {
-  scale: 0.98;
+  transform: scale(0.985);
 }
 
 .amc-console-bezel {
@@ -362,6 +402,9 @@
   .amc-bar-rise-in,
   .amc-drawer-reveal,
   .amc-nudge,
+  .amc-screen-enter,
+  .amc-hud-enter,
+  .amc-deck-enter,
   .amc-ludo-dice-tumble,
   .amc-ludo-dice-land,
   .amc-ludo-selectable,
