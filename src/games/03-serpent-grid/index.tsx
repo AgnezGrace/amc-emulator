@@ -1,7 +1,9 @@
+import { fields, integer, finite, list, oneOf } from '../../core/saveFields';
 import type { FC } from 'react';
 import { amcAudio } from '../../core/audioSynth';
 import type { AmcGameDefinition, AmcGameEngine, AmcInputState } from '../../types/amc';
 import {
+  GRID_COLS, GRID_ROWS,
   createSerpentWorld,
   deserializeSerpentWorld,
   serializeSerpentWorld,
@@ -102,6 +104,17 @@ function createSerpentEngine(saved?: Record<string, unknown>): AmcGameEngine {
   };
 }
 
+const cell = fields({ x: integer(0, GRID_COLS - 1), y: integer(0, GRID_ROWS - 1) });
+const direction = fields({ x: integer(-1, 1), y: integer(-1, 1) });
+const wildSerpent = fields({
+  species: oneOf('ashen', 'amethyst', 'obsidian'), segments: list(cell, GRID_COLS * GRID_ROWS, 3), dir: direction,
+  age: finite, lifetime: finite, stepClock: finite, memory: v => v === null || cell(v),
+  memoryTicks: integer(0, 7), history: list(cell, 8), mode: oneOf('hunt', 'forage', 'evade', 'leave'),
+});
+const wildlife = fields({
+  version: oneOf(1), rng: integer(-2147483648, 2147483647), spawnIn: finite, active: v => v === null || wildSerpent(v),
+});
+
 const serpentGridGame: AmcGameDefinition = {
   id: 'serpent-grid',
   title: 'Serpent Grid',
@@ -109,6 +122,12 @@ const serpentGridGame: AmcGameDefinition = {
   consoleModel: 'dpad-action',
   actionIcon: 'bolt',
   actionLabel: 'Lunge Strike',
+  acceptsSave: fields({ segments: list(cell, GRID_COLS * GRID_ROWS, 2) }, {
+    gridCols: oneOf(GRID_COLS), gridRows: oneOf(GRID_ROWS), score: integer(), highScore: integer(),
+    eatenCount: integer(), elapsedTime: finite, dir: direction,
+    rocks: list(fields({ x: integer(0, GRID_COLS - 1), y: integer(0, GRID_ROWS - 1) }, { seed: finite }), 32),
+    wildlife,
+  }),
   playerModes: [1],
   Icon: SerpentIcon,
   createEngine: ({ savedState }) => createSerpentEngine(savedState),

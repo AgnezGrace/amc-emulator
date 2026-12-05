@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  computeIntegritySignature,
+  computeIntegrityChecksum,
   serializeAmcMemoryCard,
   serializeAmcSave,
   validateAmcMemoryCard,
@@ -71,7 +71,7 @@ test('prototype pollution and script payloads trigger UNSAFE_CONTENT', () => {
     timestamp: 1764738000000,
     payload: { note: '<script>alert(1)</script>' },
     layout: createDefaultLayout(),
-    checksum: computeIntegritySignature('x'),
+    checksum: computeIntegrityChecksum('x'),
   });
   const result = validateAmcSaveFile(malicious, 'bad.amc', 'serpent-grid');
   assert.equal(result.ok, false);
@@ -148,4 +148,43 @@ test('tampered global memory card fails checksum and legacy v1 migrates cleanly'
     assert.equal(migrated.envelope.games['pulse-hop']?.best, 19);
     assert.ok(migrated.envelope.layouts['single-button']);
   }
+});
+
+test('opens V1 and V2 fixtures written before the storage migration', () => {
+  const payload = { best: 19, score: 7 };
+  const layout = createDefaultLayout();
+  const single = { magic: 'AMC_SAVE_V1', version: 1, gameId: 'pulse-hop', consoleModel: 'single-button',
+    playerCount: 1, timestamp: 17, payload, layout, checksum: 'c9d2c970de7855d01d5b2f2193844cd5' };
+  const multi = { magic: 'AMC_MEMORY_V2', version: 2, timestamp: 17, games: { 'pulse-hop': payload },
+    layouts: {}, checksum: 'e9e8fa17cbf54666637d9ed69e126ebe' };
+  for (const card of [single, multi]) {
+    const parsed = validateAmcMemoryCard(JSON.stringify(card), 'old.AMC');
+    assert.ok(parsed.ok);
+    assert.deepEqual(parsed.envelope.games['pulse-hop'], payload);
+  }
+});
+
+test('checks UTF-8 bytes, nesting, node count and finite numbers before processing a card', () => {
+  const raw = serializeAmcMemoryCard({ games: { example: { note: 'sample' } }, layouts: {} });
+  for (const [field, reason] of [
+    ['"' + '界'.repeat(180000) + '"', 'PAYLOAD_TOO_LARGE'],
+    ['['.repeat(50) + '0' + ']'.repeat(50), 'PAYLOAD_TOO_LARGE'],
+    [JSON.stringify(Array(66000).fill(0)), 'PAYLOAD_TOO_LARGE'],
+    ['1e400', 'MALFORMED_STRUCTURE'], ['9007199254740992', 'MALFORMED_STRUCTURE'],
+    ['{"\\u005f_proto__":0}', 'UNSAFE_CONTENT'],
+  ]) {
+    assert.deepEqual(validateAmcMemoryCard(raw.replace('"sample"', field), 'bad.amc'), { ok: false, reason });
+  }
+  assert.throws(() => serializeAmcMemoryCard({ games: { example: { value: NaN } }, layouts: {} }));
+});
+
+test('rejects unsupported versions, extra envelope fields and modified layout before clamping', () => {
+  const raw = serializeAmcMemoryCard({ games: {}, layouts: { 'single-button': createDefaultLayout() } });
+  const card = JSON.parse(raw);
+  for (const changed of [{ ...card, version: 3 }, { ...card, magic: 'AMC_MEMORY_V3' }]) {
+    assert.deepEqual(validateAmcMemoryCard(JSON.stringify(changed), 'bad.amc'), { ok: false, reason: 'UNSUPPORTED_VERSION' });
+  }
+  assert.equal(validateAmcMemoryCard(JSON.stringify({ ...card, spare: 3 }), 'bad.amc').ok, false);
+  card.layouts['single-button'].mirrored = 0;
+  assert.equal(validateAmcMemoryCard(JSON.stringify(card), 'bad.amc').ok, false);
 });

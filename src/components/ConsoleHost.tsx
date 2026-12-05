@@ -20,6 +20,7 @@ import {
   type ConsoleModelId,
   type ControlLayoutConfig,
   type EditableClusterKey,
+  type SecurityRejectionReason,
 } from '../types/amc';
 import {
   adjustClusterScale,
@@ -32,15 +33,14 @@ import {
   getDefaultDeckHeightPercent,
   getDefaultHudHeightPercent,
   getEffectiveClusterScale,
-  loadAutoSave,
-  loadSavedLayout,
-  persistAutoSave,
-  persistLayout,
   setClusterScale,
   setDeckHeightPercent,
   setHudHeightPercent,
   type DeckRectBounds,
 } from '../core/layoutEngine';
+import { gameSlot, layoutSlot, readCheckpoint, saveCheckpoint, type Checkpoint } from '../core/memoryStore';
+import { memoryFailure } from '../core/saveSecurity';
+import { SecurityAlertModal } from './SecurityAlertModal';
 import { observeCanvas } from '../core/canvasSurface';
 import { amcAudio } from '../core/audioSynth';
 import { DpadControl } from './controls/DpadControl';
@@ -113,12 +113,53 @@ function toRectBounds(rect: DOMRect): DeckRectBounds {
   };
 }
 
-export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHome }) => {
+type LoadedMemory = { game: Checkpoint; layout: Checkpoint; temporary?: boolean };
+
+export const ConsoleHost: FC<ConsoleHostProps> = props => {
+  const [loaded, setLoaded] = useState<LoadedMemory>();
+  const [error, setError] = useState<SecurityRejectionReason | null>(null);
+  useEffect(() => {
+    let active = true;
+    Promise.all([readCheckpoint(gameSlot(props.game)), readCheckpoint(layoutSlot(props.game.consoleModel))])
+      .then(([game, layout]) => {
+        if (!active) return;
+        const data = game.payload;
+        if (data && props.game.savedPlayerCount && props.game.savedPlayerCount(data) !== props.playerCount &&
+            !window.confirm('Start a different player mode and replace the saved match?')) {
+          props.onExitHome();
+          return;
+        }
+        setLoaded({ game, layout });
+      }).catch(e => {
+        if (!active) return;
+        const reason = memoryFailure(e);
+        if (reason === 'STORAGE_FAILURE' && window.confirm('Storage is unavailable. Play this session without saving?')) {
+          const empty = { revision: null, recovered: false };
+          setLoaded({ game: empty, layout: empty, temporary: true });
+        } else {
+          setError(reason);
+        }
+      });
+    return () => { active = false; };
+  }, [props.game, props.playerCount, props.onExitHome]);
+  if (error) return <SecurityAlertModal reason={error} onDismiss={props.onExitHome} />;
+  return loaded ? <PlayingConsole {...props} loaded={loaded} /> : null;
+};
+
+const PlayingConsole: FC<ConsoleHostProps & { loaded: LoadedMemory }> =
+({ game, playerCount, onExitHome, loaded }) => {
   const mainCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const hudCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<AmcGameEngine | null>(null);
   const viewBridgeRef = useRef<AmcTouchBridge | null>(null);
-  const [initialSavedState] = useState(() => loadAutoSave(game.id));
+  const initialSavedState = loaded.game.payload;
+  const gameRevision = useRef(loaded.game.revision);
+  const layoutRevision = useRef(loaded.layout.revision);
+  const [saveError, setSaveError] = useState<SecurityRejectionReason | null>(
+    loaded.game.recovered || loaded.layout.recovered ? 'RECOVERED' : null
+  );
+  const writesPending = useRef(0);
+  const pendingSave = useRef<Promise<boolean>>(Promise.resolve(true));
 
   const heldRef = useRef<Record<AmcButtonId, boolean>>(createEmptyButtonRecord());
   const queuedJustPressedRef = useRef<Record<AmcButtonId, boolean>>(createEmptyButtonRecord());
@@ -132,7 +173,7 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
   const [editMode, setEditMode] = useState(false);
   const [touchSettingsOpen, setTouchSettingsOpen] = useState(false);
   const [savedLayout, setSavedLayout] = useState<ControlLayoutConfig>(() =>
-    loadSavedLayout(game.consoleModel)
+    (loaded.layout.payload as ControlLayoutConfig | undefined) ?? createDefaultLayout()
   );
   const [draftLayout, setDraftLayout] = useState(savedLayout);
   const [selectedCluster, setSelectedCluster] = useState<EditableClusterKey | null>(null);
@@ -190,6 +231,29 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
   const getActiveStateCarrier = useCallback((): AmcTouchBridge | null => (
     hasGameView ? viewBridgeRef.current : engineRef.current
   ), [hasGameView]);
+
+  const flushGame = useCallback((): Promise<boolean> => {
+    const carrier = getActiveStateCarrier();
+    if (!carrier || loaded.temporary) return pendingSave.current;
+    // Capture mutable engine arrays before queued work can run.
+    let payload: Record<string, unknown>;
+    try { payload = structuredClone(carrier.serialize()); }
+    catch (error) { setSaveError(memoryFailure(error)); return Promise.resolve(false); }
+    writesPending.current++;
+    const write = pendingSave.current.then(async () => {
+      try {
+        gameRevision.current = await saveCheckpoint(gameSlot(game), payload, gameRevision.current);
+        return true;
+      } catch (error) {
+        setSaveError(memoryFailure(error));
+        return false;
+      } finally {
+        writesPending.current--;
+      }
+    });
+    pendingSave.current = write;
+    return write;
+  }, [game, getActiveStateCarrier, loaded.temporary]);
 
   const computeLiveCollisions = useCallback((): string[] => {
     const deckEl = controlDeckRef.current;
@@ -258,21 +322,18 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
     setCollidingClusters([]);
 
     const autoSaveInterval = window.setInterval(() => {
-      const carrier = getActiveStateCarrier();
-      if (carrier) {
-        persistAutoSave(game.id, carrier.serialize());
-      }
+      if (!writesPending.current) void flushGame();
     }, 3000);
-
+    const saveWhenHidden = () => { if (document.visibilityState === 'hidden') void flushGame(); };
+    document.addEventListener('visibilitychange', saveWhenHidden);
+    window.addEventListener('pagehide', flushGame);
     return () => {
       window.clearInterval(autoSaveInterval);
-      const carrier = getActiveStateCarrier();
-      if (carrier) {
-        persistAutoSave(game.id, carrier.serialize());
-      }
+      document.removeEventListener('visibilitychange', saveWhenHidden);
+      window.removeEventListener('pagehide', flushGame);
       engineRef.current = null;
     };
-  }, [game, getActiveStateCarrier, hasGameView, initialSavedState, playerCount]);
+  }, [game, flushGame, hasGameView, initialSavedState, playerCount]);
 
   const enterEditMode = useCallback((): void => {
     setDraftLayout(savedLayoutRef.current);
@@ -287,21 +348,28 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
     setEditMode(false);
   }, []);
 
-  const confirmEditMode = useCallback((): void => {
+  const confirmEditMode = useCallback(async (): Promise<void> => {
     const liveCollisions = syncCollisionState();
     if (liveCollisions.length > 0) {
       amcAudio.alert();
       return;
     }
     const committed = clampLayout(draftLayoutRef.current);
+    try {
+      if (!loaded.temporary) {
+        layoutRevision.current = await saveCheckpoint(layoutSlot(game.consoleModel), committed, layoutRevision.current);
+      }
+    } catch (error) {
+      setSaveError(memoryFailure(error));
+      return;
+    }
     setSavedLayout(committed);
     setDraftLayout(committed);
-    persistLayout(game.consoleModel, committed);
     setSelectedCluster(null);
     setCollidingClusters([]);
     setEditMode(false);
     amcAudio.select();
-  }, [game.consoleModel, syncCollisionState]);
+  }, [game.consoleModel, loaded.temporary, syncCollisionState]);
 
   const setButtonState = useCallback((button: AmcButtonId, isDown: boolean): void => {
     if (editModeRef.current) {
@@ -422,12 +490,13 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
     []
   );
 
-  const handleExit = useCallback((): void => {
+  const handleExit = useCallback(async (): Promise<void> => {
     if (shellTransitionRef.current === 'exiting') return;
     amcAudio.click();
-    const carrier = getActiveStateCarrier();
-    if (carrier) {
-      persistAutoSave(game.id, carrier.serialize());
+    shellTransitionRef.current = 'exiting';
+    if (!await flushGame() && !window.confirm('Progress could not be saved. Leave this game anyway?')) {
+      shellTransitionRef.current = 'idle';
+      return;
     }
     setEditMode(false);
     setTouchSettingsOpen(false);
@@ -442,7 +511,7 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
     exitTimerRef.current = window.setTimeout(() => {
       onExitHome();
     }, 210);
-  }, [game.id, getActiveStateCarrier, onExitHome]);
+  }, [flushGame, onExitHome]);
 
   const handleCanvasPointerDown = (e: PointerEvent<HTMLCanvasElement>): void => {
     const engine = engineRef.current;
@@ -1457,6 +1526,7 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
       className="w-full h-full relative select-none"
     >
       {renderPortraitShell()}
+      {saveError && <SecurityAlertModal reason={saveError} onDismiss={() => setSaveError(null)} />}
     </div>
   );
 };

@@ -1,3 +1,4 @@
+import { fields, integer } from '../../core/saveFields';
 import type { FC } from 'react';
 import type { AmcGameDefinition, AmcGameEngine, AmcInputState } from '../../types/amc';
 import { amcAudio } from '../../core/audioSynth';
@@ -112,6 +113,7 @@ const twinPaddleGame: AmcGameDefinition = {
   title: 'Twin Paddle',
   order: 6,
   consoleModel: 'dual-button',
+  acceptsSave: fields({ score: integer() }, { level: integer(1), highScore: integer(), lives: integer() }),
   playerModes: [1],
   Icon: TwinPaddleIcon,
   createEngine: ({ savedState }) => createTwinPaddleEngine(savedState),

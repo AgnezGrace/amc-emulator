@@ -1,3 +1,4 @@
+import { fields, integer, finite, list, oneOf } from '../../core/saveFields';
 import type { FC } from 'react';
 import { amcAudio } from '../../core/audioSynth';
 import {
@@ -234,6 +235,11 @@ const catBurglarGame: AmcGameDefinition = {
   title: 'Cat Burglar',
   order: 2,
   consoleModel: 'classic-slim',
+  acceptsSave: fields({ night: integer(1), score: integer() }, {
+    bestScore: integer(), lives: integer(), bankedCount: integer(), noise: finite, catX: finite, catY: finite,
+    foods: list(fields({ id: v => typeof v === 'string', status: oneOf('placed', 'carried', 'banked') }), 256),
+    breakables: list(fields({ id: v => typeof v === 'string', state: oneOf('resting', 'wobbling', 'falling', 'shattered') }, { x: finite }), 256),
+  }),
   playerModes: [1],
   Icon: CatBurglarIcon,
   createEngine: ({ savedState }) => createEngine(savedState),

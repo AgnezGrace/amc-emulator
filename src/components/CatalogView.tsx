@@ -1,14 +1,13 @@
 import { useCallback, useRef, useState, type ChangeEvent, type FC } from 'react';
 import {
-  ALL_CONSOLE_MODELS,
   type AmcGameDefinition,
   type SecurityRejectionReason,
 } from '../types/amc';
 import { EmptyCartridgeIcon, ExportSaveIcon, ImportSaveIcon } from './icons/AmcIcons';
 import { SecurityAlertModal } from './SecurityAlertModal';
 import { amcAudio } from '../core/audioSynth';
-import { exportAllLocalMemory, restoreAllLocalMemory } from '../core/layoutEngine';
-import { serializeAmcMemoryCard, validateAmcMemoryCard } from '../core/saveSecurity';
+import { exportMemory, importMemory } from '../core/memoryStore';
+import { MAX_SAVE_BYTES, MemoryError, memoryFailure } from '../core/saveSecurity';
 
 type CatalogViewProps = {
   games: readonly AmcGameDefinition[];
@@ -28,6 +27,7 @@ const COOL_CARTRIDGE_ACCENTS: readonly string[] = [
 ];
 
 export const CatalogView: FC<CatalogViewProps> = ({ games, onSelectGame }) => {
+  const memoryBusy = useRef(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [nudgedSlot, setNudgedSlot] = useState<number | null>(null);
   const [securityError, setSecurityError] = useState<SecurityRejectionReason | null>(null);
@@ -38,6 +38,7 @@ export const CatalogView: FC<CatalogViewProps> = ({ games, onSelectGame }) => {
 
   const handleLaunchGame = useCallback(
     (game: AmcGameDefinition): void => {
+      if (memoryBusy.current) return;
       amcAudio.select();
       amcAudio.haptic(10);
       onSelectGame(game);
@@ -54,25 +55,30 @@ export const CatalogView: FC<CatalogViewProps> = ({ games, onSelectGame }) => {
     }, 240);
   };
 
-  const handleExportMemory = useCallback((): void => {
-    amcAudio.select();
-    amcAudio.haptic(8);
-    const snapshot = exportAllLocalMemory(
-      games.map((g) => g.id),
-      ALL_CONSOLE_MODELS
-    );
-    const content = serializeAmcMemoryCard(snapshot);
-    const blob = new Blob([content], { type: 'application/octet-stream' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'AMC_SAVE.amc';
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    window.setTimeout(() => URL.revokeObjectURL(url), 500);
-    setMemoryFeedback('exported');
-    window.setTimeout(() => setMemoryFeedback(null), 1400);
+  const handleExportMemory = useCallback(async (): Promise<void> => {
+    if (memoryBusy.current) return;
+    memoryBusy.current = true;
+    try {
+      amcAudio.select();
+      amcAudio.haptic(8);
+      const content = await exportMemory(games);
+      const blob = new Blob([content], { type: 'application/octet-stream' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'AMC_SAVE.amc';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 500);
+      setMemoryFeedback('exported');
+      window.setTimeout(() => setMemoryFeedback(null), 1400);
+    } catch (error) {
+      amcAudio.alert();
+      setSecurityError(memoryFailure(error));
+    } finally {
+      memoryBusy.current = false;
+    }
   }, [games]);
 
   const handleTriggerImport = useCallback((): void => {
@@ -86,24 +92,29 @@ export const CatalogView: FC<CatalogViewProps> = ({ games, onSelectGame }) => {
 
   const handleImportFile = useCallback(async (e: ChangeEvent<HTMLInputElement>): Promise<void> => {
     const file = e.target.files?.[0];
-    if (!file) return;
+    if (!file || memoryBusy.current) return;
+    memoryBusy.current = true;
+    setMemoryFeedback(null);
     try {
-      const text = await file.text();
-      const result = validateAmcMemoryCard(text, file.name);
-      if (!result.ok) {
-        amcAudio.alert();
-        setSecurityError(result.reason);
-        return;
-      }
-      restoreAllLocalMemory(result.envelope.games, result.envelope.layouts);
+      if (!file.name.toLowerCase().endsWith('.amc')) throw new MemoryError('INVALID_EXTENSION');
+      if (file.size > MAX_SAVE_BYTES) throw new MemoryError('PAYLOAD_TOO_LARGE');
+      const bytes = await file.arrayBuffer();
+      let text: string;
+      try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
+      catch { throw new MemoryError('MALFORMED_STRUCTURE'); }
+      const committed = await importMemory(text, file.name, games,
+        () => window.confirm('Replace the saved progress or layouts included on this card?'));
+      if (!committed) return;
       amcAudio.score();
       setMemoryFeedback('imported');
       window.setTimeout(() => setMemoryFeedback(null), 1400);
-    } catch {
+    } catch (error) {
       amcAudio.alert();
-      setSecurityError('MALFORMED_STRUCTURE');
+      setSecurityError(memoryFailure(error));
+    } finally {
+      memoryBusy.current = false;
     }
-  }, []);
+  }, [games]);
 
   return (
     <main
