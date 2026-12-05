@@ -1,3 +1,5 @@
+import { MemoryError } from '../../core/saveSecurity';
+
 export const GOODS = [
   { name: 'Susu', price: 350 },
   { name: 'Roti', price: 400 },
@@ -305,6 +307,11 @@ export function restoreShift(raw?: Record<string, unknown>): TillState | null {
     cardInput,
     feedback: '',
   };
+}
+
+export function acceptsCashierSave(payload: Record<string, unknown>): boolean {
+  if ('version' in payload && payload.version !== 3) throw new MemoryError('UNSUPPORTED_VERSION');
+  return restoreShift(payload) !== null;
 }
 
 export function elapse(state: TillState, ms: number): TillState {

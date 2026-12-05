@@ -1,3 +1,4 @@
+import { bool, fields, finite, integer, oneOf } from '../../core/saveFields';
 import { Chess, type Color, type Move, type PieceSymbol, type Square } from 'chess.js';
 
 export type BotTier = 1 | 2 | 3;
@@ -531,7 +532,7 @@ export function restoreChessFromPayload(
       return null;
     }
   }
-  if (!loaded && pgn === '' && fen === '') {
+  if (!loaded) {
     return null;
   }
 
@@ -584,4 +585,26 @@ export function restoreChessFromPayload(
       outcome,
     },
   };
+}
+
+
+const chessFields = fields({}, {
+  pgn: v => typeof v === 'string', fen: v => typeof v === 'string',
+  playerCount: integer(1, 2), playerColor: oneOf('w', 'b'), botTier: integer(1, 3),
+  timeControl: oneOf('blitz', 'rapid', 'unlimited'), flipped: bool, outcome: isValidOutcome,
+  whiteMs: v => finite(v) && Number(v) >= 0, blackMs: v => finite(v) && Number(v) >= 0,
+  evalCp: v => v === null || finite(v), evalMate: v => v === null || finite(v),
+});
+
+// Clock-only autosaves are frequent. Replay a position only when the notation changes.
+let lastPosition: { pgn: string; fen: string; valid: boolean } | undefined;
+export function validChessSave(raw: Record<string, unknown>): boolean {
+  if (!chessFields(raw)) return false;
+  const { pgn = '', fen = '' } = raw;
+  if (typeof pgn !== 'string' || typeof fen !== 'string' || pgn.length > 65536 || fen.length > 128) return false;
+  if (lastPosition?.pgn === pgn && lastPosition.fen === fen) return lastPosition.valid;
+  const restored = restoreChessFromPayload(pgn.trim() ? { pgn } : { fen });
+  const valid = !!restored && (!fen || !pgn.trim() || restored.chess.fen() === fen);
+  lastPosition = { pgn, fen, valid };
+  return valid;
 }

@@ -1,4 +1,4 @@
-import { createDefaultChessPayload, restoreChessFromPayload } from './chessLogic';
+import { validChessSave, createDefaultChessPayload, restoreChessFromPayload } from './chessLogic';
 import { ChessTouchView } from './ChessTouchView';
 import { ChessCartridgeIcon } from './StauntonPieces';
 import type { AmcGameDefinition, AmcGameEngine } from '../../types/amc';
@@ -43,6 +43,7 @@ const chessGame: AmcGameDefinition = {
   title: 'Chess',
   order: 4,
   consoleModel: 'touch-direct',
+  acceptsSave: validChessSave,
   playerModes: [1, 2],
   Icon: ChessCartridgeIcon,
   createEngine: ({ playerCount, savedState }) =>

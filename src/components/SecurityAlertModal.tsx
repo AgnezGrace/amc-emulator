@@ -8,6 +8,10 @@ type SecurityAlertModalProps = {
 };
 
 const CODE_MAP: Record<SecurityRejectionReason, string> = {
+  UNSUPPORTED_VERSION: 'ERR · VERSION',
+  STORAGE_FAILURE: 'ERR · STORAGE',
+  SAVE_CONFLICT: 'ERR · SAVE CHANGED',
+  RECOVERED: 'BACKUP RESTORED',
   INVALID_EXTENSION: 'ERR · .AMC',
   PAYLOAD_TOO_LARGE: 'ERR · SIZE',
   MALFORMED_STRUCTURE: 'ERR · FORMAT',
@@ -21,7 +25,7 @@ export const SecurityAlertModal: FC<SecurityAlertModalProps> = ({ reason, onDism
     className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F172A]/45 backdrop-blur-[2px] p-6"
     role="alertdialog"
     aria-modal="true"
-    aria-label="Security validation rejected file"
+    aria-label={CODE_MAP[reason]}
   >
     <div className="amc-drawer-reveal amc-ceramic-shell w-full max-w-[260px] rounded-[28px] p-6 flex flex-col items-center gap-5 shadow-2xl border border-[#CBD5E1]">
       <div className="w-24 h-24 rounded-[24px] bg-[#E8EEF5] border border-[#CBD5E1] text-[#1E293B] flex items-center justify-center">

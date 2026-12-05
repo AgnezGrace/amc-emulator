@@ -1,6 +1,6 @@
 import { lazy, Suspense } from 'react';
 import type { AmcGameDefinition } from '../../types/amc';
-import { Register } from './register';
+import { Register, acceptsCashierSave } from './register';
 import { drawMarket } from './ShopScene';
 
 const CashierView = lazy(() => import('./CashierView'));
@@ -10,6 +10,7 @@ const cashierGame: AmcGameDefinition = {
   title: 'Kasir Ceria',
   order: 9,
   consoleModel: 'cashier-deck',
+  acceptsSave: acceptsCashierSave,
   playerModes: [1],
   Icon: ({ className }) => (
     <svg className={className} viewBox="0 0 64 64" fill="none" aria-hidden="true">

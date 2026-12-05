@@ -1,5 +1,7 @@
+import { bool, fields, integer, list, oneOf } from '../../core/saveFields';
 import type { AmcGameDefinition, AmcGameEngine } from '../../types/amc';
 import {
+  PLAYER_ORDER,
   countFinishedTokens,
   createInitialLudoState,
   deserializeLudoState,
@@ -44,11 +46,21 @@ function createLudoStubEngine(playerCount: number, saved?: Record<string, unknow
   };
 }
 
+const color = oneOf(...PLAYER_ORDER);
+const colorList = (v: unknown) => list(color, 4, 1)(v) && new Set(v as unknown[]).size === (v as unknown[]).length;
+const ludoFields = fields({ tokens: v => !!v && typeof v === 'object' }, {
+  phase: oneOf('await-roll', 'await-move', 'finished'), turnIndex: integer(0, 3),
+  humanColor: color, humanColors: colorList, activeColors: colorList,
+  diceValue: v => v === null || integer(1, 6)(v), winner: v => v === null || color(v),
+  consecutiveSixes: integer(0, 3), botTier: integer(1, 3), fastBots: bool, rankings: list(color, 4), turnCount: integer(),
+});
+
 const ludoGame: AmcGameDefinition = {
   id: 'ludo',
   title: 'Ludo',
   order: 8,
   consoleModel: 'touch-direct',
+  acceptsSave: payload => ludoFields(payload) && deserializeLudoState(payload) !== null,
   playerModes: [1, 2, 3, 4],
   Icon: LudoCartridgeIcon,
   createEngine: ({ playerCount, savedState }) => createLudoStubEngine(playerCount, savedState),

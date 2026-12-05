@@ -6,56 +6,41 @@ import {
   type ControlLayoutConfig,
   type MemoryValidationResult,
   type SaveValidationResult,
+  type SecurityRejectionReason,
 } from '../types/amc';
 import { clampLayout } from './layoutEngine';
 
-const MAX_SAVE_BYTES = 524288;
-const INTEGRITY_SALT = 'AMC::MODULAR::INTEGRITY::2026::V1';
+export const MAX_SAVE_BYTES = 512 * 1024;
+const CHECKSUM_PREFIX = 'AMC::MODULAR::INTEGRITY::2026::V1';
+const models = new Set<string>(ALL_CONSOLE_MODELS);
+const forbiddenKeys = new Set(['__proto__', 'constructor', 'prototype']);
+const unsafeText = /<script\b|javascript\s*:|\bon(?:error|load|click|mouseover)\s*=/i;
+const encoder = new TextEncoder();
 
-const VALID_CONSOLE_MODELS: ReadonlySet<string> = new Set<ConsoleModelId>(ALL_CONSOLE_MODELS);
-
-const FORBIDDEN_PATTERNS: readonly RegExp[] = [
-  /"__proto__"\s*:/i,
-  /"constructor"\s*:/i,
-  /"prototype"\s*:/i,
-  /<script\b/i,
-  /javascript\s*:/i,
-  /\bon(?:error|load|click|mouseover)\s*=/i,
-];
-
-function canonicalizeValue(value: unknown, depth = 0): unknown {
-  if (depth > 12) {
-    throw new Error('DEPTH_LIMIT');
-  }
-  if (value === null || typeof value === 'boolean' || typeof value === 'string') {
-    return value;
-  }
-  if (typeof value === 'number') {
-    if (!Number.isFinite(value)) {
-      return 0;
-    }
-    return value;
-  }
-  if (Array.isArray(value)) {
-    return value.map((item) => canonicalizeValue(item, depth + 1));
-  }
-  if (typeof value === 'object') {
-    const record = value as Record<string, unknown>;
-    const sorted: Record<string, unknown> = {};
-    const keys = Object.keys(record).sort();
-    for (const key of keys) {
-      if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
-        throw new Error('UNSAFE_KEY');
-      }
-      sorted[key] = canonicalizeValue(record[key], depth + 1);
-    }
-    return sorted;
-  }
-  return null;
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== 'object') return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === null || proto === Object.prototype;
 }
 
-export function computeIntegritySignature(input: string): string {
-  const salted = `${INTEGRITY_SALT}|${input}|${input.length}`;
+export function isGameId(id: unknown): id is string {
+  return typeof id === 'string' && /^[a-z0-9][a-z0-9_-]{0,79}$/.test(id) && !forbiddenKeys.has(id);
+}
+
+export class MemoryError extends Error {
+  constructor(readonly reason: SecurityRejectionReason) { super(reason); }
+}
+
+export function assertByteLimit(text: string): void {
+  if (text.length > MAX_SAVE_BYTES || encoder.encode(text).length > MAX_SAVE_BYTES) {
+    throw new MemoryError('PAYLOAD_TOO_LARGE');
+  }
+}
+
+// The original V1/V2 ordering and checksum are part of the portable format.
+// This public checksum detects corruption. Anyone can recompute it.
+export function computeIntegrityChecksum(input: string): string {
+  const salted = `${CHECKSUM_PREFIX}|${input}|${input.length}`;
   let h1 = 0x811c9dc5;
   let h2 = 0x01000193;
   let h3 = 0x9e3779b9;
@@ -77,17 +62,6 @@ export function computeIntegritySignature(input: string): string {
   return [h1, h2, h3, h4].map((part) => part.toString(16).padStart(8, '0')).join('');
 }
 
-function constantTimeEquals(a: string, b: string): boolean {
-  if (a.length !== b.length) {
-    return false;
-  }
-  let diff = 0;
-  for (let i = 0; i < a.length; i += 1) {
-    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  }
-  return diff === 0;
-}
-
 export type CreateSaveParams = {
   gameId: string;
   consoleModel: ConsoleModelId;
@@ -103,319 +77,150 @@ export type CreateMemoryCardParams = {
   timestamp?: number;
 };
 
-export function createAmcSaveEnvelope(params: CreateSaveParams): AmcSaveEnvelope {
-  const safeLayout = clampLayout(params.layout);
-  const safePayload = canonicalizeValue(params.payload) as Record<string, unknown>;
-  const unsigned = {
-    magic: 'AMC_SAVE_V1' as const,
-    version: 1 as const,
-    gameId: params.gameId,
-    consoleModel: params.consoleModel,
-    playerCount: Math.max(1, Math.min(4, Math.round(params.playerCount))),
-    timestamp: params.timestamp ?? Date.now(),
-    payload: safePayload,
-    layout: safeLayout,
-  };
-  const canonicalUnsigned = JSON.stringify(canonicalizeValue(unsigned));
-  const checksum = computeIntegritySignature(canonicalUnsigned);
-  return {
-    ...unsigned,
-    checksum,
-  };
+export function canonicalJson(value: unknown): string {
+  let nodes = 0;
+  let chars = 0;
+  function visit(item: unknown, depth: number): unknown {
+    if (++nodes > 65536 || depth > 12) throw new MemoryError('PAYLOAD_TOO_LARGE');
+    if (typeof item === 'string') {
+      chars += item.length;
+      if (chars > MAX_SAVE_BYTES) throw new MemoryError('PAYLOAD_TOO_LARGE');
+      if (unsafeText.test(item)) throw new MemoryError('UNSAFE_CONTENT');
+      return item;
+    }
+    if (item === null || typeof item === 'boolean') return item;
+    if (typeof item === 'number' && Number.isFinite(item) && Math.abs(item) <= Number.MAX_SAFE_INTEGER) return item;
+    if (Array.isArray(item)) {
+      if (item.length > 65536 - nodes) throw new MemoryError('PAYLOAD_TOO_LARGE');
+      return Array.from(item, entry => visit(entry, depth + 1));
+    }
+    if (!isRecord(item)) throw new MemoryError('MALFORMED_STRUCTURE');
+    const result: Record<string, unknown> = Object.create(null);
+    for (const key of Object.keys(item).sort()) {
+      if (forbiddenKeys.has(key) || unsafeText.test(key)) throw new MemoryError('UNSAFE_CONTENT');
+      chars += key.length;
+      if (chars > MAX_SAVE_BYTES) throw new MemoryError('PAYLOAD_TOO_LARGE');
+      result[key] = visit(item[key], depth + 1);
+    }
+    return result;
+  }
+  const text = JSON.stringify(visit(value, 0));
+  assertByteLimit(text);
+  return text;
 }
 
-export function serializeAmcSave(params: CreateSaveParams): string {
-  const envelope = createAmcSaveEnvelope(params);
-  return JSON.stringify(envelope, null, 2);
+function check(condition: unknown, reason: SecurityRejectionReason = 'MALFORMED_STRUCTURE'): asserts condition {
+  if (!condition) throw new MemoryError(reason);
+}
+
+export function validLayout(raw: unknown): raw is ControlLayoutConfig {
+  // Every shipped writer used clampLayout. Accept its optional fields and reject
+  // values which would be discarded, coerced or truncated before checksumming.
+  return isRecord(raw) && canonicalJson(raw) === canonicalJson(clampLayout(raw));
+}
+
+function validTimestamp(t: unknown): t is number {
+  return typeof t === 'number' && Number.isSafeInteger(t) && t >= 0;
+}
+
+function validateEntries(games: unknown, layouts: unknown): void {
+  check(isRecord(games) && isRecord(layouts));
+  for (const [id, payload] of Object.entries(games)) {
+    check(isGameId(id) && isRecord(payload));
+  }
+  for (const [model, layout] of Object.entries(layouts)) check(models.has(model) && validLayout(layout));
+}
+
+function checked<T extends object>(fields: T): T & { checksum: string } {
+  const checksum = computeIntegrityChecksum(canonicalJson(fields));
+  return { ...fields, checksum };
+}
+
+export function createAmcSaveEnvelope(params: CreateSaveParams): AmcSaveEnvelope {
+  const timestamp = params.timestamp ?? Date.now();
+  check(isGameId(params.gameId) && models.has(params.consoleModel) && isRecord(params.payload));
+  check(validTimestamp(timestamp) && Number.isInteger(params.playerCount) && params.playerCount >= 1 && params.playerCount <= 4);
+  return checked({ magic: 'AMC_SAVE_V1', version: 1, gameId: params.gameId, consoleModel: params.consoleModel,
+    playerCount: params.playerCount, timestamp, payload: params.payload, layout: clampLayout(params.layout) } as const);
 }
 
 export function createAmcMemoryEnvelope(params: CreateMemoryCardParams): AmcMemoryEnvelope {
-  const safeGames: Record<string, Record<string, unknown>> = {};
-  for (const [gameId, payload] of Object.entries(params.games)) {
-    if (gameId && isPlainRecord(payload)) {
-      safeGames[gameId] = canonicalizeValue(payload) as Record<string, unknown>;
-    }
-  }
-
-  const safeLayouts: Partial<Record<ConsoleModelId, ControlLayoutConfig>> = {};
-  for (const [modelKey, layout] of Object.entries(params.layouts)) {
-    if (VALID_CONSOLE_MODELS.has(modelKey) && layout) {
-      safeLayouts[modelKey as ConsoleModelId] = clampLayout(layout);
-    }
-  }
-
-  const unsigned = {
-    magic: 'AMC_MEMORY_V2' as const,
-    version: 2 as const,
-    timestamp: params.timestamp ?? Date.now(),
-    games: safeGames,
-    layouts: safeLayouts,
-  };
-  const canonicalUnsigned = JSON.stringify(canonicalizeValue(unsigned));
-  const checksum = computeIntegritySignature(canonicalUnsigned);
-  return {
-    ...unsigned,
-    checksum,
-  };
+  const timestamp = params.timestamp ?? Date.now();
+  check(validTimestamp(timestamp));
+  validateEntries(params.games, params.layouts);
+  return checked({ magic: 'AMC_MEMORY_V2', version: 2, timestamp, games: params.games, layouts: params.layouts } as const);
 }
 
-export function serializeAmcMemoryCard(params: CreateMemoryCardParams): string {
-  const envelope = createAmcMemoryEnvelope(params);
-  return JSON.stringify(envelope, null, 2);
+function serialize(envelope: AmcMemoryEnvelope | AmcSaveEnvelope): string {
+  const pretty = JSON.stringify(envelope, null, 2);
+  if (pretty.length <= MAX_SAVE_BYTES && encoder.encode(pretty).length <= MAX_SAVE_BYTES) return pretty;
+  const compact = JSON.stringify(envelope);
+  assertByteLimit(compact);
+  return compact;
 }
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+export const serializeAmcSave = (params: CreateSaveParams): string => serialize(createAmcSaveEnvelope(params));
+export const serializeAmcMemoryCard = (params: CreateMemoryCardParams): string => serialize(createAmcMemoryEnvelope(params));
+
+function parseCard(text: string, fileName: string): Record<string, unknown> {
+  check(fileName.toLowerCase().endsWith('.amc'), 'INVALID_EXTENSION');
+  assertByteLimit(text);
+  const value: unknown = JSON.parse(text);
+  check(isRecord(value));
+  return value;
 }
 
-function containsUnsafeValues(value: unknown, depth = 0): boolean {
-  if (depth > 12) {
-    return true;
-  }
-  if (typeof value === 'string') {
-    for (const pattern of FORBIDDEN_PATTERNS) {
-      if (pattern.test(value)) {
-        return true;
-      }
-    }
-    return false;
-  }
-  if (Array.isArray(value)) {
-    return value.some((item) => containsUnsafeValues(item, depth + 1));
-  }
-  if (isPlainRecord(value)) {
-    for (const key of Object.keys(value)) {
-      if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
-        return true;
-      }
-      if (containsUnsafeValues(value[key], depth + 1)) {
-        return true;
-      }
-    }
-  }
-  return false;
+function verify(card: Record<string, unknown>, keys: string[]): void {
+  check(Object.keys(card).length === keys.length + 1 && keys.every(k => Object.hasOwn(card, k)));
+  const { checksum, ...fields } = card;
+  check(typeof checksum === 'string' && /^[a-f0-9]{32}$/.test(checksum));
+  check(computeIntegrityChecksum(canonicalJson(fields)) === checksum, 'CHECKSUM_MISMATCH');
 }
 
-export function validateAmcSaveFile(
-  rawText: string,
-  fileName: string,
-  expectedGameId: string
-): SaveValidationResult {
-  if (!fileName.toLowerCase().endsWith('.amc')) {
-    return { ok: false, reason: 'INVALID_EXTENSION' };
-  }
+function readSingle(card: Record<string, unknown>, expectedGameId: unknown): AmcSaveEnvelope {
+  check(card.magic === 'AMC_SAVE_V1');
+  check(card.version === 1, 'UNSUPPORTED_VERSION');
+  verify(card, ['magic', 'version', 'timestamp', 'gameId', 'consoleModel', 'playerCount', 'payload', 'layout']);
+  const { gameId, consoleModel, playerCount, payload, layout, timestamp } = card;
+  check(isGameId(gameId) && typeof consoleModel === 'string' && models.has(consoleModel));
+  check(gameId === expectedGameId, 'GAME_MISMATCH');
+  check(typeof playerCount === 'number' && Number.isInteger(playerCount) && playerCount >= 1 && playerCount <= 4);
+  check(isRecord(payload) && validLayout(layout) && validTimestamp(timestamp));
+  return { magic: 'AMC_SAVE_V1', version: 1, gameId, consoleModel: consoleModel as ConsoleModelId,
+    playerCount, timestamp, payload, layout, checksum: card.checksum as string };
+}
 
-  if (rawText.length === 0 || rawText.length > MAX_SAVE_BYTES) {
-    return { ok: false, reason: 'PAYLOAD_TOO_LARGE' };
-  }
+export function memoryFailure(error: unknown): SecurityRejectionReason {
+  return error instanceof MemoryError ? error.reason : 'STORAGE_FAILURE';
+}
 
-  for (const pattern of FORBIDDEN_PATTERNS) {
-    if (pattern.test(rawText)) {
-      return { ok: false, reason: 'UNSAFE_CONTENT' };
-    }
-  }
-
-  let parsed: unknown;
+export function validateAmcSaveFile(text: string, fileName: string, expectedGameId: string): SaveValidationResult {
   try {
-    parsed = JSON.parse(rawText);
-  } catch {
-    return { ok: false, reason: 'MALFORMED_STRUCTURE' };
+    return { ok: true, envelope: readSingle(parseCard(text, fileName), expectedGameId) };
+  } catch (error) {
+    return { ok: false, reason: error instanceof MemoryError ? error.reason : 'MALFORMED_STRUCTURE' };
   }
-
-  if (!isPlainRecord(parsed)) {
-    return { ok: false, reason: 'MALFORMED_STRUCTURE' };
-  }
-
-  if (containsUnsafeValues(parsed)) {
-    return { ok: false, reason: 'UNSAFE_CONTENT' };
-  }
-
-  const magic = parsed.magic;
-  const version = parsed.version;
-  const gameId = parsed.gameId;
-  const consoleModel = parsed.consoleModel;
-  const playerCount = parsed.playerCount;
-  const timestamp = parsed.timestamp;
-  const payload = parsed.payload;
-  const layout = parsed.layout;
-  const checksum = parsed.checksum;
-
-  if (
-    magic !== 'AMC_SAVE_V1' ||
-    version !== 1 ||
-    typeof gameId !== 'string' ||
-    typeof consoleModel !== 'string' ||
-    !VALID_CONSOLE_MODELS.has(consoleModel) ||
-    typeof playerCount !== 'number' ||
-    !Number.isInteger(playerCount) ||
-    playerCount < 1 ||
-    playerCount > 4 ||
-    typeof timestamp !== 'number' ||
-    !Number.isFinite(timestamp) ||
-    !isPlainRecord(payload) ||
-    !isPlainRecord(layout) ||
-    typeof checksum !== 'string' ||
-    !/^[a-f0-9]{32}$/.test(checksum)
-  ) {
-    return { ok: false, reason: 'MALFORMED_STRUCTURE' };
-  }
-
-  if (gameId !== expectedGameId) {
-    return { ok: false, reason: 'GAME_MISMATCH' };
-  }
-
-  let normalizedLayout: ControlLayoutConfig;
-  let canonicalUnsigned: string;
-  try {
-    normalizedLayout = clampLayout(layout as Partial<ControlLayoutConfig>);
-    const unsigned = {
-      magic,
-      version,
-      gameId,
-      consoleModel: consoleModel as ConsoleModelId,
-      playerCount,
-      timestamp,
-      payload,
-      layout: normalizedLayout,
-    };
-    canonicalUnsigned = JSON.stringify(canonicalizeValue(unsigned));
-  } catch {
-    return { ok: false, reason: 'MALFORMED_STRUCTURE' };
-  }
-
-  const expectedChecksum = computeIntegritySignature(canonicalUnsigned);
-  if (!constantTimeEquals(checksum, expectedChecksum)) {
-    return { ok: false, reason: 'CHECKSUM_MISMATCH' };
-  }
-
-  return {
-    ok: true,
-    envelope: {
-      magic: 'AMC_SAVE_V1',
-      version: 1,
-      gameId,
-      consoleModel: consoleModel as ConsoleModelId,
-      playerCount,
-      timestamp,
-      payload,
-      layout: normalizedLayout,
-      checksum,
-    },
-  };
 }
 
-export function validateAmcMemoryCard(
-  rawText: string,
-  fileName: string
-): MemoryValidationResult {
-  if (!fileName.toLowerCase().endsWith('.amc')) {
-    return { ok: false, reason: 'INVALID_EXTENSION' };
-  }
-
-  if (rawText.length === 0 || rawText.length > MAX_SAVE_BYTES) {
-    return { ok: false, reason: 'PAYLOAD_TOO_LARGE' };
-  }
-
-  for (const pattern of FORBIDDEN_PATTERNS) {
-    if (pattern.test(rawText)) {
-      return { ok: false, reason: 'UNSAFE_CONTENT' };
-    }
-  }
-
-  let parsed: unknown;
+export function validateAmcMemoryCard(text: string, fileName: string): MemoryValidationResult {
   try {
-    parsed = JSON.parse(rawText);
-  } catch {
-    return { ok: false, reason: 'MALFORMED_STRUCTURE' };
-  }
-
-  if (!isPlainRecord(parsed)) {
-    return { ok: false, reason: 'MALFORMED_STRUCTURE' };
-  }
-
-  if (containsUnsafeValues(parsed)) {
-    return { ok: false, reason: 'UNSAFE_CONTENT' };
-  }
-
-  if (parsed.magic === 'AMC_SAVE_V1' && typeof parsed.gameId === 'string') {
-    const legacy = validateAmcSaveFile(rawText, fileName, parsed.gameId);
-    if (!legacy.ok) {
-      return legacy;
+    const card = parseCard(text, fileName);
+    if (card.magic === 'AMC_SAVE_V1') {
+      const s = readSingle(card, card.gameId);
+      return { ok: true, legacyModel: s.consoleModel, envelope: createAmcMemoryEnvelope({
+        games: { [s.gameId]: s.payload }, layouts: { [s.consoleModel]: s.layout }, timestamp: s.timestamp,
+      }) };
     }
-    const migrated = createAmcMemoryEnvelope({
-      games: { [legacy.envelope.gameId]: legacy.envelope.payload },
-      layouts: { [legacy.envelope.consoleModel]: legacy.envelope.layout },
-      timestamp: legacy.envelope.timestamp,
-    });
-    return { ok: true, envelope: migrated };
+    check(card.magic === 'AMC_MEMORY_V2', typeof card.magic === 'string' && /^AMC_(MEMORY|SAVE)_V\d+$/.test(card.magic)
+      ? 'UNSUPPORTED_VERSION' : 'MALFORMED_STRUCTURE');
+    check(card.version === 2, 'UNSUPPORTED_VERSION');
+    verify(card, ['magic', 'version', 'timestamp', 'games', 'layouts']);
+    check(validTimestamp(card.timestamp));
+    validateEntries(card.games, card.layouts);
+    return { ok: true, envelope: { magic: 'AMC_MEMORY_V2', version: 2, timestamp: card.timestamp,
+      games: card.games as AmcMemoryEnvelope['games'], layouts: card.layouts as AmcMemoryEnvelope['layouts'],
+      checksum: card.checksum as string } };
+  } catch (error) {
+    return { ok: false, reason: error instanceof MemoryError ? error.reason : 'MALFORMED_STRUCTURE' };
   }
-
-  const magic = parsed.magic;
-  const version = parsed.version;
-  const timestamp = parsed.timestamp;
-  const games = parsed.games;
-  const layouts = parsed.layouts;
-  const checksum = parsed.checksum;
-
-  if (
-    magic !== 'AMC_MEMORY_V2' ||
-    version !== 2 ||
-    typeof timestamp !== 'number' ||
-    !Number.isFinite(timestamp) ||
-    !isPlainRecord(games) ||
-    !isPlainRecord(layouts) ||
-    typeof checksum !== 'string' ||
-    !/^[a-f0-9]{32}$/.test(checksum)
-  ) {
-    return { ok: false, reason: 'MALFORMED_STRUCTURE' };
-  }
-
-  const normalizedGames: Record<string, Record<string, unknown>> = {};
-  for (const [gameId, entry] of Object.entries(games)) {
-    if (!gameId || !isPlainRecord(entry)) {
-      return { ok: false, reason: 'MALFORMED_STRUCTURE' };
-    }
-    normalizedGames[gameId] = entry;
-  }
-
-  const normalizedLayouts: Partial<Record<ConsoleModelId, ControlLayoutConfig>> = {};
-  for (const [modelKey, layoutEntry] of Object.entries(layouts)) {
-    if (!VALID_CONSOLE_MODELS.has(modelKey) || !isPlainRecord(layoutEntry)) {
-      return { ok: false, reason: 'MALFORMED_STRUCTURE' };
-    }
-    normalizedLayouts[modelKey as ConsoleModelId] = clampLayout(
-      layoutEntry as Partial<ControlLayoutConfig>
-    );
-  }
-
-  let canonicalUnsigned: string;
-  try {
-    const unsigned = {
-      magic: 'AMC_MEMORY_V2' as const,
-      version: 2 as const,
-      timestamp,
-      games: normalizedGames,
-      layouts: normalizedLayouts,
-    };
-    canonicalUnsigned = JSON.stringify(canonicalizeValue(unsigned));
-  } catch {
-    return { ok: false, reason: 'MALFORMED_STRUCTURE' };
-  }
-
-  const expectedChecksum = computeIntegritySignature(canonicalUnsigned);
-  if (!constantTimeEquals(checksum, expectedChecksum)) {
-    return { ok: false, reason: 'CHECKSUM_MISMATCH' };
-  }
-
-  return {
-    ok: true,
-    envelope: {
-      magic: 'AMC_MEMORY_V2',
-      version: 2,
-      timestamp,
-      games: normalizedGames,
-      layouts: normalizedLayouts,
-      checksum,
-    },
-  };
 }

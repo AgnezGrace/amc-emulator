@@ -1,3 +1,4 @@
+import { fields, integer } from '../../core/saveFields';
 import type { FC } from 'react';
 import {
   hasAnyJustPressed,
@@ -105,6 +106,7 @@ const pulseHopGame: AmcGameDefinition = {
   title: 'Pulse Hop',
   order: 5,
   consoleModel: 'single-button',
+  acceptsSave: fields({ score: integer() }, { best: integer() }),
   playerModes: [1],
   Icon: PulseHopIcon,
   createEngine: ({ savedState }) => createPulseHopEngine(savedState),

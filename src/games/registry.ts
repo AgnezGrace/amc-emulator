@@ -21,6 +21,7 @@ function isValidGameDefinition(candidate: unknown): candidate is AmcGameDefiniti
     Array.isArray(item.playerModes) &&
     item.playerModes.length > 0 &&
     typeof item.Icon === 'function' &&
+    typeof item.acceptsSave === 'function' &&
     typeof item.createEngine === 'function'
   );
 }

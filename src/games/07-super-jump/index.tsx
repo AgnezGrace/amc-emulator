@@ -1,3 +1,4 @@
+import { fields, integer, oneOf } from '../../core/saveFields';
 import type { FC } from 'react';
 import { amcAudio } from '../../core/audioSynth';
 import {
@@ -182,6 +183,9 @@ const superJumpGame: AmcGameDefinition = {
   title: 'Aero Dash',
   order: 7,
   consoleModel: 'platformer-deck',
+  acceptsSave: fields({ score: integer(), stageIndex: integer() }, {
+    highScore: integer(), lives: integer(), coins: integer(), power: oneOf('small', 'big', 'fire'),
+  }),
   playerModes: [1],
   Icon: SuperJumpIcon,
   createEngine: ({ savedState }) => createSuperJumpEngine(savedState),

@@ -1,3 +1,4 @@
+import { fields, integer, bool } from '../../core/saveFields';
 import type { FC } from 'react';
 import type {
   AmcGameDefinition,
@@ -598,6 +599,9 @@ const starBreakerGame: AmcGameDefinition = {
   title: 'Star Breaker',
   order: 1,
   consoleModel: 'classic-dual',
+  acceptsSave: fields({ score: integer(), wave: integer(1) }, {
+    highScore: integer(), lives: integer(), powerLevel: integer(1, 4), weaponMode: integer(0, 1), shieldActive: bool,
+  }),
   playerModes: [1],
   Icon: StarBreakerIcon,
   createEngine: ({ savedState }) => createStarBreakerEngine(savedState),

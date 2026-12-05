@@ -99,6 +99,7 @@ export type AmcGameDefinition = {
   actionLabel?: string;
   playerModes: readonly number[];
   Icon: FC<{ className?: string }>;
+  acceptsSave: (payload: Record<string, unknown>) => boolean;
   createEngine: (config: AmcGameEngineConfig) => AmcGameEngine;
   TouchView?: FC<AmcTouchViewProps>;
   DeckView?: FC<AmcDeckViewProps>;
@@ -150,14 +151,18 @@ export type SecurityRejectionReason =
   | 'MALFORMED_STRUCTURE'
   | 'UNSAFE_CONTENT'
   | 'GAME_MISMATCH'
-  | 'CHECKSUM_MISMATCH';
+  | 'CHECKSUM_MISMATCH'
+  | 'UNSUPPORTED_VERSION'
+  | 'STORAGE_FAILURE'
+  | 'SAVE_CONFLICT'
+  | 'RECOVERED';
 
 export type SaveValidationResult =
   | { ok: true; envelope: AmcSaveEnvelope }
   | { ok: false; reason: SecurityRejectionReason };
 
 export type MemoryValidationResult =
-  | { ok: true; envelope: AmcMemoryEnvelope }
+  | { ok: true; envelope: AmcMemoryEnvelope; legacyModel?: ConsoleModelId }
   | { ok: false; reason: SecurityRejectionReason };
 
 export const ALL_CONSOLE_MODELS: readonly ConsoleModelId[] = [
