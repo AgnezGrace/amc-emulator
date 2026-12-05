@@ -53,7 +53,7 @@ export const PlayerSelectView: FC<PlayerSelectViewProps> = ({
       </button>
 
       <div className="flex flex-col items-center gap-10 w-full">
-        <div className="amc-screen-enter amc-cartridge-tile w-32 h-32 rounded-[26px] border border-[#CBD5E1] text-[#2563EB] flex items-center justify-center p-4">
+        <div className="amc-screen-enter amc-cartridge-tile w-32 h-32 rounded-[26px] border border-[#CBD5E1] text-[#1E293B] flex items-center justify-center p-4">
           <Icon className="w-[78%] h-[78%]" />
         </div>
 
@@ -65,7 +65,7 @@ export const PlayerSelectView: FC<PlayerSelectViewProps> = ({
               aria-label={`${count} Player${count > 1 ? 's' : ''}`}
               onClick={() => handlePickMode(count)}
               style={{ animationDelay: `${idx * 28}ms` }}
-              className="amc-cartridge-tile amc-catalog-tile-in aspect-square rounded-[22px] border border-[#CBD5E1] text-[#1E293B] hover:text-[#2563EB] hover:border-[#93C5FD] flex items-center justify-center p-2.5 transition-[transform,border-color,color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:scale-[1.04] active:translate-y-[2px] active:scale-[0.94] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] cursor-pointer"
+              className="amc-cartridge-tile amc-catalog-tile-in aspect-square rounded-[22px] border border-[#CBD5E1] text-[#1E293B] hover:border-[#94A3B8] flex items-center justify-center p-2.5 transition-[transform,border-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:scale-[1.04] active:translate-y-[2px] active:scale-[0.94] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#334155] cursor-pointer"
             >
               <PlayerCountIcon count={count} className="w-[82%] h-[82%]" />
             </button>

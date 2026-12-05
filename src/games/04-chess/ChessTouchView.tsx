@@ -573,7 +573,7 @@ export const ChessTouchView: FC<AmcTouchViewProps> = ({
             sideColor === 'w'
               ? 'bg-white border-[#CBD5E1] text-[#0F172A]'
               : 'bg-[#0F172A] border-[#0F172A] text-white'
-          } ${isPassAndPlay && isOngoing && turn === sideColor ? 'ring-2 ring-[#2563EB]' : ''}`}
+          }`}
           aria-hidden="true"
         >
           <span className="material-symbols-rounded text-[15px] amc-icon-filled">
