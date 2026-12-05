@@ -66,7 +66,7 @@ function mapKeyToButton(key: string, model: ConsoleModelId): AmcButtonId | null 
     case 'ArrowUp':
     case 'w':
     case 'W':
-      return model === 'platformer-deck' ? 'a' : 'up';
+      return model === 'platformer-deck' || model === 'classic-slim' ? 'a' : 'up';
     case 'ArrowDown':
     case 's':
     case 'S':
@@ -1120,7 +1120,8 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
     }
 
     if (model === 'classic-dual' || model === 'classic-slim') {
-      const topRadiusClass = model === 'classic-slim' ? 'rounded-full' : 'rounded-[22px]';
+      const isSlim = model === 'classic-slim';
+      const topRadiusClass = isSlim ? 'rounded-full' : 'rounded-[22px]';
       return (
         <div
           ref={shellRef}
@@ -1165,7 +1166,9 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
             data-testid="amc-control-deck"
             onPointerDown={handleDeckBackgroundPointerDown}
             style={{ height: `${deckHeightPercent}%` }}
-            className={`amc-module-slot amc-control-deck min-h-[180px] py-2.5 border shrink-0 rounded-[23px] relative flex flex-col justify-between gap-1 px-3.5 overflow-hidden ${deckEditBorderClass} ${
+            className={`amc-module-slot amc-control-deck ${
+              isSlim ? 'min-h-[156px]' : 'min-h-[180px]'
+            } py-2.5 border shrink-0 rounded-[23px] relative flex flex-col justify-between gap-1 px-3.5 overflow-hidden ${deckEditBorderClass} ${
               isCollapsed ? 'opacity-0 translate-y-3 pointer-events-none' : 'opacity-100 translate-y-0'
             }`}
           >
@@ -1180,23 +1183,39 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
             >
               {renderEditableCluster(
                 'leftCluster',
-                <DpadControl
-                  size={126}
-                  pressed={pressedUi}
-                  onButtonChange={setButtonState}
-                  disabled={editMode}
-                />
+                isSlim ? (
+                  <HorizontalRockerControl
+                    width={144}
+                    height={64}
+                    pressed={pressedUi}
+                    onButtonChange={setButtonState}
+                    disabled={editMode}
+                  />
+                ) : (
+                  <DpadControl
+                    size={126}
+                    pressed={pressedUi}
+                    onButtonChange={setButtonState}
+                    disabled={editMode}
+                  />
+                )
               )}
               {renderAbModules()}
             </div>
 
             {renderEditableCluster(
               'metaCluster',
-              <div className="flex items-center justify-center gap-6">
-                {renderSelectPill()}
-                {renderHomeButton('w-10 h-10')}
-                {renderStartPill()}
-              </div>,
+              isSlim ? (
+                <div className="flex items-center justify-center">
+                  {renderHomeButton('w-10 h-10')}
+                </div>
+              ) : (
+                <div className="flex items-center justify-center gap-6">
+                  {renderSelectPill()}
+                  {renderHomeButton('w-10 h-10')}
+                  {renderStartPill()}
+                </div>
+              ),
               'w-fit self-center shrink-0'
             )}
           </div>
@@ -1297,7 +1316,7 @@ export const ConsoleHost: FC<ConsoleHostProps> = ({ game, playerCount, onExitHom
         >
           <div className="flex-1 min-h-0 w-full flex items-center justify-center">
             {DeckView && (!compactControls || editMode)
-              ? renderEditableCluster('leftCluster', controls, 'w-full max-w-[340px] h-full max-h-[178px]')
+              ? renderEditableCluster('leftCluster', controls, 'w-full max-w-[340px] h-full max-h-[214px]')
               : controls}
           </div>
           {!DeckView && <div className="h-10 shrink-0 flex items-center justify-between z-20">{navigation}</div>}

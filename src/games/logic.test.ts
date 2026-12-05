@@ -2,29 +2,21 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createEmptyButtonRecord } from '../types/amc';
 import {
-  BLOCK_COLS,
-  clearCompletedRows,
-  rotateShapeMatrix,
-} from './02-block-stack/index';
+  createCatBurglarWorld,
+  getEncumbranceStats,
+  getHaulMultiplier,
+} from './02-cat-burglar/index';
 import serpentGridGame, { stepSerpent } from './03-serpent-grid/index';
 import pulseHopGame from './05-pulse-hop/index';
 
-test('Block Stack rotates tetromino matrices clockwise and counter-clockwise', () => {
-  const line = [[1, 1, 1, 1]];
-  const cw = rotateShapeMatrix(line, true);
-  assert.deepEqual(cw, [[1], [1], [1], [1]]);
-  const ccwBack = rotateShapeMatrix(cw, false);
-  assert.deepEqual(ccwBack, [[1, 1, 1, 1]]);
-});
-
-test('Block Stack clears full rows and shifts board downward', () => {
-  const fullRow = Array<number>(BLOCK_COLS).fill(1);
-  const partialRow = [1, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-  const emptyRow = Array<number>(BLOCK_COLS).fill(0);
-  const res = clearCompletedRows([emptyRow, partialRow, fullRow]);
-  assert.equal(res.cleared, 1);
-  assert.deepEqual(res.board[2], partialRow);
-  assert.deepEqual(res.board[0], emptyRow);
+test('Cat Burglar slows movement with carried food weight and awards multi-haul combos', () => {
+  const light = getEncumbranceStats(0);
+  const heavy = getEncumbranceStats(3.5);
+  assert.ok(heavy.speedScale < light.speedScale);
+  assert.ok(getHaulMultiplier(3) > getHaulMultiplier(1));
+  const world = createCatBurglarWorld(1);
+  assert.equal(world.status, 'playing');
+  assert.ok(world.foods.length >= world.quota);
 });
 
 test('Serpent Grid grows on food, collides with wall, and restarts after gameover', () => {

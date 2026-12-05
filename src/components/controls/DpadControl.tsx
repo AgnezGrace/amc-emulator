@@ -1,4 +1,4 @@
-import { useRef, type FC, type MouseEvent, type PointerEvent } from 'react';
+import { useRef, type FC, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react';
 import type { AmcButtonId } from '../../types/amc';
 
 type DpadDirection = 'up' | 'down' | 'left' | 'right';
@@ -92,23 +92,31 @@ export const DpadControl: FC<DpadControlProps> = ({
       if (disabled || (e.pointerType === 'mouse' && e.button !== 0)) {
         return;
       }
-      e.stopPropagation();
       e.preventDefault();
-      try {
-        e.currentTarget.setPointerCapture(e.pointerId);
-      } catch {
-        onButtonChange(dir, true);
-        return;
+      if (pointerIdRef.current === null && containerRef.current) {
+        pointerIdRef.current = e.pointerId;
+        try {
+          containerRef.current.setPointerCapture(e.pointerId);
+        } catch {
+          applyDirection(dir);
+          return;
+        }
+        applyDirection(dir);
       }
-      onButtonChange(dir, true);
-    },
-    onPointerUp: (e: PointerEvent<HTMLButtonElement>) => {
       e.stopPropagation();
-      e.preventDefault();
-      onButtonChange(dir, false);
     },
-    onPointerCancel: () => onButtonChange(dir, false),
-    onLostPointerCapture: () => onButtonChange(dir, false),
+    onKeyDown: (e: KeyboardEvent<HTMLButtonElement>) => {
+      if (!disabled && (e.key === 'Enter' || e.key === ' ')) {
+        e.preventDefault();
+        onButtonChange(dir, true);
+      }
+    },
+    onKeyUp: (e: KeyboardEvent<HTMLButtonElement>) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        onButtonChange(dir, false);
+      }
+    },
   });
 
   return (

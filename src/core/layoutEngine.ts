@@ -46,8 +46,8 @@ function clampOffset(raw?: Partial<ControlClusterOffset>): ControlClusterOffset 
 export function getDefaultDeckHeightPercent(model: ConsoleModelId): number {
   switch (model) {
     case 'classic-dual':
-    case 'classic-slim':
       return 41;
+    case 'classic-slim':
     case 'cashier-deck':
     case 'platformer-deck':
       return 36;
