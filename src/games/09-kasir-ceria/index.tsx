@@ -10,6 +10,7 @@ const cashierGame: AmcGameDefinition = {
   title: 'Kasir Ceria',
   order: 9,
   consoleModel: 'cashier-deck',
+  legacyConsoleModels: ['touch-direct'],
   acceptsSave: acceptsCashierSave,
   playerModes: [1],
   Icon: ({ className }) => (

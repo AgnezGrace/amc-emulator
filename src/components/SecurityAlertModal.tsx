@@ -9,6 +9,7 @@ type SecurityAlertModalProps = {
 
 const CODE_MAP: Record<SecurityRejectionReason, string> = {
   UNSUPPORTED_VERSION: 'ERR · VERSION',
+  QUOTA_EXCEEDED: 'ERR · STORAGE FULL',
   STORAGE_FAILURE: 'ERR · STORAGE',
   SAVE_CONFLICT: 'ERR · SAVE CHANGED',
   RECOVERED: 'BACKUP RESTORED',

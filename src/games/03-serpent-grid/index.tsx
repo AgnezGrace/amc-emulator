@@ -122,10 +122,10 @@ const serpentGridGame: AmcGameDefinition = {
   consoleModel: 'dpad-action',
   actionIcon: 'bolt',
   actionLabel: 'Lunge Strike',
-  acceptsSave: fields({ segments: list(fields({ x: integer(), y: integer() }), GRID_COLS * GRID_ROWS, 2) }, {
-    gridCols: integer(1, 128), gridRows: integer(1, 128), score: integer(), highScore: integer(),
+  acceptsSave: fields({ segments: list(cell, GRID_COLS * GRID_ROWS, 2) }, {
+    gridCols: oneOf(GRID_COLS), gridRows: oneOf(GRID_ROWS), score: integer(), highScore: integer(),
     eatenCount: integer(), elapsedTime: finite, dir: direction,
-    rocks: list(fields({ x: integer(), y: integer() }, { seed: finite }), 32),
+    rocks: list(fields({ x: integer(0, GRID_COLS - 1), y: integer(0, GRID_ROWS - 1) }, { seed: finite }), 32),
     wildlife,
   }),
   playerModes: [1],

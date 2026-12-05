@@ -191,6 +191,7 @@ function readSingle(card: Record<string, unknown>, expectedGameId: unknown): Amc
 }
 
 export function memoryFailure(error: unknown): SecurityRejectionReason {
+  if (error instanceof DOMException && error.name === 'QuotaExceededError') return 'QUOTA_EXCEEDED';
   return error instanceof MemoryError ? error.reason : 'STORAGE_FAILURE';
 }
 

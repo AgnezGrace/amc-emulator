@@ -43,6 +43,7 @@ const chessGame: AmcGameDefinition = {
   title: 'Chess',
   order: 4,
   consoleModel: 'touch-direct',
+  savedPlayerCount: payload => payload.playerCount === 2 ? 2 : 1,
   acceptsSave: validChessSave,
   playerModes: [1, 2],
   Icon: ChessCartridgeIcon,

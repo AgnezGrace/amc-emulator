@@ -60,6 +60,7 @@ const ludoGame: AmcGameDefinition = {
   title: 'Ludo',
   order: 8,
   consoleModel: 'touch-direct',
+  savedPlayerCount: payload => Array.isArray(payload.humanColors) ? payload.humanColors.length : 1,
   acceptsSave: payload => ludoFields(payload) && deserializeLudoState(payload) !== null,
   playerModes: [1, 2, 3, 4],
   Icon: LudoCartridgeIcon,

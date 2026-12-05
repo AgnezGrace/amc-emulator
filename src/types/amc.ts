@@ -99,6 +99,8 @@ export type AmcGameDefinition = {
   actionLabel?: string;
   playerModes: readonly number[];
   Icon: FC<{ className?: string }>;
+  legacyConsoleModels?: readonly ConsoleModelId[];
+  savedPlayerCount?: (payload: Record<string, unknown>) => number;
   acceptsSave: (payload: Record<string, unknown>) => boolean;
   createEngine: (config: AmcGameEngineConfig) => AmcGameEngine;
   TouchView?: FC<AmcTouchViewProps>;
@@ -154,6 +156,7 @@ export type SecurityRejectionReason =
   | 'CHECKSUM_MISMATCH'
   | 'UNSUPPORTED_VERSION'
   | 'STORAGE_FAILURE'
+  | 'QUOTA_EXCEEDED'
   | 'SAVE_CONFLICT'
   | 'RECOVERED';
 
