@@ -936,7 +936,7 @@ function findShadowGroundY(world: CatBurglarWorld): number {
   return shadowY;
 }
 
-function drawOrangeCat(
+function drawPlayerCat(
   ctx: CanvasRenderingContext2D,
   world: CatBurglarWorld,
   pose: FelineSkeletonPose
@@ -1277,7 +1277,7 @@ export function renderCatMainCanvas(
     drawFoodItem(ctx, food, world.elapsed);
   }
 
-  drawOrangeCat(ctx, world, pose);
+  drawPlayerCat(ctx, world, pose);
   if (world.skeletonDebug) {
     drawAmcFelineSkeletonDebugWorld(ctx, pose);
   }

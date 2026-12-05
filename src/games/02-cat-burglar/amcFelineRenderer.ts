@@ -187,9 +187,9 @@ function drawArticulatedLimb(
   const coat = pose.bodyPlan.coat;
   const upperColor = isNear ? coat.mid : coat.farUpper;
   const lowerColor = isNear ? coat.base : coat.farLower;
-  const pawColor = isNear ? '#FDBA74' : coat.farPaw;
-  const stripeColor = isNear ? coat.stripe : '#7C2D12';
-  const outline = isNear ? 'rgba(41, 21, 12, 0.72)' : 'rgba(24, 12, 8, 0.45)';
+  const pawColor = isNear ? coat.highlight : coat.farPaw;
+  const stripeColor = isNear ? coat.stripe : coat.farStripe;
+  const outline = isNear ? coat.outline : coat.farOutline;
 
   const s = limb.socketWorld;
   const m = limb.midJointWorld;
@@ -302,7 +302,7 @@ function drawArticulatedLimb(
 
   if (isNear) {
     // Toe separations.
-    ctx.strokeStyle = 'rgba(124, 45, 18, 0.45)';
+    ctx.strokeStyle = coat.toeLine;
     ctx.lineWidth = 0.5;
     ctx.beginPath();
     ctx.moveTo(p.x + pose.facing * 1.5, p.y - 0.15);
@@ -430,7 +430,7 @@ function drawArticulatedTail(ctx: CanvasRenderingContext2D, pose: FelineSkeleton
   ctx.restore();
 
   traceTail();
-  ctx.strokeStyle = 'rgba(41, 21, 12, 0.72)';
+  ctx.strokeStyle = coat.outline;
   ctx.lineWidth = 0.9;
   ctx.stroke();
   ctx.restore();
@@ -456,7 +456,7 @@ function drawProceduralTorso(ctx: CanvasRenderingContext2D, pose: FelineSkeleton
   torsoGrad.addColorStop(0, coat.mid);
   torsoGrad.addColorStop(0.32, coat.base);
   torsoGrad.addColorStop(0.78, coat.mid);
-  torsoGrad.addColorStop(1, '#FDBA74');
+  torsoGrad.addColorStop(1, coat.highlight);
 
   traceClosedPolygon(ctx, silhouette);
   ctx.fillStyle = torsoGrad;
@@ -541,7 +541,7 @@ function drawProceduralTorso(ctx: CanvasRenderingContext2D, pose: FelineSkeleton
   ctx.restore();
 
   traceClosedPolygon(ctx, silhouette);
-  ctx.strokeStyle = 'rgba(41, 21, 12, 0.72)';
+  ctx.strokeStyle = coat.outline;
   ctx.lineWidth = 1.0;
   ctx.lineJoin = 'round';
   ctx.stroke();
@@ -596,7 +596,7 @@ function drawNeck(ctx: CanvasRenderingContext2D, pose: FelineSkeletonPose): void
   ctx.fillStyle = grad;
   ctx.fill();
 
-  ctx.strokeStyle = 'rgba(41, 21, 12, 0.72)';
+  ctx.strokeStyle = coat.outline;
   ctx.lineWidth = 1.0;
   ctx.lineCap = 'round';
   ctx.beginPath();
@@ -620,7 +620,7 @@ function drawProceduralHead(
   renderCtx: FelineRenderContext
 ): void {
   const coat = pose.bodyPlan.coat;
-  const ink = 'rgba(41, 21, 12, 0.78)';
+  const ink = coat.headOutline;
 
   ctx.save();
   ctx.translate(pose.head.x, pose.head.y);
@@ -655,7 +655,7 @@ function drawProceduralHead(
       ctx.closePath();
       ctx.fill();
       ctx.globalAlpha = 1;
-      ctx.strokeStyle = 'rgba(254, 243, 199, 0.7)';
+      ctx.strokeStyle = coat.earFold;
       ctx.lineWidth = 0.45;
       for (const [a, b] of geom.interiorStrokes) {
         ctx.beginPath();
@@ -693,7 +693,7 @@ function drawProceduralHead(
     ctx.stroke();
   }
   const headGrad = ctx.createRadialGradient(-0.8, -2.4, 0.8, 0.8, 0.4, 6.6);
-  headGrad.addColorStop(0, '#FDBA74');
+  headGrad.addColorStop(0, coat.highlight);
   headGrad.addColorStop(0.5, coat.base);
   headGrad.addColorStop(1, coat.mid);
   ctx.fillStyle = headGrad;

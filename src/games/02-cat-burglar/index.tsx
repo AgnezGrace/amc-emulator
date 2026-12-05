@@ -20,8 +20,10 @@ import {
 } from './engine';
 import {
   createAmcFelineEngine,
+  createDefaultFelineBodyPlan,
   stepAmcFelineEngine,
 } from './amcFelineEngine';
+import { pickFelineCoat } from './felineCoats';
 import { renderCatMainCanvas, renderCatTopHud } from './renderer';
 import type { CatBurglarWorld, CatSoundEvent } from './types';
 
@@ -137,7 +139,9 @@ function createEngine(savedState?: Record<string, unknown>): AmcGameEngine {
   if (savedState) {
     deserializeCatBurglar(world, savedState);
   }
-  let locomotion = createAmcFelineEngine(world.cat.x, world.cat.y, world.cat.facing);
+  const bodyPlan = createDefaultFelineBodyPlan(pickFelineCoat());
+  const createLocomotion = () => createAmcFelineEngine(world.cat.x, world.cat.y, world.cat.facing, undefined, bodyPlan);
+  let locomotion = createLocomotion();
 
   let accumulator = 0;
   const pendingPresses = createEmptyButtonRecord();
@@ -159,7 +163,9 @@ function createEngine(savedState?: Record<string, unknown>): AmcGameEngine {
           held: input.held,
           justPressed: consumed ? emptyPresses : pendingPresses,
         };
+        const wasGameOver = world.status === 'gameover';
         stepCatBurglar(world, FIXED_DT, stepInput);
+        if (wasGameOver && world.status === 'playing') bodyPlan.coat = pickFelineCoat();
         if (world.status === 'playing' && world.hitstopTimer <= 0) {
           stepAmcFelineEngine(locomotion, FIXED_DT, {
             x: world.cat.x,
@@ -207,14 +213,15 @@ function createEngine(savedState?: Record<string, unknown>): AmcGameEngine {
     deserialize(state: Record<string, unknown>): boolean {
       const ok = deserializeCatBurglar(world, state);
       if (ok) {
-        locomotion = createAmcFelineEngine(world.cat.x, world.cat.y, world.cat.facing);
+        locomotion = createLocomotion();
       }
       return ok;
     },
 
     reset(): void {
       world = createCatBurglarWorld(1, world.bestScore);
-      locomotion = createAmcFelineEngine(world.cat.x, world.cat.y, world.cat.facing);
+      bodyPlan.coat = pickFelineCoat();
+      locomotion = createLocomotion();
       accumulator = 0;
       for (const btn of ALL_AMC_BUTTONS) {
         pendingPresses[btn] = false;
