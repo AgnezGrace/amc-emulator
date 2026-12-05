@@ -196,3 +196,67 @@ test('Feline lunge-jump keeps head locked to neck, lunges front-first, reaches f
   assert.ok(minDescentPitch < -0.05, `expected nose-down pitch on descent, got ${minDescentPitch}`);
   assert.ok(observedDescentForeReach, 'expected forepaws reaching lower than hindpaws on descent');
 });
+
+test('Feline gait transitions smoothly from 4-beat walk to diagonal trot at run speed and back when sneaking', () => {
+  const engine = createAmcFelineEngine(100, 300, 1);
+  const dt = 1 / 60;
+  let x = 100;
+
+  let pose = engine.pose;
+  for (let i = 0; i < 45; i += 1) {
+    x += 70 * dt;
+    pose = stepAmcFelineEngine(engine, dt, {
+      x,
+      y: 300,
+      vx: 70,
+      vy: 0,
+      facing: 1,
+      grounded: true,
+      sneaking: false,
+      crouching: false,
+      startled: false,
+      carriedWeight: 0,
+    });
+  }
+  assert.ok(pose.trotBlend < 0.05, `expected walk gait at 70 px/s, got trotBlend=${pose.trotBlend}`);
+
+  for (let i = 0; i < 90; i += 1) {
+    x += 146 * dt;
+    pose = stepAmcFelineEngine(engine, dt, {
+      x,
+      y: 300,
+      vx: 146,
+      vy: 0,
+      facing: 1,
+      grounded: true,
+      sneaking: false,
+      crouching: false,
+      startled: false,
+      carriedWeight: 0,
+    });
+  }
+  assert.ok(pose.trotBlend > 0.85, `expected trot gait at 146 px/s, got trotBlend=${pose.trotBlend}`);
+  assert.ok(
+    Math.abs(pose.limbs.rf.phaseOffset - pose.limbs.lh.phaseOffset) < 0.05,
+    'expected diagonal pair RF/LH to synchronize during trot'
+  );
+  assert.ok(pose.stanceRatio < 0.55, `expected shorter stance ratio during trot, got ${pose.stanceRatio}`);
+
+  for (let i = 0; i < 60; i += 1) {
+    x += 67 * dt;
+    pose = stepAmcFelineEngine(engine, dt, {
+      x,
+      y: 300,
+      vx: 67,
+      vy: 0,
+      facing: 1,
+      grounded: true,
+      sneaking: true,
+      crouching: false,
+      startled: false,
+      carriedWeight: 0,
+    });
+  }
+  assert.ok(pose.trotBlend < 0.1, `expected return to walk gait when sneaking, got trotBlend=${pose.trotBlend}`);
+});
+
