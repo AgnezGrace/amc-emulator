@@ -172,6 +172,9 @@ const PlayingConsole: FC<ConsoleHostProps & { loaded: LoadedMemory }> =
   );
   const [editMode, setEditMode] = useState(false);
   const [touchSettingsOpen, setTouchSettingsOpen] = useState(false);
+  const [audioLevel, setAudioLevel] = useState<'high' | 'low' | 'muted'>(() =>
+    amcAudio.isMuted() ? 'muted' : amcAudio.getVolume() < 0.75 ? 'low' : 'high'
+  );
   const [savedLayout, setSavedLayout] = useState<ControlLayoutConfig>(() =>
     (loaded.layout.payload as ControlLayoutConfig | undefined) ?? createDefaultLayout()
   );
@@ -331,6 +334,7 @@ const PlayingConsole: FC<ConsoleHostProps & { loaded: LoadedMemory }> =
       window.clearInterval(autoSaveInterval);
       document.removeEventListener('visibilitychange', saveWhenHidden);
       window.removeEventListener('pagehide', flushGame);
+      engineRef.current?.dispose?.();
       engineRef.current = null;
     };
   }, [game, flushGame, hasGameView, initialSavedState, playerCount]);
@@ -932,6 +936,23 @@ const PlayingConsole: FC<ConsoleHostProps & { loaded: LoadedMemory }> =
                   setSelectedCluster(null);
                   setDraftLayout(createDefaultLayout());
                 },
+                audioLevel,
+                onCycleAudio: () => {
+                  if (audioLevel === 'high') {
+                    amcAudio.setMuted(false);
+                    amcAudio.setVolume(0.45);
+                    setAudioLevel('low');
+                    amcAudio.click();
+                  } else if (audioLevel === 'low') {
+                    amcAudio.setMuted(true);
+                    setAudioLevel('muted');
+                  } else {
+                    amcAudio.setMuted(false);
+                    amcAudio.setVolume(1);
+                    setAudioLevel('high');
+                    amcAudio.click();
+                  }
+                },
               }
             : undefined
         }
@@ -1425,6 +1446,12 @@ const PlayingConsole: FC<ConsoleHostProps & { loaded: LoadedMemory }> =
                     >
                       {game.actionIcon === 'bolt' ? (
                         <SprintFireIcon className="text-[24px] pointer-events-none select-none" />
+                      ) : game.actionIcon === 'brake' ? (
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" className="w-6 h-6 pointer-events-none select-none" aria-hidden="true">
+                          <circle cx="12" cy="12" r="5.2" />
+                          <path d="M4.8 7.5a9 9 0 0 0 0 9" />
+                          <path d="M19.2 7.5a9 9 0 0 1 0 9" />
+                        </svg>
                       ) : null}
                     </button>
                   )
@@ -1455,6 +1482,12 @@ const PlayingConsole: FC<ConsoleHostProps & { loaded: LoadedMemory }> =
                     >
                       {game.actionIcon === 'bolt' ? (
                         <SprintFireIcon className="text-[24px] pointer-events-none select-none" />
+                      ) : game.actionIcon === 'brake' ? (
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" className="w-6 h-6 pointer-events-none select-none" aria-hidden="true">
+                          <circle cx="12" cy="12" r="5.2" />
+                          <path d="M4.8 7.5a9 9 0 0 0 0 9" />
+                          <path d="M19.2 7.5a9 9 0 0 1 0 9" />
+                        </svg>
                       ) : null}
                     </button>
                   )

@@ -1,0 +1,462 @@
+import {
+  DEFAULT_AIRCRAFT_CONFIG,
+  FIXED_DT,
+  GRAVITY,
+  MAX_SUBSTEPS,
+  PASSENGER_DT,
+  SCENARIO_PRESETS,
+  buildProceduralScenario,
+  clamp,
+} from './config';
+import { createTerrainProfile, sampleWind } from './atmosphere';
+import { evaluateFlightPerformance } from './evaluation';
+import {
+  createInitialPassengerSummary,
+  createPassengers,
+  stepPassengers,
+} from './passengers';
+import { createInitialAircraftState, stepAircraftPhysics } from './physics';
+import { createDefaultFlightSave } from './save';
+import { createInitialTelemetry, recordTelemetryStep } from './telemetry';
+import { createWarningSystemState, updateWarningSystem } from './warnings';
+import type {
+  AircraftConfig,
+  DebugOverrides,
+  FlightControlInputs,
+  FlightOutcome,
+  FlightWorld,
+  PhysicsStepEvents,
+  ScenarioPreset,
+} from './types';
+
+export type CreateFlightWorldOptions = {
+  scenarioIndex?: number;
+  seedOverride?: number;
+  debugOverrides?: DebugOverrides;
+  savedData?: ReturnType<typeof createDefaultFlightSave>;
+  debugEnabled?: boolean;
+};
+
+export function createFlightWorld(options: CreateFlightWorldOptions = {}): FlightWorld {
+  const saveData = options.savedData
+    ? { ...options.savedData, achievements: [...options.savedData.achievements] }
+    : createDefaultFlightSave();
+
+  const scenarioIndex = clamp(
+    Math.floor(options.scenarioIndex ?? saveData.selectedScenario ?? 0),
+    0,
+    SCENARIO_PRESETS.length - 1
+  );
+
+  let baseScenario: ScenarioPreset;
+  if (scenarioIndex === SCENARIO_PRESETS.length - 1) {
+    const seed =
+      options.seedOverride ??
+      (SCENARIO_PRESETS[scenarioIndex].seed + saveData.flightsCompleted * 7919);
+    baseScenario = buildProceduralScenario(seed);
+  } else {
+    baseScenario = {
+      ...SCENARIO_PRESETS[scenarioIndex],
+      ...(options.seedOverride !== undefined ? { seed: options.seedOverride } : {}),
+    };
+  }
+
+  const ov = options.debugOverrides;
+  const config: AircraftConfig = {
+    ...DEFAULT_AIRCRAFT_CONFIG,
+    ...(ov?.emptyMass !== undefined ? { emptyMass: Math.max(800, ov.emptyMass) } : {}),
+    ...(ov?.maxThrust !== undefined ? { maxThrust: Math.max(0, ov.maxThrust) } : {}),
+    ...(ov?.liftSlope !== undefined ? { liftSlope: Math.max(0.5, ov.liftSlope) } : {}),
+    ...(ov?.parasiticDrag !== undefined ? { parasiticDrag: Math.max(0.005, ov.parasiticDrag) } : {}),
+  };
+
+  const scenario: ScenarioPreset = {
+    ...baseScenario,
+    ...(ov?.initialFuelMass !== undefined
+      ? { initialFuelMass: clamp(ov.initialFuelMass, 0, config.maxFuelMass) }
+      : {}),
+    ...(ov?.baseWindX !== undefined ? { baseWindX: ov.baseWindX } : {}),
+    ...(ov?.baseWindY !== undefined ? { baseWindY: ov.baseWindY } : {}),
+    ...(ov?.turbulenceIntensity !== undefined
+      ? { turbulenceIntensity: clamp(ov.turbulenceIntensity, 0, 1) }
+      : {}),
+  };
+
+  const terrain = createTerrainProfile(scenario);
+  const aircraft = createInitialAircraftState(
+    config,
+    terrain,
+    scenario.passengerCount,
+    scenario.initialFuelMass
+  );
+  const passengers = createPassengers(scenario.passengerCount, scenario.seed);
+  const passengerSummary = createInitialPassengerSummary(passengers);
+  const warnings = createWarningSystemState();
+  const telemetry = createInitialTelemetry(scenario, config, terrain);
+
+  return {
+    config,
+    scenarioIndex,
+    scenario,
+    terrain,
+    aircraft,
+    passengers,
+    passengerSummary,
+    warnings,
+    telemetry,
+    phase: 'ground-prep',
+    simTime: 0,
+    report: null,
+    reportSettleTimer: 0,
+    reportPage: 0,
+    camera: {
+      x: aircraft.x + 28,
+      y: aircraft.y + 10,
+      zoom: 5.2,
+    },
+    debugEnabled: Boolean(options.debugEnabled),
+    saveData,
+    lastNormalG: 1.0,
+    lastSpecFx: 0,
+    lastSpecFy: GRAVITY,
+    lastElevator: 0,
+    lastOmegaSign: 0,
+    oscillationTimer: 0,
+    passengerTickAccum: 0,
+    stoppedTimer: 0,
+    wasAirborne: false,
+    wasStalled: false,
+    lastAudioImpact: 0,
+    lastAudioCreak: 0,
+    lastAudioTailStrike: false,
+  };
+}
+
+function concludeFlight(world: FlightWorld, outcome: FlightOutcome): void {
+  if (world.phase === 'complete' && world.report) {
+    return;
+  }
+  world.phase = 'complete';
+  world.reportSettleTimer = 0.55;
+  world.reportPage = 0;
+
+  // Final passenger pass for crash trauma if crashed
+  if (outcome === 'catastrophic_crash') {
+    stepPassengers(
+      world.passengers,
+      world.passengerSummary,
+      {
+        normalG: 18,
+        longitudinalG: 12,
+        jerkGps: 40,
+        pitchRate: Math.abs(world.aircraft.omega),
+        pitchAngle: Math.abs(world.aircraft.theta),
+        turbulence: 0,
+        oscillationLevel: 0,
+        stalled: false,
+        engineFailed: true,
+        lowTerrainScare: false,
+        impactSpeed: world.config.catastrophicImpactSpeed,
+        tailStrike: false,
+        crashed: true,
+      },
+      PASSENGER_DT
+    );
+  }
+
+  const report = evaluateFlightPerformance(
+    world.telemetry,
+    world.aircraft,
+    world.config,
+    world.passengers,
+    world.passengerSummary,
+    outcome,
+    world.scenario.seed,
+    world.saveData.achievements
+  );
+
+  world.report = report;
+  world.saveData.flightsCompleted += 1;
+  if (outcome === 'normal_landing' && !report.safetyFailed) {
+    world.saveData.successfulLandings += 1;
+  }
+  if (!report.safetyFailed) {
+    const ratingBps = Math.round(report.overallRating * 100);
+    if (ratingBps > world.saveData.bestRating) {
+      world.saveData.bestRating = ratingBps;
+    }
+  }
+  for (const ach of report.newlyUnlockedAchievements) {
+    if (!world.saveData.achievements.includes(ach)) {
+      world.saveData.achievements.push(ach);
+    }
+  }
+}
+
+function updateFlightPhase(world: FlightWorld): void {
+  if (world.phase === 'complete') return;
+
+  const ac = world.aircraft;
+  const t = world.terrain;
+  const tel = world.telemetry;
+
+  if (ac.crashed) {
+    concludeFlight(world, 'catastrophic_crash');
+    return;
+  }
+
+  switch (world.phase) {
+    case 'ground-prep':
+      if (ac.throttle >= 0.04 || Math.abs(ac.vx) >= 1.5 || !ac.onGround) {
+        world.phase = 'takeoff';
+      }
+      break;
+    case 'takeoff':
+      if (!ac.onGround && ac.agl > 12) {
+        world.phase = 'climb';
+      }
+      break;
+    case 'climb':
+      if (ac.agl >= 110 || ac.x >= t.departureEnd + 1350) {
+        world.phase = 'en-route';
+      } else if (ac.onGround && ac.x > t.departureEnd + 120) {
+        world.phase = 'landing';
+      }
+      break;
+    case 'en-route':
+      if (ac.x >= t.arrivalStart - 1400) {
+        world.phase = 'approach';
+      } else if (ac.onGround && tel.takeoffCompleted) {
+        world.phase = 'landing';
+      }
+      break;
+    case 'approach':
+      if (ac.onGround) {
+        world.phase = 'landing';
+      }
+      break;
+    case 'landing':
+      break;
+  }
+
+  // Evaluate safe stop completion (landing on arrival runway or emergency landing outside)
+  if (tel.takeoffCompleted || ac.x > t.departureEnd + 60) {
+    const nearlyStopped =
+      ac.onGround &&
+      Math.abs(ac.vx) < 0.55 &&
+      Math.abs(ac.vy) < 0.55 &&
+      ac.throttle < 0.14;
+
+    if (nearlyStopped) {
+      world.stoppedTimer += FIXED_DT;
+      const onArrival =
+        ac.x >= t.arrivalStart - 6 &&
+        ac.x <= t.arrivalEnd + 6 &&
+        ac.surface === 'arrival-runway';
+      const requiredStopTime = onArrival ? 0.65 : 0.9;
+      if (world.stoppedTimer >= requiredStopTime) {
+        concludeFlight(world, onArrival ? 'normal_landing' : 'emergency_landing');
+      }
+    } else {
+      world.stoppedTimer = 0;
+    }
+  }
+}
+
+/**
+ * Advances the entire flight simulation by exactly one fixed physics step (dt = FIXED_DT).
+ * Completely deterministic for identical initial state and control sequence.
+ */
+export function stepFlightFixed(
+  world: FlightWorld,
+  inputs: FlightControlInputs,
+  dt: number = FIXED_DT
+): PhysicsStepEvents {
+  if (world.phase === 'complete') {
+    world.reportSettleTimer = Math.max(0, world.reportSettleTimer - dt);
+    return {
+      touchdownImpactSpeed: 0,
+      touchdownSurface: null,
+      tailStrike: false,
+      bellyScrape: false,
+      gearFailed: false,
+      structuralCreak: 0,
+      crashedNow: false,
+      engineFailedNow: false,
+    };
+  }
+
+  const prevStalled = world.aircraft.stalled;
+  const prevAirborne = !world.aircraft.onGround;
+  const prevElevator = world.aircraft.elevator;
+
+  world.simTime += dt;
+
+  // 1. Physics integration
+  const events = stepAircraftPhysics(
+    world.aircraft,
+    world.config,
+    world.terrain,
+    inputs,
+    dt,
+    world.simTime
+  );
+
+  // Track discrete audio spikes for the frame renderer/audio bridge
+  if (events.touchdownImpactSpeed > world.lastAudioImpact) {
+    world.lastAudioImpact = events.touchdownImpactSpeed;
+  }
+  if (events.structuralCreak > world.lastAudioCreak) {
+    world.lastAudioCreak = events.structuralCreak;
+  }
+  if (events.tailStrike) {
+    world.lastAudioTailStrike = true;
+  }
+
+  // 2. Vestibular-filtered specific force, jerk, and oscillation metrics
+  // Human perception integrates acceleration over ~0.18s rather than 120 Hz contact micro-steps.
+  const ac = world.aircraft;
+  const filterAlpha = 1 - Math.exp(-dt / 0.18);
+  const prevSpecFx = world.lastSpecFx;
+  const prevSpecFy = world.lastSpecFy;
+  const filtSpecFx = prevSpecFx + (ac.specificForceX - prevSpecFx) * filterAlpha;
+  const filtSpecFy = prevSpecFy + (ac.specificForceY - prevSpecFy) * filterAlpha;
+  const jerkX = (filtSpecFx - prevSpecFx) / Math.max(0.001, dt);
+  const jerkY = (filtSpecFy - prevSpecFy) / Math.max(0.001, dt);
+  const jerkGps = Math.hypot(jerkX, jerkY) / GRAVITY;
+  world.lastSpecFx = filtSpecFx;
+  world.lastSpecFy = filtSpecFy;
+
+  const filtNormalG = world.lastNormalG + (ac.loadFactor - world.lastNormalG) * filterAlpha;
+  world.lastNormalG = filtNormalG;
+
+  const omegaSign = Math.abs(ac.omega) > 0.28 ? Math.sign(ac.omega) : 0;
+  if (omegaSign !== 0 && world.lastOmegaSign !== 0 && omegaSign !== world.lastOmegaSign) {
+    world.oscillationTimer = Math.min(2.0, world.oscillationTimer + 0.45);
+  } else {
+    world.oscillationTimer = Math.max(0, world.oscillationTimer - dt * 0.45);
+  }
+  if (omegaSign !== 0) {
+    world.lastOmegaSign = omegaSign;
+  }
+  const oscillationLevel = clamp(world.oscillationTimer / 1.5, 0, 1);
+
+  const wind = sampleWind(world.terrain, ac.x, ac.y, world.simTime);
+  const elevatorDeltaRate = Math.abs(ac.elevator - prevElevator) / Math.max(0.001, dt);
+
+  // 3. Cockpit warning system
+  updateWarningSystem(
+    world.warnings,
+    ac,
+    world.config,
+    world.terrain,
+    world.phase,
+    dt
+  );
+
+  // 4. Passenger simulation (10 Hz update, plus immediate update on impacts/crash)
+  world.passengerTickAccum += dt;
+  const forcePassengerUpdate =
+    events.touchdownImpactSpeed > 0.8 || events.tailStrike || events.crashedNow;
+
+  if (world.passengerTickAccum >= PASSENGER_DT || forcePassengerUpdate) {
+    const pDt = Math.max(world.passengerTickAccum, dt);
+    world.passengerTickAccum = 0;
+
+    stepPassengers(
+      world.passengers,
+      world.passengerSummary,
+      {
+        normalG: filtNormalG,
+        longitudinalG: ac.longitudinalG,
+        jerkGps: Math.min(jerkGps, 30),
+        pitchRate: Math.abs(ac.omega),
+        pitchAngle: Math.abs(ac.theta),
+        turbulence: wind.turbulenceLevel,
+        oscillationLevel,
+        stalled: ac.stalled,
+        engineFailed: !ac.engineRunning && !ac.onGround,
+        lowTerrainScare:
+          world.warnings.active.PULL_UP || world.warnings.active.TERRAIN,
+        impactSpeed: events.touchdownImpactSpeed,
+        tailStrike: events.tailStrike,
+        crashed: events.crashedNow,
+      },
+      pDt
+    );
+  }
+
+  // 5. Flight telemetry recording
+  recordTelemetryStep(
+    world.telemetry,
+    {
+      ac,
+      config: world.config,
+      terrain: world.terrain,
+      phase: world.phase,
+      passengers: world.passengerSummary,
+      events,
+      turbulenceLevel: wind.turbulenceLevel,
+      elevatorDeltaRate,
+      oscillationActive: oscillationLevel > 0.45,
+      warningCue: world.warnings.pendingAudioCue,
+      wasStalled: prevStalled,
+      wasAirborne: prevAirborne,
+    },
+    dt
+  );
+
+  world.wasStalled = ac.stalled;
+  world.wasAirborne = !ac.onGround;
+
+  // 6. Phase & completion transitions
+  updateFlightPhase(world);
+
+  // 7. Smooth visual camera tracking (strictly decoupled from physics!)
+  updateCamera(world, dt);
+
+  return events;
+}
+
+function updateCamera(world: FlightWorld, dt: number): void {
+  const ac = world.aircraft;
+  const speedNorm = clamp(ac.groundSpeed / 95, 0, 1.2);
+  const aglNorm = clamp(ac.agl / 240, 0, 1);
+
+  // Zoom out smoothly with speed & altitude for generous forward visibility
+  const targetZoom = clamp(5.4 - speedNorm * 1.9 - aglNorm * 1.3, 2.1, 5.4);
+  const lookAheadX = 16 + ac.vx * 0.72;
+  const lookAheadY = 6 + clamp(ac.vy * 0.35, -18, 22);
+
+  const targetX = ac.x + lookAheadX;
+  const targetY = Math.max(ac.y + lookAheadY, ac.y - ac.agl * 0.45 + 14);
+
+  const alpha = 1 - Math.exp(-5.5 * dt);
+  world.camera.x += (targetX - world.camera.x) * alpha;
+  world.camera.y += (targetY - world.camera.y) * alpha;
+  world.camera.zoom += (targetZoom - world.camera.zoom) * alpha;
+}
+
+/**
+ * Frame-rate independent fixed-timestep runner with catch-up cap (no spiral of death).
+ */
+export function createFixedFlightRunner() {
+  let accumulator = 0;
+
+  return {
+    step(world: FlightWorld, frameDt: number, inputs: FlightControlInputs): number {
+      const clampedDt = clamp(frameDt, 0, 0.05);
+      accumulator = Math.min(accumulator + clampedDt, FIXED_DT * MAX_SUBSTEPS);
+      let steps = 0;
+      while (accumulator + 1e-9 >= FIXED_DT && steps < MAX_SUBSTEPS) {
+        stepFlightFixed(world, inputs, FIXED_DT);
+        accumulator = Math.max(0, accumulator - FIXED_DT);
+        steps += 1;
+      }
+      return steps;
+    },
+    resetAccumulator(): void {
+      accumulator = 0;
+    },
+  };
+}

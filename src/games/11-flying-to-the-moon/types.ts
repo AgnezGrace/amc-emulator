@@ -1,0 +1,481 @@
+export type FlightPhase =
+  | 'ground-prep'
+  | 'takeoff'
+  | 'climb'
+  | 'en-route'
+  | 'approach'
+  | 'landing'
+  | 'complete';
+
+export type FlightOutcome =
+  | 'normal_landing'
+  | 'emergency_landing'
+  | 'catastrophic_crash';
+
+export type PerformanceGrade = 'S' | 'A' | 'B' | 'C' | 'D' | 'E' | 'F';
+
+export type SurfaceType = 'departure-runway' | 'arrival-runway' | 'terrain';
+
+export type ContactPointId = 'mainGear' | 'noseGear' | 'tail' | 'belly' | 'nose';
+
+export type Vec2 = {
+  x: number;
+  y: number;
+};
+
+export type ContactPointSpec = {
+  id: ContactPointId;
+  localX: number;
+  localY: number;
+  isGear: boolean;
+  maxCompression: number;
+  stiffness: number;
+  damping: number;
+};
+
+export type ContactPointRuntime = {
+  id: ContactPointId;
+  worldX: number;
+  worldY: number;
+  groundY: number;
+  penetration: number;
+  inContact: boolean;
+  compression: number;
+  normalForce: number;
+  surface: SurfaceType;
+};
+
+export type AircraftConfig = {
+  name: string;
+  emptyMass: number;          // kg
+  passengerMass: number;      // kg per passenger
+  maxFuelMass: number;        // kg
+  wingArea: number;           // m^2
+  wingSpan: number;           // m
+  chordLength: number;        // m (mean aerodynamic chord)
+  momentOfInertia: number;    // kg*m^2 (pitch Iyy)
+  maxThrust: number;          // N
+  maxFuelFlow: number;        // kg/s at 100% power
+  spoolUpTime: number;        // s
+  spoolDownTime: number;      // s
+  zeroLiftAngle: number;      // rad
+  liftSlope: number;          // 1/rad
+  criticalAoaPos: number;     // rad
+  criticalAoaNeg: number;     // rad
+  stallTransitionWidth: number; // rad
+  oswaldEfficiency: number;   // dimensionless
+  parasiticDrag: number;      // Cd0 airframe
+  gearDrag: number;           // Cd0 fixed landing gear
+  elevatorAuthority: number;  // Cm_de
+  pitchStability: number;     // Cm_alpha (negative = stable)
+  pitchDamping: number;       // Cm_q (negative = damped)
+  trimAoa: number;            // rad
+  vRotate: number;            // m/s reference rotation speed
+  vNeverExceed: number;       // m/s Vne overspeed threshold
+  maxPosLoadFactor: number;   // G structural limit (+)
+  maxNegLoadFactor: number;   // G structural limit (-)
+  softTouchdownSpeed: number; // m/s ideal vertical touchdown speed
+  hardTouchdownSpeed: number; // m/s damage onset vertical touchdown speed
+  severeTouchdownSpeed: number; // m/s severe/gear-failure threshold
+  catastrophicImpactSpeed: number; // m/s hull-loss threshold
+  contactPoints: readonly ContactPointSpec[];
+};
+
+export type AircraftForcesSnapshot = {
+  lift: Vec2;
+  drag: Vec2;
+  thrust: Vec2;
+  gravity: Vec2;
+  ground: Vec2;
+  relativeAir: Vec2;
+  liftCoeff: number;
+  dragCoeff: number;
+  flowSeparation: number;
+  airDensity: number;
+  wind: Vec2;
+  predictedClearance: number;
+  timeToTerrainImpact: number;
+};
+
+export type AircraftState = {
+  // Kinematics (SI: m, m/s, m/s^2, rad, rad/s, rad/s^2)
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  ax: number;
+  ay: number;
+  theta: number;
+  omega: number;
+  angularAccel: number;
+
+  // Mass & Propulsion
+  mass: number;
+  emptyMass: number;
+  payloadMass: number;
+  fuelMass: number;
+  initialFuelMass: number;
+  throttle: number;          // 0..1 commanded
+  rpm: number;               // 0..1 actual engine spool
+  engineRunning: boolean;
+
+  // Control Surfaces & Brakes
+  elevator: number;          // -1..+1
+  brakeInput: number;        // 0..1
+
+  // Derived Aerodynamics & Flight State
+  airspeed: number;          // m/s relative to air
+  groundSpeed: number;       // m/s horizontal/total ground speed
+  altitude: number;          // m MSL (y)
+  agl: number;               // m above terrain directly below CoM
+  verticalSpeed: number;     // m/s (vy)
+  angleOfAttack: number;     // rad
+  stalled: boolean;
+  loadFactor: number;        // G normal to aircraft body (+1 = level 1G)
+  longitudinalG: number;     // G along aircraft forward axis
+  specificForceX: number;    // m/s^2 world non-gravitational accel X
+  specificForceY: number;    // m/s^2 world non-gravitational accel Y
+
+  // Integrity & Ground State
+  structuralIntegrity: number; // 0..1
+  engineCondition: number;     // 0..1
+  landingGearCondition: number; // 0..1
+  onGround: boolean;
+  onRunway: boolean;
+  surface: SurfaceType;
+  crashed: boolean;
+  contacts: ContactPointRuntime[];
+  forces: AircraftForcesSnapshot;
+};
+
+export type ScenarioPreset = {
+  id: string;
+  name: string;
+  seed: number;
+  routeDistance: number;      // m between departure end and arrival start
+  departureRunwayLength: number; // m
+  arrivalRunwayLength: number;   // m
+  arrivalElevation: number;   // m
+  terrainMaxHeight: number;   // m
+  passengerCount: number;
+  initialFuelMass: number;    // kg
+  baseWindX: number;          // m/s (+ tailwind, - headwind)
+  baseWindY: number;          // m/s vertical wind bias
+  turbulenceIntensity: number; // 0..1
+  windShearStrength: number;  // m/s peak shear
+};
+
+export type TerrainSample = {
+  height: number;
+  slope: number; // dy/dx
+  normalX: number;
+  normalY: number;
+  surface: SurfaceType;
+};
+
+export type WindSample = {
+  wx: number;
+  wy: number;
+  turbulenceLevel: number; // 0..1 instantaneous turbulence magnitude
+};
+
+export type TerrainProfile = {
+  seed: number;
+  departureStart: number;
+  departureEnd: number;
+  departureElevation: number;
+  arrivalStart: number;
+  arrivalEnd: number;
+  arrivalElevation: number;
+  totalLength: number;
+  sampleStep: number;
+  heights: Float32Array;
+  maxTerrainHeight: number;
+  baseWindX: number;
+  baseWindY: number;
+  turbulenceIntensity: number;
+  windShearStrength: number;
+  windShearAltitude: number;
+  gustPhases: readonly number[];
+};
+
+export type PassengerCondition =
+  | 'calm'
+  | 'uncomfortable'
+  | 'anxious'
+  | 'nauseous'
+  | 'terrified'
+  | 'injured'
+  | 'deceased';
+
+export type PassengerEntity = {
+  id: number;
+  seat: string;
+  health: number;               // 0..100
+  comfort: number;              // 0..100
+  anxiety: number;              // 0..100
+  nausea: number;               // 0..100
+  motionSensitivity: number;    // 0.75..1.30
+  stressTolerance: number;      // 0.75..1.30
+  recoveryRate: number;         // 0.75..1.25
+  cumulativeDiscomfort: number; // monotonic >= 0
+  peakAnxiety: number;          // 0..100 monotonic
+  injurySeverity: number;       // 0..100 monotonic (never decreases)
+  condition: PassengerCondition;
+};
+
+export type CabinAudioState =
+  | 'calm'
+  | 'murmuring'
+  | 'nervous'
+  | 'gasps'
+  | 'panic'
+  | 'screaming'
+  | 'silence';
+
+export type PassengerSummary = {
+  total: number;
+  alive: number;
+  injured: number;
+  severelyInjured: number;
+  deceased: number;
+  averageComfort: number;
+  minComfort: number;
+  averageAnxiety: number;
+  averageNausea: number;
+  terrifiedRatio: number;
+  panicEvents: number;
+  cabinAudioState: CabinAudioState;
+  gaspImpulse: number; // 0..1 transient spike for audio
+};
+
+export type WarningId =
+  | 'PULL_UP'
+  | 'STALL'
+  | 'ENGINE_FAILURE'
+  | 'TERRAIN'
+  | 'SINK_RATE'
+  | 'TOO_LOW_GEAR'
+  | 'DONT_SINK'
+  | 'OVERSPEED'
+  | 'LOW_FUEL';
+
+export type WarningDefinition = {
+  id: WarningId;
+  text: string;
+  priority: number;
+  repeatInterval: number; // s
+  severity: 'critical' | 'caution';
+};
+
+export type WarningSystemState = {
+  active: Record<WarningId, boolean>;
+  cooldowns: Record<WarningId, number>;
+  currentAudioWarning: WarningId | null;
+  currentAudioTimer: number;
+  triggeredCount: number;
+  distinctTriggered: WarningId[];
+  pendingAudioCue: WarningId | null;
+};
+
+export type FlightTelemetry = {
+  duration: number;
+  airborneDuration: number;
+  takeoffCompleted: boolean;
+  takeoffRollDuration: number;
+  takeoffDistanceUsed: number;
+  takeoffRunwayLength: number;
+  rotationSpeed: number;
+  rotationPitchPeak: number;
+  takeoffTailStrikes: number;
+  takeoffGroundDamage: number;
+  takeoffAccelSmoothnessPenalty: number;
+  initialClimbStabilityPenalty: number;
+  takeoffDiscomfortIntegral: number;
+
+  // Stability
+  stallDuration: number;
+  stallEvents: number;
+  stallRecoveries: number;
+  overspeedDuration: number;
+  excessiveOscillationDuration: number;
+  abruptControlEvents: number;
+  unstableFlightDuration: number;
+  dangerousTerrainDuration: number;
+  pilotLoadPenaltyIntegral: number;
+  environmentalTurbulenceExposure: number;
+
+  // Passenger history (monotonic time-weighted)
+  comfortWeightedSum: number;
+  comfortWeightTotal: number;
+  minComfortWeightedSum: number;
+  anxietyExposureIntegral: number;
+  nauseaExposureIntegral: number;
+  extremeGExposureIntegral: number;
+  maxLoadFactor: number;
+  minLoadFactor: number;
+  panicEvents: number;
+
+  // Aircraft Management
+  initialFuelMass: number;
+  finalFuelMass: number;
+  referenceFuelBurn: number;
+  engineOveruseDuration: number;
+  envelopeViolationDuration: number;
+  engineFailedInFlight: boolean;
+  emergencyHandledWell: boolean;
+
+  // Landing
+  approachSampleTime: number;
+  approachInstabilityIntegral: number;
+  touchdownCount: number;
+  firstTouchdownVerticalSpeed: number; // m/s (positive magnitude)
+  maxTouchdownVerticalSpeed: number;
+  touchdownHorizontalSpeed: number;
+  touchdownPitch: number;              // rad
+  touchdownLoadFactor: number;
+  touchdownOnArrivalRunway: boolean;
+  bounceCount: number;
+  brakingJerkIntegral: number;
+  stoppingPositionRatio: number;       // 0..1 within arrival runway, -1 if outside
+  touchdownDiscomfortSpike: number;
+  landingTailStrikes: number;
+  gearCollapsed: boolean;
+
+  // Warnings & Outcome
+  criticalWarningCount: number;
+  distinctCriticalWarnings: WarningId[];
+  failedDuringTakeoff: boolean;
+};
+
+export type EvaluationWeights = {
+  takeoff: number;
+  stability: number;
+  comfort: number;
+  management: number;
+  landing: number;
+};
+
+export type CategoryScores = {
+  takeoff: number;
+  stability: number;
+  comfort: number;
+  management: number;
+  landing: number;
+};
+
+export type AchievementId =
+  | 'the-gentleman'
+  | 'the-feather'
+  | 'newtons-disciple'
+  | 'against-all-odds'
+  | 'never-again'
+  | 'the-uninsurable'
+  | 'the-loser'
+  | 'not-quite-the-moon'
+  | 'the-perfectionist';
+
+export type AchievementDef = {
+  id: AchievementId;
+  title: string;
+  description: string;
+};
+
+export type FlightEvaluationReport = {
+  overallRating: number;       // 0..100 (2 decimal places)
+  grade: PerformanceGrade;
+  outcome: FlightOutcome;
+  safetyFailed: boolean;
+  categories: CategoryScores;
+  passengersAlive: number;
+  passengersTotal: number;
+  passengersInjured: number;
+  passengersDeceased: number;
+  aircraftIntegrity: number;   // 0..100%
+  remainingFuelPercent: number; // 0..100%
+  flightDuration: number;      // s
+  stallEvents: number;
+  criticalWarnings: number;
+  maxLoadFactor: number;
+  touchdownVerticalSpeed: number; // m/s
+  feedbackComment: string;
+  newlyUnlockedAchievements: AchievementId[];
+};
+
+export type FlightSaveData = {
+  version: 1;
+  bestRating: number;          // 0..10000 (basis points for integer save precision)
+  flightsCompleted: number;
+  successfulLandings: number;
+  selectedScenario: number;
+  achievements: AchievementId[];
+};
+
+export type PhysicsStepEvents = {
+  touchdownImpactSpeed: number;
+  touchdownSurface: SurfaceType | null;
+  tailStrike: boolean;
+  bellyScrape: boolean;
+  gearFailed: boolean;
+  structuralCreak: number; // 0..1
+  crashedNow: boolean;
+  engineFailedNow: boolean;
+};
+
+export type FlightControlInputs = {
+  pitchInput: number;   // -1 (nose down) .. +1 (nose up)
+  throttleDelta: number; // -1 (decrease) .. +1 (increase)
+  brake: boolean;
+};
+
+export type DebugOverrides = {
+  emptyMass?: number;
+  maxThrust?: number;
+  initialFuelMass?: number;
+  baseWindX?: number;
+  baseWindY?: number;
+  turbulenceIntensity?: number;
+  liftSlope?: number;
+  parasiticDrag?: number;
+  disableEngineFailure?: boolean;
+};
+
+export type CameraState = {
+  x: number;
+  y: number;
+  zoom: number; // pixels per meter
+};
+
+export type FlightWorld = {
+  config: AircraftConfig;
+  scenarioIndex: number;
+  scenario: ScenarioPreset;
+  terrain: TerrainProfile;
+  aircraft: AircraftState;
+  passengers: PassengerEntity[];
+  passengerSummary: PassengerSummary;
+  warnings: WarningSystemState;
+  telemetry: FlightTelemetry;
+  phase: FlightPhase;
+  simTime: number;
+  report: FlightEvaluationReport | null;
+  reportSettleTimer: number;
+  reportPage: 0 | 1;
+  camera: CameraState;
+  debugEnabled: boolean;
+  saveData: FlightSaveData;
+  // Internal tracking helpers
+  lastNormalG: number;
+  lastSpecFx: number;
+  lastSpecFy: number;
+  lastElevator: number;
+  lastOmegaSign: number;
+  oscillationTimer: number;
+  passengerTickAccum: number;
+  stoppedTimer: number;
+  wasAirborne: boolean;
+  wasStalled: boolean;
+  lastAudioImpact: number;
+  lastAudioCreak: number;
+  lastAudioTailStrike: boolean;
+};
