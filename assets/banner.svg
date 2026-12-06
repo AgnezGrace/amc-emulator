@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="400" viewBox="0 0 1200 400" role="img" aria-labelledby="title desc">
+  <title id="title">PROJECT AMC</title>
+  <desc id="desc">Lunarica Group presents Project AMC. Everything is math.</desc>
+  <rect width="1200" height="400" fill="#050505"/>
+  <g font-family="Arial, Helvetica, sans-serif" text-anchor="middle">
+    <text x="600" y="138" font-size="21" letter-spacing="7" fill="#9a9a9a">LUNARICA GROUP PRESENTS</text>
+    <text x="600" y="232" font-size="88" letter-spacing="16" fill="#f5f5f5">PROJECT AMC</text>
+    <text x="600" y="292" font-size="20" letter-spacing="7" fill="#9a9a9a">EVERYTHING IS MATH.</text>
+  </g>
+</svg>

@@ -1,3 +1,5 @@
+![PROJECT AMC — Lunarica Group presents, everything is math.](assets/banner.svg)
+
 # AMC — Adaptive Modular Console
 
 Mobile-first adaptive modular console emulator built with React, TypeScript, Vite, and Tailwind CSS. Each game cartridge dynamically reconfigures the console shell, physical/touch controls, universal layout editor, and `.amc` portable memory card saves.
