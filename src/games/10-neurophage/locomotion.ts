@@ -12,6 +12,11 @@ import {
   wrapAngle,
 } from './arena';
 import {
+  computeNavWaypointInto,
+  hasLineOfSight,
+  pushPointOutOfWallsInto,
+} from './labyrinth';
+import {
   computeEffectiveBodyRadius,
   computeLimbBalance,
   computeLimbSocketWorldInto,
@@ -33,15 +38,66 @@ type DriveVector = {
 
 const DRIVE_SCRATCH: DriveVector = { dirX: 0, dirY: 0, driveStrength: 0, targetAngle: null };
 const IDEAL_FOOT_SCRATCH: Vec2 = { x: 0, y: 0 };
+const WAYPOINT_SCRATCH: Vec2 = { x: 0, y: 0 };
 
 function limbHash(seed: number, stepIndex: number): number {
   const x = Math.sin(seed * 12.9898 + stepIndex * 78.233) * 43758.5453;
   return x - Math.floor(x);
 }
 
+function resolveNavSteerTargetInto(
+  world: NeurophageWorld,
+  org: OrganismState,
+  goalX: number,
+  goalY: number,
+  fieldSlot: 'player' | 'bot' | 'scratch',
+  dt: number,
+  out: Vec2
+): Vec2 {
+  if (world.walls.length === 0) {
+    out.x = goalX;
+    out.y = goalY;
+    return out;
+  }
+
+  const cache = org.navCache;
+  cache.repathTimer = Math.max(0, cache.repathTimer - dt);
+  const goalMovedSq =
+    (goalX - cache.goalX) * (goalX - cache.goalX) +
+    (goalY - cache.goalY) * (goalY - cache.goalY);
+  const wpDistSq =
+    (org.x - cache.waypointX) * (org.x - cache.waypointX) +
+    (org.y - cache.waypointY) * (org.y - cache.waypointY);
+
+  if (!cache.valid || cache.repathTimer <= 0 || goalMovedSq > 196 || wpDistSq < 324) {
+    computeNavWaypointInto(
+      world,
+      org.x,
+      org.y,
+      goalX,
+      goalY,
+      org.bodyRadius,
+      fieldSlot,
+      WAYPOINT_SCRATCH
+    );
+    cache.goalX = goalX;
+    cache.goalY = goalY;
+    cache.waypointX = WAYPOINT_SCRATCH.x;
+    cache.waypointY = WAYPOINT_SCRATCH.y;
+    cache.repathTimer = 0.085;
+    cache.valid = true;
+  }
+
+  out.x = cache.waypointX;
+  out.y = cache.waypointY;
+  return out;
+}
+
 function computeDesiredDriveVector(
+  world: NeurophageWorld,
   org: OrganismState,
   opponent: OrganismState,
+  dt: number,
   out: DriveVector
 ): DriveVector {
   if (!org.alive) {
@@ -55,7 +111,7 @@ function computeDesiredDriveVector(
   if (org.attack.phase === 'committed' || org.attack.phase === 'active') {
     out.dirX = Math.cos(org.attack.lockedAngle);
     out.dirY = Math.sin(org.attack.lockedAngle);
-    out.driveStrength = org.attack.expression === 'lunge' ? 0.58 : 0.16;
+    out.driveStrength = org.attack.expression === 'lunge' ? 0.52 : 0.14;
     out.targetAngle = org.attack.lockedAngle;
     return out;
   }
@@ -67,22 +123,36 @@ function computeDesiredDriveVector(
     const desiredAngle = dist > 1e-4 ? Math.atan2(toOppY, toOppX) : org.angle;
     out.dirX = dist > 1e-4 ? toOppX / dist : 0;
     out.dirY = dist > 1e-4 ? toOppY / dist : 0;
-    out.driveStrength = 0.2;
+    out.driveStrength = 0.18;
     out.targetAngle = desiredAngle;
     return out;
   }
 
   if (org.attack.phase === 'recovering') {
     if (org.intent.kind === 'move') {
-      const dx = org.intent.target.x - org.x;
-      const dy = org.intent.target.y - org.y;
-      const dist = Math.hypot(dx, dy);
-      if (dist > NEUROPHAGE_CONFIG.arrivalStopRadius) {
-        out.dirX = dx / dist;
-        out.dirY = dy / dist;
-        out.driveStrength = 0.36;
-        out.targetAngle = Math.atan2(dy, dx);
-        return out;
+      const goalX = org.intent.target.x;
+      const goalY = org.intent.target.y;
+      const goalDist = Math.hypot(goalX - org.x, goalY - org.y);
+      if (goalDist > NEUROPHAGE_CONFIG.arrivalStopRadius) {
+        const steer = resolveNavSteerTargetInto(
+          world,
+          org,
+          goalX,
+          goalY,
+          'scratch',
+          dt,
+          WAYPOINT_SCRATCH
+        );
+        const dx = steer.x - org.x;
+        const dy = steer.y - org.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > 1e-4) {
+          out.dirX = dx / dist;
+          out.dirY = dy / dist;
+          out.driveStrength = 0.44;
+          out.targetAngle = Math.atan2(dy, dx);
+          return out;
+        }
       }
     }
     out.dirX = 0;
@@ -93,15 +163,43 @@ function computeDesiredDriveVector(
   }
 
   if (org.intent.kind === 'attack') {
+    const directLos =
+      world.walls.length === 0 ||
+      hasLineOfSight(world, org.x, org.y, opponent.x, opponent.y, org.bodyRadius * 0.78);
+
+    if (!directLos) {
+      const fieldSlot = opponent.side === 'player' ? 'player' : 'bot';
+      const steer = resolveNavSteerTargetInto(
+        world,
+        org,
+        opponent.x,
+        opponent.y,
+        fieldSlot,
+        dt,
+        WAYPOINT_SCRATCH
+      );
+      const dx = steer.x - org.x;
+      const dy = steer.y - org.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist > 1e-4) {
+        out.dirX = dx / dist;
+        out.dirY = dy / dist;
+        out.driveStrength = 1;
+        out.targetAngle = Math.atan2(dy, dx);
+        return out;
+      }
+    }
+
     const dx = opponent.x - org.x;
     const dy = opponent.y - org.y;
     const dist = Math.hypot(dx, dy);
     if (dist > 1e-4) {
       const dirX = dx / dist;
       const dirY = dy / dist;
-      const idealStop = Math.max(44, org.attack.reach * 0.72);
+      // Hold slightly further back than face-to-face contact to reward spacing over body-sticking
+      const idealStop = Math.max(54, org.attack.reach * 0.78);
       const strength =
-        dist > idealStop ? 1 : clamp((dist - 34) / Math.max(1, idealStop - 34), 0.2, 0.88);
+        dist > idealStop ? 1 : clamp((dist - 40) / Math.max(1, idealStop - 40), 0.14, 0.85);
       out.dirX = dirX;
       out.dirY = dirY;
       out.driveStrength = strength;
@@ -116,12 +214,12 @@ function computeDesiredDriveVector(
   }
 
   if (org.intent.kind === 'move') {
-    const dx = org.intent.target.x - org.x;
-    const dy = org.intent.target.y - org.y;
-    const dist = Math.hypot(dx, dy);
-    if (dist <= NEUROPHAGE_CONFIG.arrivalStopRadius) {
+    const goalX = org.intent.target.x;
+    const goalY = org.intent.target.y;
+    const goalDist = Math.hypot(goalX - org.x, goalY - org.y);
+    if (goalDist <= NEUROPHAGE_CONFIG.arrivalStopRadius) {
       const speed = Math.hypot(org.vx, org.vy);
-      if (speed < 20) {
+      if (speed < 26) {
         org.intent = { kind: 'idle' };
       }
       out.dirX = 0;
@@ -130,14 +228,38 @@ function computeDesiredDriveVector(
       out.targetAngle = null;
       return out;
     }
-    const slowScale = clamp(
-      (dist - NEUROPHAGE_CONFIG.arrivalStopRadius) /
-        (NEUROPHAGE_CONFIG.arrivalSlowRadius - NEUROPHAGE_CONFIG.arrivalStopRadius),
-      0.26,
-      1
+
+    const steer = resolveNavSteerTargetInto(
+      world,
+      org,
+      goalX,
+      goalY,
+      'scratch',
+      dt,
+      WAYPOINT_SCRATCH
     );
-    out.dirX = dx / dist;
-    out.dirY = dy / dist;
+    const dx = steer.x - org.x;
+    const dy = steer.y - org.y;
+    const steerDist = Math.hypot(dx, dy);
+    if (steerDist <= 1e-4) {
+      out.dirX = 0;
+      out.dirY = 0;
+      out.driveStrength = 0;
+      out.targetAngle = null;
+      return out;
+    }
+
+    const steeringToFinal = Math.hypot(steer.x - goalX, steer.y - goalY) < 6;
+    const slowScale = steeringToFinal
+      ? clamp(
+          (goalDist - NEUROPHAGE_CONFIG.arrivalStopRadius) /
+            Math.max(1, NEUROPHAGE_CONFIG.arrivalSlowRadius - NEUROPHAGE_CONFIG.arrivalStopRadius),
+          0.26,
+          1
+        )
+      : 1;
+    out.dirX = dx / steerDist;
+    out.dirY = dy / steerDist;
     out.driveStrength = slowScale;
     out.targetAngle = Math.atan2(dy, dx);
     return out;
@@ -171,8 +293,8 @@ function computeIdealFootTargetInto(
   let targetY = socket.y + natY * restDist;
 
   // Predictive velocity + drive lead so tentacles reach forward into motion & turns
-  const strideLead = driveStrength > 0.06 ? limb.maxReach * 0.34 * driveStrength : 0;
-  const velLeadTime = 0.14;
+  const strideLead = driveStrength > 0.06 ? limb.maxReach * 0.36 * driveStrength : 0;
+  const velLeadTime = 0.13;
   targetX += dirX * strideLead + org.vx * velLeadTime;
   targetY += dirY * strideLead + org.vy * velLeadTime;
 
@@ -204,7 +326,9 @@ function computeIdealFootTargetInto(
     targetY = socket.y + relY * scale;
   }
 
-  return clampToArenaInto(world, targetX, targetY, 4, out);
+  return world.walls.length > 0
+    ? pushPointOutOfWallsInto(world, targetX, targetY, 3, out)
+    : clampToArenaInto(world, targetX, targetY, 4, out);
 }
 
 function beginLimbStep(
@@ -231,7 +355,7 @@ function beginLimbStep(
     speedRatio
   );
   const agilityScale = Math.max(0.45, (0.68 + 0.32 * limb.integrity) * contractionScale);
-  limb.stepDuration = clamp(baseDur / agilityScale, 0.072, 0.26);
+  limb.stepDuration = clamp(baseDur / agilityScale, 0.055, 0.24);
 
   computeIdealFootTargetInto(
     world,
@@ -270,13 +394,13 @@ function beginIdleProbeStep(
       : clamp(limb.restDistFactor - 0.14, 0.42, 0.78);
   const probeDist = limb.maxReach * targetFactor;
 
-  clampToArenaInto(
-    world,
-    socket.x + Math.cos(probeAngle) * probeDist,
-    socket.y + Math.sin(probeAngle) * probeDist,
-    4,
-    limb.targetAnchorWorld
-  );
+  const rawX = socket.x + Math.cos(probeAngle) * probeDist;
+  const rawY = socket.y + Math.sin(probeAngle) * probeDist;
+  if (world.walls.length > 0) {
+    pushPointOutOfWallsInto(world, rawX, rawY, 3, limb.targetAnchorWorld);
+  } else {
+    clampToArenaInto(world, rawX, rawY, 4, limb.targetAnchorWorld);
+  }
 }
 
 function spawnSlimeResidue(
@@ -553,7 +677,7 @@ export function stepOrganismLocomotion(
 
   stepFeedingDynamics(world, org, opponent, dt);
 
-  const drive = computeDesiredDriveVector(org, opponent, DRIVE_SCRATCH);
+  const drive = computeDesiredDriveVector(world, org, opponent, dt, DRIVE_SCRATCH);
   const balance = computeLimbBalance(org);
   const contractionScale = getVenomContractionScale(org);
   const tractionScale = getVenomTractionScale(org);
@@ -712,10 +836,10 @@ export function stepOrganismLocomotion(
           limb.tension = clamp(0.28 + pullAlign * 0.64 * drive.driveStrength, 0.16, 1);
         } else {
           if (currentSpeed > 4) {
-            const brakeScale = 2.8 * limb.integrity * grip * contractionScale;
-            limbFx = -org.vx * brakeScale * 0.35;
-            limbFy = -org.vy * brakeScale * 0.35;
-            limb.tension = clamp(currentSpeed / 160, 0.12, 0.68);
+            const brakeScale = 3.8 * limb.integrity * grip * contractionScale;
+            limbFx = -org.vx * brakeScale * 0.42;
+            limbFy = -org.vy * brakeScale * 0.42;
+            limb.tension = clamp(currentSpeed / 180, 0.12, 0.72);
           } else {
             const restDist = limb.maxReach * limb.restDistFactor;
             const springErr = dist - restDist;
@@ -768,7 +892,11 @@ export function stepOrganismLocomotion(
       limb.tension = 0.06 + lift * 0.14;
 
       if (limb.stepProgress >= 1) {
-        clampToArenaInto(world, limb.tipWorld.x, limb.tipWorld.y, 4, limb.anchorWorld);
+        if (world.walls.length > 0) {
+          pushPointOutOfWallsInto(world, limb.tipWorld.x, limb.tipWorld.y, 3, limb.anchorWorld);
+        } else {
+          clampToArenaInto(world, limb.tipWorld.x, limb.tipWorld.y, 4, limb.anchorWorld);
+        }
         limb.tipWorld.x = limb.anchorWorld.x;
         limb.tipWorld.y = limb.anchorWorld.y;
         limb.state = 'anchored';
@@ -1018,7 +1146,7 @@ export function stepOrganismLocomotion(
   const nextSpeed = Math.hypot(org.vx, org.vy);
   const cap =
     org.attack.phase === 'active' && org.attack.expression === 'lunge'
-      ? Math.max(integritySpeedCap, 355)
+      ? Math.max(integritySpeedCap, NEUROPHAGE_CONFIG.maxSpeed * 1.12)
       : integritySpeedCap;
   if (nextSpeed > cap && nextSpeed > 1e-4) {
     const s = cap / nextSpeed;
@@ -1036,7 +1164,7 @@ export function stepOrganismLocomotion(
     const turnAuthority =
       (0.24 + 0.76 * clamp(balance.totalIntegrity / NEUROPHAGE_CONFIG.limbCount, 0, 1)) *
       contractionScale;
-    steeringTorque = err * 2250 * turnAuthority;
+    steeringTorque = err * 2850 * turnAuthority;
   }
 
   const angularDrag = -org.angularVelocity * NEUROPHAGE_CONFIG.angularDamping * org.momentOfInertia;

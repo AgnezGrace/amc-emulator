@@ -11,11 +11,13 @@ import {
   PLANNER_SCORES_LEN,
   PLANNER_STATE_LEN,
   PLANNER_TACTIC_COUNT,
+  PLANNER_WALLS_LEN,
   PLANNER_WEIGHTS_LEN,
   evaluateNeurophageRollouts,
   evaluateNeurophageRolloutsTs,
   getCortexPlannerRuntime,
   loadCortexWasmFromBytes,
+  packWallsBuffer,
   resetCortexWasmForTests,
 } from './cortexPlanner';
 import { cortexSlot, readCheckpoint, saveCheckpoint } from './memoryStore';
@@ -182,7 +184,7 @@ test('Self-play trained weights file exists, improves fitness, and matches DEFAU
     weights: number[];
   };
 
-  assert.equal(raw.version, 1);
+  assert.equal(raw.version, 2);
   assert.equal(raw.weights.length, PLANNER_WEIGHTS_LEN);
   assert.ok(
     raw.trainedFitness > raw.baselineFitness,
@@ -210,16 +212,25 @@ test('Rust/WASM kernel matches TypeScript fallback numerically (< 1e-4) and meet
   const state = new Float32Array(PLANNER_STATE_LEN);
   const priors = new Float32Array(PLANNER_PRIORS_LEN);
   const weights = new Float32Array(PLANNER_WEIGHTS_LEN);
+  const walls = new Float32Array(PLANNER_WALLS_LEN);
   const wasmScores = new Float32Array(PLANNER_SCORES_LEN);
   const tsScores = new Float32Array(PLANNER_SCORES_LEN);
   weights.set(DEFAULT_TRAINED_WEIGHTS);
+  const { WHITE_LABYRINTH_WALLS } = await import('../games/10-neurophage/labyrinth');
 
   const rng = createDetRng(0x9e3779b9);
-  for (let caseIdx = 0; caseIdx < 25; caseIdx += 1) {
-    state[0] = 60 + rng() * 240;
-    state[1] = 80 + rng() * 440;
-    state[2] = (rng() - 0.5) * 320;
-    state[3] = (rng() - 0.5) * 320;
+  for (let caseIdx = 0; caseIdx < 30; caseIdx += 1) {
+    const useMaze = caseIdx >= 10;
+    if (useMaze) {
+      packWallsBuffer(WHITE_LABYRINTH_WALLS, walls);
+    } else {
+      walls[0] = 0;
+    }
+
+    state[0] = 40 + rng() * 280;
+    state[1] = 60 + rng() * 520;
+    state[2] = (rng() - 0.5) * 380;
+    state[3] = (rng() - 0.5) * 380;
     state[4] = (rng() - 0.5) * Math.PI * 2;
     state[5] = 0.2 + rng() * 0.8;
     state[6] = rng() > 0.5 ? 1 : 0;
@@ -229,10 +240,10 @@ test('Rust/WASM kernel matches TypeScript fallback numerically (< 1e-4) and meet
     state[10] = Math.floor(rng() * 5);
     state[11] = rng() * 0.3;
 
-    state[12] = 60 + rng() * 240;
-    state[13] = 80 + rng() * 440;
-    state[14] = (rng() - 0.5) * 320;
-    state[15] = (rng() - 0.5) * 320;
+    state[12] = 40 + rng() * 280;
+    state[13] = 60 + rng() * 520;
+    state[14] = (rng() - 0.5) * 380;
+    state[15] = (rng() - 0.5) * 380;
     state[16] = (rng() - 0.5) * Math.PI * 2;
     state[17] = 0.2 + rng() * 0.8;
     state[18] = rng() > 0.5 ? 1 : 0;
@@ -243,8 +254,8 @@ test('Rust/WASM kernel matches TypeScript fallback numerically (< 1e-4) and meet
     state[23] = rng() * 0.3;
 
     state[24] = 360;
-    state[25] = 600;
-    state[26] = 18;
+    state[25] = useMaze ? 640 : 600;
+    state[26] = useMaze ? 12 : 18;
     state[27] = rng();
     state[28] = Math.floor(rng() * 1_000_000) + 1;
     state[29] = 16;
@@ -268,15 +279,16 @@ test('Rust/WASM kernel matches TypeScript fallback numerically (< 1e-4) and meet
       state,
       priors,
       weights,
-      wasmScores
+      wasmScores,
+      walls
     );
     assert.equal(runtime, 'wasm');
-    const tsBest = evaluateNeurophageRolloutsTs(state, priors, weights, tsScores);
+    const tsBest = evaluateNeurophageRolloutsTs(state, priors, weights, tsScores, walls);
 
     for (let i = 0; i < PLANNER_TACTIC_COUNT; i += 1) {
       assert.ok(
         Math.abs(wasmScores[i] - tsScores[i]) < 1e-4,
-        `Case ${caseIdx} tactic ${i} parity diff: wasm=${wasmScores[i]} ts=${tsScores[i]}`
+        `Case ${caseIdx} (maze=${useMaze}) tactic ${i} parity diff: wasm=${wasmScores[i]} ts=${tsScores[i]}`
       );
     }
     assert.equal(wasmBest, tsBest, `Case ${caseIdx} best tactic mismatch: wasm=${wasmBest} ts=${tsBest}`);
@@ -284,26 +296,30 @@ test('Rust/WASM kernel matches TypeScript fallback numerically (< 1e-4) and meet
     assert.ok(Math.abs(wasmScores[11] - tsScores[11]) < 1e-4);
   }
 
-  // Benchmark both kernels on full Threat 1.0 rollout budget (24 rollouts x 16 steps x 9 tactics)
+  // Benchmark both kernels inside the White Labyrinth at full Threat 1.0 rollout budget (24 x 16 x 9)
+  packWallsBuffer(WHITE_LABYRINTH_WALLS, walls);
+  state[24] = 360;
+  state[25] = 640;
+  state[26] = 12;
   state[29] = 24;
   state[30] = 16;
   for (let w = 0; w < 5; w += 1) {
-    evaluateNeurophageRollouts(state, priors, weights, wasmScores);
-    evaluateNeurophageRolloutsTs(state, priors, weights, tsScores);
+    evaluateNeurophageRollouts(state, priors, weights, wasmScores, walls);
+    evaluateNeurophageRolloutsTs(state, priors, weights, tsScores, walls);
   }
-  const iters = 150;
+  const iters = 100;
   const t0 = performance.now();
   for (let i = 0; i < iters; i += 1) {
-    evaluateNeurophageRollouts(state, priors, weights, wasmScores);
+    evaluateNeurophageRollouts(state, priors, weights, wasmScores, walls);
   }
   const wasmMs = (performance.now() - t0) / iters;
 
   const t1 = performance.now();
   for (let i = 0; i < iters; i += 1) {
-    evaluateNeurophageRolloutsTs(state, priors, weights, tsScores);
+    evaluateNeurophageRolloutsTs(state, priors, weights, tsScores, walls);
   }
   const tsMs = (performance.now() - t1) / iters;
 
-  assert.ok(wasmMs < 2.0, `WASM rollout exceeded 2ms budget: ${wasmMs.toFixed(3)}ms`);
-  assert.ok(tsMs < 4.0, `TS rollout exceeded 4ms budget: ${tsMs.toFixed(3)}ms`);
+  assert.ok(wasmMs < 2.0, `WASM labyrinth rollout exceeded 2ms budget: ${wasmMs.toFixed(3)}ms`);
+  assert.ok(tsMs < 4.0, `TS labyrinth rollout exceeded 4ms budget: ${tsMs.toFixed(3)}ms`);
 });

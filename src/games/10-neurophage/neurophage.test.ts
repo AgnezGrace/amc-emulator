@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { createDefaultLayout } from '../../core/layoutEngine';
 import {
   isGameId,
@@ -20,6 +22,13 @@ import {
   resetNeurophageDuel,
   stepNeurophageFixed,
 } from './engine';
+import {
+  WHITE_LABYRINTH_WALLS,
+  distanceToNearestObstacle,
+  ensureBfsField,
+  hasLineOfSight,
+  nearestFreeCell,
+} from './labyrinth';
 import { stepOrganismLocomotion } from './locomotion';
 import { buildOrganismContour, computeLimbBalance, countFunctionalLimbs } from './morphology';
 import { createRendererCache, renderNeurophageWorld } from './renderer';
@@ -67,10 +76,12 @@ test('tap movement crawls physically to a valid destination and a new tap replac
   const world = createNeurophageWorld(101);
   world.phase = 'playing';
   world.openingTimer = 0;
+  world.bot.decisionTimer = 999;
+  world.bot.commitmentTimer = 999;
   const startX = world.player.x;
   const startY = world.player.y;
 
-  const firstTarget = { x: 280, y: 420 };
+  const firstTarget = { x: 224, y: 432 };
   const tap1 = handleArenaTap(world, firstTarget.x, firstTarget.y);
   assert.equal(tap1.kind, 'move');
   assert.equal(world.player.intent.kind, 'move');
@@ -84,7 +95,7 @@ test('tap movement crawls physically to a valid destination and a new tap replac
   const midX = world.player.x;
   assert.ok(midX > startX + 18);
 
-  const secondTarget = { x: 95, y: 460 };
+  const secondTarget = { x: 140, y: 460 };
   const tap2 = handleArenaTap(world, secondTarget.x, secondTarget.y);
   assert.equal(tap2.kind, 'move');
   assert.equal(world.player.intent.kind, 'move');
@@ -102,7 +113,7 @@ test('tap movement crawls physically to a valid destination and a new tap replac
 });
 
 test('enemy targeting emits explicit intent-detection event and distant attacks allow more reaction time', () => {
-  const closeWorld = createNeurophageWorld(202);
+  const closeWorld = createNeurophageWorld(202, undefined, undefined, 'open');
   closeWorld.phase = 'playing';
   closeWorld.player.x = 180;
   closeWorld.player.y = 320;
@@ -116,7 +127,7 @@ test('enemy targeting emits explicit intent-detection event and distant attacks 
   assert.equal(closeTap.intentEvent.acknowledgedByBot, true);
   assert.equal(closeWorld.bot.pendingThreat?.id, closeTap.intentEvent.id);
 
-  const farWorld = createNeurophageWorld(202);
+  const farWorld = createNeurophageWorld(202, undefined, undefined, 'open');
   farWorld.phase = 'playing';
   farWorld.player.x = 180;
   farWorld.player.y = 490;
@@ -134,7 +145,7 @@ test('enemy targeting emits explicit intent-detection event and distant attacks 
 });
 
 test('target detection does not guarantee evasion at point-blank range', () => {
-  const world = createNeurophageWorld(303);
+  const world = createNeurophageWorld(303, undefined, undefined, 'open');
   world.phase = 'playing';
   world.player.x = 180;
   world.player.y = 292;
@@ -159,7 +170,7 @@ test('target detection does not guarantee evasion at point-blank range', () => {
 });
 
 test('committed attacks can miss, consume venom on commit, trigger cooldown, and allow ordinary attacks during cooldown', () => {
-  const world = createNeurophageWorld(404);
+  const world = createNeurophageWorld(404, undefined, undefined, 'open');
   world.phase = 'playing';
   world.player.x = 180;
   world.player.y = 330;
@@ -211,7 +222,7 @@ test('committed attacks can miss, consume venom on commit, trigger cooldown, and
 });
 
 test('limb damage reduces physical traction, destroyed limbs give zero propulsion, and asymmetric damage causes directional drift', () => {
-  const intactWorld = createNeurophageWorld(505);
+  const intactWorld = createNeurophageWorld(505, undefined, undefined, 'open');
   intactWorld.phase = 'playing';
   intactWorld.enemy.alive = false;
   intactWorld.player.x = 180;
@@ -219,7 +230,7 @@ test('limb damage reduces physical traction, destroyed limbs give zero propulsio
   intactWorld.player.angle = -Math.PI * 0.5;
   setMoveIntent(intactWorld.player, { x: 180, y: 120 });
 
-  const damagedWorld = createNeurophageWorld(505);
+  const damagedWorld = createNeurophageWorld(505, undefined, undefined, 'open');
   damagedWorld.phase = 'playing';
   damagedWorld.enemy.alive = false;
   damagedWorld.player.x = 180;
@@ -232,7 +243,7 @@ test('limb damage reduces physical traction, destroyed limbs give zero propulsio
   }
   setMoveIntent(damagedWorld.player, { x: 180, y: 120 });
 
-  const limblessWorld = createNeurophageWorld(505);
+  const limblessWorld = createNeurophageWorld(505, undefined, undefined, 'open');
   limblessWorld.phase = 'playing';
   limblessWorld.enemy.alive = false;
   limblessWorld.player.x = 180;
@@ -669,7 +680,7 @@ test('sudden direction reversal creates delayed heading lag and spring-damped te
 
 test('predatory strikes and kills trigger tentacle coiling, prey pulling, engorgement, and return to resting shape', () => {
   // Part A: Non-lethal hit feeding pulse & recovery
-  const hitWorld = createNeurophageWorld(1717);
+  const hitWorld = createNeurophageWorld(1717, undefined, undefined, 'open');
   hitWorld.phase = 'playing';
   hitWorld.openingTimer = 0;
   hitWorld.player.x = 180;
@@ -705,7 +716,7 @@ test('predatory strikes and kills trigger tentacle coiling, prey pulling, engorg
   assert.equal(hitWorld.player.feeding.active, false);
 
   // Part B: Lethal victory consumption — coil, pull prey inward, engorge, then relax
-  const killWorld = createNeurophageWorld(1818);
+  const killWorld = createNeurophageWorld(1818, undefined, undefined, 'open');
   killWorld.phase = 'playing';
   killWorld.openingTimer = 0;
   killWorld.enemy.vitality = 2;
@@ -1044,4 +1055,114 @@ test('18. CORTEX Apex adapts tactically while maintaining identical physical con
   );
   assert.equal(apexWorld.bot.lastThreatLevel > 0.8, true);
 });
+
+test('19. White Labyrinth layout matches JSON source, preserves 180-deg symmetry, and guarantees 100% reachability', () => {
+  const jsonPath = path.resolve(process.cwd(), 'src/games/10-neurophage/labyrinthLayout.json');
+  const raw = JSON.parse(fs.readFileSync(jsonPath, 'utf8')) as {
+    arenaWidth: number;
+    arenaHeight: number;
+    wallMargin: number;
+    walls: Array<{ x: number; y: number; w: number; h: number }>;
+  };
+
+  assert.equal(raw.arenaWidth, NEUROPHAGE_CONFIG.arenaWidth);
+  assert.equal(raw.arenaHeight, NEUROPHAGE_CONFIG.arenaHeight);
+  assert.equal(raw.wallMargin, NEUROPHAGE_CONFIG.wallMargin);
+  assert.deepEqual(raw.walls, WHITE_LABYRINTH_WALLS);
+
+  // Verify 180-degree rotational symmetry for duel fairness
+  for (const r of WHITE_LABYRINTH_WALLS) {
+    const mirX = raw.arenaWidth - r.x - r.w;
+    const mirY = raw.arenaHeight - r.y - r.h;
+    const match = WHITE_LABYRINTH_WALLS.some(
+      (o) => o.x === mirX && o.y === mirY && o.w === r.w && o.h === r.h
+    );
+    assert.equal(match, true, `Missing symmetric mirror for wall (${r.x},${r.y},${r.w},${r.h})`);
+  }
+
+  const world = createNeurophageWorld(2020);
+  assert.equal(world.layout, 'labyrinth');
+  assert.equal(world.walls.length, WHITE_LABYRINTH_WALLS.length);
+  assert.ok(distanceToNearestObstacle(world, world.player.x, world.player.y) > 40);
+  assert.ok(distanceToNearestObstacle(world, world.enemy.x, world.enemy.y) > 40);
+  assert.equal(
+    hasLineOfSight(world, world.player.x, world.player.y, world.enemy.x, world.enemy.y),
+    false,
+    'Spawns must be separated by labyrinth architecture so players choose approach lanes'
+  );
+
+  // Verify every non-blocked nav cell is reachable from player spawn
+  const field = ensureBfsField(world.nav, world.player.x, world.player.y, 'player');
+  let freeCells = 0;
+  let reachableCells = 0;
+  for (let i = 0; i < world.nav.blocked.length; i += 1) {
+    if (!world.nav.blocked[i]) {
+      freeCells += 1;
+      if (field[i] >= 0) reachableCells += 1;
+    }
+  }
+  assert.ok(freeCells > 300);
+  assert.equal(reachableCells, freeCells, 'All free labyrinth cells must be connected');
+  assert.ok(field[nearestFreeCell(world.nav, world.enemy.x, world.enemy.y)] > 15);
+});
+
+test('20. White Labyrinth walls block movement & strikes through cover, project taps cleanly, and support full-maze pathing', () => {
+  const world = createNeurophageWorld(2121);
+  world.phase = 'playing';
+  world.openingTimer = 0;
+
+  // Tapping directly inside the central pillar projects to a free navigable point
+  const tapInWall = handleArenaTap(world, 180, 320);
+  assert.equal(tapInWall.kind, 'move');
+  assert.equal(world.player.intent.kind, 'move');
+  if (world.player.intent.kind === 'move') {
+    assert.ok(
+      distanceToNearestObstacle(world, world.player.intent.target.x, world.player.intent.target.y) >=
+        world.player.bodyRadius * 0.7
+    );
+  }
+
+  // Place player and enemy on opposite sides of the central pillar (144..216, 304..336):
+  // Strikes must NOT trigger or land through the solid wall!
+  world.player.x = 180;
+  world.player.y = 365;
+  world.player.angle = -Math.PI * 0.5;
+  world.enemy.x = 180;
+  world.enemy.y = 275;
+  world.enemy.angle = Math.PI * 0.5;
+  world.bot.decisionTimer = 999;
+  world.bot.commitmentTimer = 999;
+
+  assert.equal(hasLineOfSight(world, world.player.x, world.player.y, world.enemy.x, world.enemy.y), false);
+  handleArenaTap(world, world.enemy.x, world.enemy.y);
+  for (let i = 0; i < 18; i += 1) {
+    stepNeurophageFixed(world, NEUROPHAGE_CONFIG.fixedDt);
+  }
+  assert.equal(world.player.hitsLanded, 0, 'Cannot hit through central labyrinth wall');
+
+  // Full maze traversal from bottom spawn (180, 486) around baffles & central pillar to top chamber (180, 154)
+  const navWorld = createNeurophageWorld(2222);
+  navWorld.phase = 'playing';
+  navWorld.openingTimer = 0;
+  navWorld.enemy.x = 46;
+  navWorld.enemy.y = 46;
+  navWorld.bot.decisionTimer = 999;
+  navWorld.bot.commitmentTimer = 999;
+
+  handleArenaTap(navWorld, 180, 154);
+  for (let i = 0; i < 180; i += 1) {
+    stepNeurophageFixed(navWorld, NEUROPHAGE_CONFIG.fixedDt);
+    // Organism center must never penetrate inside any labyrinth wall
+    assert.ok(
+      distanceToNearestObstacle(navWorld, navWorld.player.x, navWorld.player.y) >=
+        navWorld.player.bodyRadius - 1.5
+    );
+  }
+  assert.ok(
+    distanceBetween(navWorld.player, { x: 180, y: 154 }) < 28,
+    `Expected player to navigate around labyrinth walls to (180, 154), ended at (${navWorld.player.x.toFixed(1)}, ${navWorld.player.y.toFixed(1)})`
+  );
+  assertAllFinite(navWorld);
+});
+
 

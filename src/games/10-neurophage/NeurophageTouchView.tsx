@@ -401,7 +401,7 @@ export const NeurophageTouchView: FC<AmcTouchViewProps> = ({
   const runtimeLabel = plannerRuntime.toUpperCase();
 
   return (
-    <div className="w-full h-full relative rounded-[22px] overflow-hidden border-[2.5px] border-[#1E2430] bg-[#0B0E13] shadow-[inset_0_2px_10px_rgba(0,0,0,0.45)]">
+    <div className="w-full h-full relative rounded-[22px] overflow-hidden border-[2.5px] border-[#CBD5E1] bg-[#E6EBF2] shadow-[inset_0_2px_8px_rgba(15,23,42,0.12)]">
       <canvas
         ref={canvasRef}
         onPointerDown={handlePointerDown}

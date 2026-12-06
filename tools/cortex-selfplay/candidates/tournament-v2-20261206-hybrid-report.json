@@ -1,0 +1,546 @@
+{
+  "arenaLayout": "white-labyrinth-v1",
+  "heldoutSeeds": [
+    9001,
+    9002,
+    9003,
+    9007,
+    9011,
+    9013,
+    9017,
+    9029,
+    9041,
+    9043
+  ],
+  "candidatePath": "tools/cortex-selfplay/candidates/candidate-v2-20261206-hybrid.json",
+  "championPath": "tools/cortex-selfplay/champions/champion-v1-20261206-open-arena.json",
+  "suites": {
+    "candidate_v2": {
+      "knownArchetypes": {
+        "meanFitness": 1.389711,
+        "winRate": 0.8857,
+        "lossRate": 0.1,
+        "bouts": 70,
+        "perArchetype": {
+          "corridor_rusher": {
+            "fitness": 1.3751,
+            "winRate": 0.9,
+            "lossRate": 0.1
+          },
+          "maze_kiter": {
+            "fitness": 2.72,
+            "winRate": 1.0,
+            "lossRate": 0.0
+          },
+          "habit_switching_flanker": {
+            "fitness": 1.5425,
+            "winRate": 0.9,
+            "lossRate": 0.0
+          },
+          "feint_mixup_master": {
+            "fitness": 1.0233,
+            "winRate": 0.8,
+            "lossRate": 0.2
+          },
+          "venom_cover_opportunist": {
+            "fitness": 1.1963,
+            "winRate": 1.0,
+            "lossRate": 0.0
+          },
+          "corner_ambusher": {
+            "fitness": 0.6255,
+            "winRate": 0.8,
+            "lossRate": 0.2
+          },
+          "island_pressurer": {
+            "fitness": 1.2453,
+            "winRate": 0.8,
+            "lossRate": 0.2
+          }
+        }
+      },
+      "unfamiliarArchetypes": {
+        "meanFitness": 1.69619,
+        "winRate": 0.9667,
+        "lossRate": 0.0333,
+        "bouts": 30,
+        "perArchetype": {
+          "unfamiliar_deceptive_rhythm_shifter": {
+            "fitness": 1.3311,
+            "winRate": 0.9,
+            "lossRate": 0.1
+          },
+          "unfamiliar_maze_marathon_kiter": {
+            "fitness": 1.8382,
+            "winRate": 1.0,
+            "lossRate": 0.0
+          },
+          "unfamiliar_chokepoint_guardian": {
+            "fitness": 1.9192,
+            "winRate": 1.0,
+            "lossRate": 0.0
+          }
+        }
+      },
+      "combined": {
+        "meanFitness": 1.481655,
+        "winRate": 0.91,
+        "lossRate": 0.08,
+        "bouts": 100,
+        "perArchetype": {
+          "corridor_rusher": {
+            "fitness": 1.3751,
+            "winRate": 0.9,
+            "lossRate": 0.1
+          },
+          "maze_kiter": {
+            "fitness": 2.72,
+            "winRate": 1.0,
+            "lossRate": 0.0
+          },
+          "habit_switching_flanker": {
+            "fitness": 1.5425,
+            "winRate": 0.9,
+            "lossRate": 0.0
+          },
+          "feint_mixup_master": {
+            "fitness": 1.0233,
+            "winRate": 0.8,
+            "lossRate": 0.2
+          },
+          "venom_cover_opportunist": {
+            "fitness": 1.1963,
+            "winRate": 1.0,
+            "lossRate": 0.0
+          },
+          "corner_ambusher": {
+            "fitness": 0.6255,
+            "winRate": 0.8,
+            "lossRate": 0.2
+          },
+          "island_pressurer": {
+            "fitness": 1.2453,
+            "winRate": 0.8,
+            "lossRate": 0.2
+          },
+          "unfamiliar_deceptive_rhythm_shifter": {
+            "fitness": 1.3311,
+            "winRate": 0.9,
+            "lossRate": 0.1
+          },
+          "unfamiliar_maze_marathon_kiter": {
+            "fitness": 1.8382,
+            "winRate": 1.0,
+            "lossRate": 0.0
+          },
+          "unfamiliar_chokepoint_guardian": {
+            "fitness": 1.9192,
+            "winRate": 1.0,
+            "lossRate": 0.0
+          }
+        }
+      }
+    },
+    "champion_v1_padded": {
+      "knownArchetypes": {
+        "meanFitness": 1.577668,
+        "winRate": 0.8714,
+        "lossRate": 0.0286,
+        "bouts": 70,
+        "perArchetype": {
+          "corridor_rusher": {
+            "fitness": 1.8045,
+            "winRate": 1.0,
+            "lossRate": 0.0
+          },
+          "maze_kiter": {
+            "fitness": 2.6296,
+            "winRate": 1.0,
+            "lossRate": 0.0
+          },
+          "habit_switching_flanker": {
+            "fitness": 1.0517,
+            "winRate": 0.7,
+            "lossRate": 0.1
+          },
+          "feint_mixup_master": {
+            "fitness": 1.4261,
+            "winRate": 0.7,
+            "lossRate": 0.0
+          },
+          "venom_cover_opportunist": {
+            "fitness": 1.3906,
+            "winRate": 0.9,
+            "lossRate": 0.0
+          },
+          "corner_ambusher": {
+            "fitness": 1.1364,
+            "winRate": 0.8,
+            "lossRate": 0.1
+          },
+          "island_pressurer": {
+            "fitness": 1.605,
+            "winRate": 1.0,
+            "lossRate": 0.0
+          }
+        }
+      },
+      "unfamiliarArchetypes": {
+        "meanFitness": 1.500845,
+        "winRate": 0.8667,
+        "lossRate": 0.0667,
+        "bouts": 30,
+        "perArchetype": {
+          "unfamiliar_deceptive_rhythm_shifter": {
+            "fitness": 1.7296,
+            "winRate": 1.0,
+            "lossRate": 0.0
+          },
+          "unfamiliar_maze_marathon_kiter": {
+            "fitness": 1.6725,
+            "winRate": 0.9,
+            "lossRate": 0.0
+          },
+          "unfamiliar_chokepoint_guardian": {
+            "fitness": 1.1004,
+            "winRate": 0.7,
+            "lossRate": 0.2
+          }
+        }
+      },
+      "combined": {
+        "meanFitness": 1.554621,
+        "winRate": 0.87,
+        "lossRate": 0.04,
+        "bouts": 100,
+        "perArchetype": {
+          "corridor_rusher": {
+            "fitness": 1.8045,
+            "winRate": 1.0,
+            "lossRate": 0.0
+          },
+          "maze_kiter": {
+            "fitness": 2.6296,
+            "winRate": 1.0,
+            "lossRate": 0.0
+          },
+          "habit_switching_flanker": {
+            "fitness": 1.0517,
+            "winRate": 0.7,
+            "lossRate": 0.1
+          },
+          "feint_mixup_master": {
+            "fitness": 1.4261,
+            "winRate": 0.7,
+            "lossRate": 0.0
+          },
+          "venom_cover_opportunist": {
+            "fitness": 1.3906,
+            "winRate": 0.9,
+            "lossRate": 0.0
+          },
+          "corner_ambusher": {
+            "fitness": 1.1364,
+            "winRate": 0.8,
+            "lossRate": 0.1
+          },
+          "island_pressurer": {
+            "fitness": 1.605,
+            "winRate": 1.0,
+            "lossRate": 0.0
+          },
+          "unfamiliar_deceptive_rhythm_shifter": {
+            "fitness": 1.7296,
+            "winRate": 1.0,
+            "lossRate": 0.0
+          },
+          "unfamiliar_maze_marathon_kiter": {
+            "fitness": 1.6725,
+            "winRate": 0.9,
+            "lossRate": 0.0
+          },
+          "unfamiliar_chokepoint_guardian": {
+            "fitness": 1.1004,
+            "winRate": 0.7,
+            "lossRate": 0.2
+          }
+        }
+      }
+    },
+    "champion_v1_legacy": {
+      "knownArchetypes": {
+        "meanFitness": 1.42528,
+        "winRate": 0.8429,
+        "lossRate": 0.1143,
+        "bouts": 70,
+        "perArchetype": {
+          "corridor_rusher": {
+            "fitness": 1.2276,
+            "winRate": 0.9,
+            "lossRate": 0.1
+          },
+          "maze_kiter": {
+            "fitness": 2.7811,
+            "winRate": 1.0,
+            "lossRate": 0.0
+          },
+          "habit_switching_flanker": {
+            "fitness": 1.333,
+            "winRate": 0.8,
+            "lossRate": 0.1
+          },
+          "feint_mixup_master": {
+            "fitness": 0.6119,
+            "winRate": 0.7,
+            "lossRate": 0.3
+          },
+          "venom_cover_opportunist": {
+            "fitness": 1.604,
+            "winRate": 0.9,
+            "lossRate": 0.0
+          },
+          "corner_ambusher": {
+            "fitness": 0.643,
+            "winRate": 0.6,
+            "lossRate": 0.3
+          },
+          "island_pressurer": {
+            "fitness": 1.7765,
+            "winRate": 1.0,
+            "lossRate": 0.0
+          }
+        }
+      },
+      "unfamiliarArchetypes": {
+        "meanFitness": 1.814411,
+        "winRate": 0.9667,
+        "lossRate": 0.0,
+        "bouts": 30,
+        "perArchetype": {
+          "unfamiliar_deceptive_rhythm_shifter": {
+            "fitness": 1.5056,
+            "winRate": 0.9,
+            "lossRate": 0.0
+          },
+          "unfamiliar_maze_marathon_kiter": {
+            "fitness": 2.2182,
+            "winRate": 1.0,
+            "lossRate": 0.0
+          },
+          "unfamiliar_chokepoint_guardian": {
+            "fitness": 1.7195,
+            "winRate": 1.0,
+            "lossRate": 0.0
+          }
+        }
+      },
+      "combined": {
+        "meanFitness": 1.542019,
+        "winRate": 0.88,
+        "lossRate": 0.08,
+        "bouts": 100,
+        "perArchetype": {
+          "corridor_rusher": {
+            "fitness": 1.2276,
+            "winRate": 0.9,
+            "lossRate": 0.1
+          },
+          "maze_kiter": {
+            "fitness": 2.7811,
+            "winRate": 1.0,
+            "lossRate": 0.0
+          },
+          "habit_switching_flanker": {
+            "fitness": 1.333,
+            "winRate": 0.8,
+            "lossRate": 0.1
+          },
+          "feint_mixup_master": {
+            "fitness": 0.6119,
+            "winRate": 0.7,
+            "lossRate": 0.3
+          },
+          "venom_cover_opportunist": {
+            "fitness": 1.604,
+            "winRate": 0.9,
+            "lossRate": 0.0
+          },
+          "corner_ambusher": {
+            "fitness": 0.643,
+            "winRate": 0.6,
+            "lossRate": 0.3
+          },
+          "island_pressurer": {
+            "fitness": 1.7765,
+            "winRate": 1.0,
+            "lossRate": 0.0
+          },
+          "unfamiliar_deceptive_rhythm_shifter": {
+            "fitness": 1.5056,
+            "winRate": 0.9,
+            "lossRate": 0.0
+          },
+          "unfamiliar_maze_marathon_kiter": {
+            "fitness": 2.2182,
+            "winRate": 1.0,
+            "lossRate": 0.0
+          },
+          "unfamiliar_chokepoint_guardian": {
+            "fitness": 1.7195,
+            "winRate": 1.0,
+            "lossRate": 0.0
+          }
+        }
+      }
+    },
+    "baseline_v2": {
+      "knownArchetypes": {
+        "meanFitness": 0.805947,
+        "winRate": 0.7429,
+        "lossRate": 0.1143,
+        "bouts": 70,
+        "perArchetype": {
+          "corridor_rusher": {
+            "fitness": 0.9349,
+            "winRate": 0.8,
+            "lossRate": 0.2
+          },
+          "maze_kiter": {
+            "fitness": 0.5603,
+            "winRate": 0.8,
+            "lossRate": 0.1
+          },
+          "habit_switching_flanker": {
+            "fitness": 1.3489,
+            "winRate": 1.0,
+            "lossRate": 0.0
+          },
+          "feint_mixup_master": {
+            "fitness": 0.1862,
+            "winRate": 0.2,
+            "lossRate": 0.0
+          },
+          "venom_cover_opportunist": {
+            "fitness": 1.2908,
+            "winRate": 1.0,
+            "lossRate": 0.0
+          },
+          "corner_ambusher": {
+            "fitness": 0.3691,
+            "winRate": 0.6,
+            "lossRate": 0.3
+          },
+          "island_pressurer": {
+            "fitness": 0.9515,
+            "winRate": 0.8,
+            "lossRate": 0.2
+          }
+        }
+      },
+      "unfamiliarArchetypes": {
+        "meanFitness": 0.998531,
+        "winRate": 0.8333,
+        "lossRate": 0.1,
+        "bouts": 30,
+        "perArchetype": {
+          "unfamiliar_deceptive_rhythm_shifter": {
+            "fitness": 1.5354,
+            "winRate": 0.9,
+            "lossRate": 0.1
+          },
+          "unfamiliar_maze_marathon_kiter": {
+            "fitness": 0.7021,
+            "winRate": 1.0,
+            "lossRate": 0.0
+          },
+          "unfamiliar_chokepoint_guardian": {
+            "fitness": 0.7581,
+            "winRate": 0.6,
+            "lossRate": 0.2
+          }
+        }
+      },
+      "combined": {
+        "meanFitness": 0.863722,
+        "winRate": 0.77,
+        "lossRate": 0.11,
+        "bouts": 100,
+        "perArchetype": {
+          "corridor_rusher": {
+            "fitness": 0.9349,
+            "winRate": 0.8,
+            "lossRate": 0.2
+          },
+          "maze_kiter": {
+            "fitness": 0.5603,
+            "winRate": 0.8,
+            "lossRate": 0.1
+          },
+          "habit_switching_flanker": {
+            "fitness": 1.3489,
+            "winRate": 1.0,
+            "lossRate": 0.0
+          },
+          "feint_mixup_master": {
+            "fitness": 0.1862,
+            "winRate": 0.2,
+            "lossRate": 0.0
+          },
+          "venom_cover_opportunist": {
+            "fitness": 1.2908,
+            "winRate": 1.0,
+            "lossRate": 0.0
+          },
+          "corner_ambusher": {
+            "fitness": 0.3691,
+            "winRate": 0.6,
+            "lossRate": 0.3
+          },
+          "island_pressurer": {
+            "fitness": 0.9515,
+            "winRate": 0.8,
+            "lossRate": 0.2
+          },
+          "unfamiliar_deceptive_rhythm_shifter": {
+            "fitness": 1.5354,
+            "winRate": 0.9,
+            "lossRate": 0.1
+          },
+          "unfamiliar_maze_marathon_kiter": {
+            "fitness": 0.7021,
+            "winRate": 1.0,
+            "lossRate": 0.0
+          },
+          "unfamiliar_chokepoint_guardian": {
+            "fitness": 0.7581,
+            "winRate": 0.6,
+            "lossRate": 0.2
+          }
+        }
+      }
+    }
+  },
+  "headToHead": {
+    "champion_v1_padded": {
+      "wins": 8,
+      "draws": 0,
+      "losses": 12,
+      "winRate": 0.4,
+      "meanScore": -0.5084
+    },
+    "champion_v1_legacy": {
+      "wins": 8,
+      "draws": 0,
+      "losses": 12,
+      "winRate": 0.4,
+      "meanScore": -0.3055
+    },
+    "baseline_v2": {
+      "wins": 12,
+      "draws": 2,
+      "losses": 6,
+      "winRate": 0.6,
+      "meanScore": 0.507
+    }
+  }
+}

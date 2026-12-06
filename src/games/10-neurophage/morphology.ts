@@ -292,6 +292,14 @@ export function createOrganism(
     attacksCommitted: 0,
     attacksMissed: 0,
     hitsLanded: 0,
+    navCache: {
+      goalX: x,
+      goalY: y,
+      waypointX: x,
+      waypointY: y,
+      repathTimer: 0,
+      valid: false,
+    },
   };
 }
 

@@ -2,6 +2,11 @@ import { NEUROPHAGE_CONFIG } from './config';
 import { angleDiff, clamp, dot2D, nextRandom } from './arena';
 import { resolveStrikeCollision } from './collision';
 import {
+  computePathDistance,
+  hasLineOfSight,
+  raycastSegmentAgainstWalls,
+} from './labyrinth';
+import {
   computeLimbBalance,
   countFunctionalLimbs,
   triggerHitFeedingPulse,
@@ -79,22 +84,36 @@ export function selectAttackExpression(
 
 export function estimateTimeUntilImpact(
   attacker: OrganismState,
-  target: OrganismState
+  target: OrganismState,
+  world?: Pick<NeurophageWorld, 'walls' | 'nav'>
 ): number {
   const dx = target.x - attacker.x;
   const dy = target.y - attacker.y;
-  const dist = Math.hypot(dx, dy);
-  const expr = selectAttackExpression(attacker, dist);
+  const euclidDist = Math.hypot(dx, dy);
+  const dist =
+    world && world.walls.length > 0
+      ? computePathDistance(
+          world,
+          attacker.x,
+          attacker.y,
+          target.x,
+          target.y,
+          target.side === 'player' ? 'player' : 'bot'
+        )
+      : euclidDist;
+  const expr = selectAttackExpression(attacker, euclidDist);
   const profile = NEUROPHAGE_CONFIG.attackProfiles[expr];
 
-  const dirX = dist > 1e-4 ? dx / dist : 1;
-  const dirY = dist > 1e-4 ? dy / dist : 0;
+  const dirX = euclidDist > 1e-4 ? dx / euclidDist : 1;
+  const dirY = euclidDist > 1e-4 ? dy / euclidDist : 0;
   const closingVel = Math.max(0, dot2D(attacker.vx - target.vx, attacker.vy - target.vy, dirX, dirY));
   const balance = computeLimbBalance(attacker);
+  const speedRatio = NEUROPHAGE_CONFIG.maxSpeed / 335;
   const crawlSpeed =
     (92 + 158 * clamp(balance.totalIntegrity / NEUROPHAGE_CONFIG.limbCount, 0, 1)) *
+    speedRatio *
     getVenomContractionScale(attacker);
-  const effectiveSpeed = Math.max(52, Math.max(crawlSpeed, closingVel));
+  const effectiveSpeed = Math.max(60, Math.max(crawlSpeed, closingVel));
 
   const remainingApproach = Math.max(0, dist - profile.reach * 0.86);
   const approachTime = remainingApproach / effectiveSpeed;
@@ -120,7 +139,7 @@ export function createTargetingIntentEvent(
     targetPos: { x: target.x, y: target.y },
     distance,
     incomingAngle,
-    estimatedImpactTime: estimateTimeUntilImpact(attacker, target),
+    estimatedImpactTime: estimateTimeUntilImpact(attacker, target, world),
     attackerVenomReady: attacker.venom.ready,
     attackerFunctionalLimbs: countFunctionalLimbs(attacker),
     acknowledgedByBot: false,
@@ -152,6 +171,8 @@ export function setMoveIntent(org: OrganismState, target: Vec2): void {
     org.attack.phaseTimer = 0;
   }
   org.intent = { kind: 'move', target: { x: target.x, y: target.y } };
+  org.navCache.valid = false;
+  org.navCache.repathTimer = 0;
 }
 
 export function setAttackIntent(
@@ -165,6 +186,8 @@ export function setAttackIntent(
     return false;
   }
   org.intent = { kind: 'attack', targetSide: target.side };
+  org.navCache.valid = false;
+  org.navCache.repathTimer = 0;
   if (org.attack.phase === 'idle') {
     const dist = Math.hypot(target.x - org.x, target.y - org.y);
     const expr = selectAttackExpression(org, dist);
@@ -222,7 +245,7 @@ function applyStrikeImpact(
   const cosA = Math.cos(attacker.attack.lockedAngle);
   const sinA = Math.sin(attacker.attack.lockedAngle);
   const relVelBonus = clamp(
-    dot2D(attacker.vx - defender.vx, attacker.vy - defender.vy, cosA, sinA) * 0.0018,
+    dot2D(attacker.vx - defender.vx, attacker.vy - defender.vy, cosA, sinA) * 0.0016,
     -0.15,
     0.22
   );
@@ -234,6 +257,11 @@ function applyStrikeImpact(
   defender.deformation.hitFlash = 1;
   defender.deformation.recoilX += cosA * 5.2;
   defender.deformation.recoilY += sinA * 5.2;
+
+  // Post-hit recoil separates organisms after impact instead of rewarding face-to-face sticking
+  const attackerRecoil = attacker.attack.expression === 'lunge' ? 92 : 42;
+  attacker.vx -= cosA * attackerRecoil;
+  attacker.vy -= sinA * attackerRecoil;
 
   for (let i = 0; i < defender.limbs.length; i += 1) {
     if (defender.limbs[i].state === 'severed') {
@@ -251,8 +279,8 @@ function applyStrikeImpact(
       (profile.bodyDamage * NEUROPHAGE_CONFIG.glancingBodyDamageRatio + venomBonus * 0.5) *
       effectiveness;
     defender.vitality = Math.max(0, defender.vitality - glancingVitality);
-    defender.vx += cosA * profile.knockback * 0.52;
-    defender.vy += sinA * profile.knockback * 0.52;
+    defender.vx += cosA * profile.knockback * 0.56;
+    defender.vy += sinA * profile.knockback * 0.56;
     world.hitstopTimer = Math.max(world.hitstopTimer, severed ? 0.055 : 0.032);
     world.cameraShake = Math.max(world.cameraShake, severed ? 4.4 : 2.6);
     if (!severed) {
@@ -335,6 +363,29 @@ function applyStrikeImpact(
   }
 }
 
+function updateClampedAttackTip(
+  world: NeurophageWorld,
+  originX: number,
+  originY: number,
+  cosA: number,
+  sinA: number,
+  length: number,
+  out: Vec2
+): void {
+  const rawX = originX + cosA * length;
+  const rawY = originY + sinA * length;
+  if (world.walls.length > 0) {
+    const hit = raycastSegmentAgainstWalls(world.walls, originX, originY, rawX, rawY, 1.5);
+    if (hit.hit) {
+      out.x = hit.x;
+      out.y = hit.y;
+      return;
+    }
+  }
+  out.x = rawX;
+  out.y = rawY;
+}
+
 export function stepOrganismCombat(
   world: NeurophageWorld,
   attacker: OrganismState,
@@ -380,8 +431,9 @@ export function stepOrganismCombat(
 
     const desiredAngle = Math.atan2(dy, dx);
     const facingError = Math.abs(angleDiff(attacker.angle, desiredAngle));
+    const clearLos = hasLineOfSight(world, attacker.x, attacker.y, defender.x, defender.y, 2.5);
 
-    if (dist <= profile.maxTriggerDistance && facingError <= 0.66) {
+    if (clearLos && dist <= profile.maxTriggerDistance && facingError <= 0.66) {
       const balance = computeLimbBalance(attacker);
       const limbFactor = clamp(balance.totalIntegrity / NEUROPHAGE_CONFIG.limbCount, 0.25, 1);
       const poisonSlow = getVenomContractionScale(attacker);
@@ -415,18 +467,21 @@ export function stepOrganismCombat(
     const dy = defender.y - attacker.y;
     const dist = Math.hypot(dx, dy);
 
-    if (dist > atk.reach * 1.24 && atk.phaseTimer < atk.prepDuration * 0.5) {
+    const lostLosEarly =
+      atk.phaseTimer < atk.prepDuration * 0.65 &&
+      !hasLineOfSight(world, attacker.x, attacker.y, defender.x, defender.y, 2.5);
+    if ((dist > atk.reach * 1.24 && atk.phaseTimer < atk.prepDuration * 0.5) || lostLosEarly) {
       atk.phase = 'orienting';
       atk.phaseTimer = 0;
       return;
     }
 
     if (atk.phaseTimer >= atk.prepDuration) {
-      const leadSeconds = clamp(dist / 520, 0.03, 0.14);
-      const predictedX = defender.x + defender.vx * leadSeconds * 0.55;
-      const predictedY = defender.y + defender.vy * leadSeconds * 0.55;
+      const leadSeconds = clamp(dist / 560, 0.03, 0.14);
+      const predictedX = defender.x + defender.vx * leadSeconds * 0.68;
+      const predictedY = defender.y + defender.vy * leadSeconds * 0.68;
       const aimAngle = Math.atan2(predictedY - attacker.y, predictedX - attacker.x);
-      const maxCorrection = 0.52;
+      const maxCorrection = 0.58;
       const clampedDelta = clamp(angleDiff(attacker.angle, aimAngle), -maxCorrection, maxCorrection);
 
       atk.lockedAngle = attacker.angle + clampedDelta;
@@ -453,8 +508,15 @@ export function stepOrganismCombat(
     const cosA = Math.cos(atk.lockedAngle);
     const sinA = Math.sin(atk.lockedAngle);
     atk.extension = clamp(0.1 + (atk.phaseTimer / Math.max(0.01, atk.commitDuration)) * 0.25, 0.1, 0.35);
-    atk.tipWorld.x = atk.lockedOrigin.x + cosA * atk.reach * atk.extension;
-    atk.tipWorld.y = atk.lockedOrigin.y + sinA * atk.reach * atk.extension;
+    updateClampedAttackTip(
+      world,
+      atk.lockedOrigin.x,
+      atk.lockedOrigin.y,
+      cosA,
+      sinA,
+      atk.reach * atk.extension,
+      atk.tipWorld
+    );
 
     if (atk.phaseTimer >= atk.commitDuration) {
       atk.phase = 'active';
@@ -481,8 +543,15 @@ export function stepOrganismCombat(
     atk.lockedOrigin.y = attacker.y;
     const cosA = Math.cos(atk.lockedAngle);
     const sinA = Math.sin(atk.lockedAngle);
-    atk.tipWorld.x = atk.lockedOrigin.x + cosA * atk.reach * atk.extension;
-    atk.tipWorld.y = atk.lockedOrigin.y + sinA * atk.reach * atk.extension;
+    updateClampedAttackTip(
+      world,
+      atk.lockedOrigin.x,
+      atk.lockedOrigin.y,
+      cosA,
+      sinA,
+      atk.reach * atk.extension,
+      atk.tipWorld
+    );
 
     if (!atk.hitResolved) {
       const collision = resolveStrikeCollision(attacker, defender);
@@ -522,8 +591,15 @@ export function stepOrganismCombat(
     atk.extension = Math.max(0, (1 - u) * 0.65);
     const cosA = Math.cos(atk.lockedAngle);
     const sinA = Math.sin(atk.lockedAngle);
-    atk.tipWorld.x = attacker.x + cosA * atk.reach * atk.extension;
-    atk.tipWorld.y = attacker.y + sinA * atk.reach * atk.extension;
+    updateClampedAttackTip(
+      world,
+      attacker.x,
+      attacker.y,
+      cosA,
+      sinA,
+      atk.reach * atk.extension,
+      atk.tipWorld
+    );
 
     if (atk.phaseTimer >= atk.recoveryDuration) {
       atk.phase = 'idle';

@@ -17,9 +17,11 @@ type OrganismPalette = {
   bodyBase: string;
   bodyRim: string;
   bodyEdge: string;
+  bodyEdgeWidth: number;
   foldDark: string;
   foldRaised: string;
   limbObsidian: string;
+  limbOutline: string | null;
   limbCrease: string;
   rootWeld: string;
   organCore: string;
@@ -28,44 +30,57 @@ type OrganismPalette = {
   cleftInner: string;
   wetSheen: string;
   mucusStrand: string;
+  shadowFill: string;
+  legShadowStroke: string;
+  smudgeFill: string;
 };
 
-// Player: Obsidian-black parasitic tissue with deep internal crimson vasculature & organs
+// Player: Pure ivory-white biological organism with crisp dark silhouette separation & arterial core
 const PLAYER_PALETTE: OrganismPalette = {
-  bodyHighlight: '#222631',
-  bodyBase: '#0E1118',
-  bodyRim: '#06070A',
-  bodyEdge: 'rgba(3, 4, 7, 0.84)',
-  foldDark: '#050609',
-  foldRaised: '#1B1F29',
-  limbObsidian: '#0E1118',
-  limbCrease: '#040508',
-  rootWeld: 'rgba(12, 15, 22, 0.96)',
-  organCore: 'rgba(186, 22, 44, 0.84)',
-  organMid: 'rgba(130, 16, 32, 0.44)',
-  veinRgb: '198, 28, 48',
-  cleftInner: 'rgba(165, 18, 38, 0.74)',
-  wetSheen: 'rgba(196, 206, 222, 0.26)',
-  mucusStrand: 'rgba(92, 16, 30, 0.48)',
+  bodyHighlight: '#FFFFFF',
+  bodyBase: '#F7F9FC',
+  bodyRim: '#D8E0EB',
+  bodyEdge: 'rgba(15, 23, 42, 0.88)',
+  bodyEdgeWidth: 1.55,
+  foldDark: '#C8D2E1',
+  foldRaised: '#FFFFFF',
+  limbObsidian: '#F4F6FA',
+  limbOutline: 'rgba(15, 23, 42, 0.72)',
+  limbCrease: '#B9C4D4',
+  rootWeld: 'rgba(244, 246, 250, 0.96)',
+  organCore: 'rgba(196, 36, 58, 0.68)',
+  organMid: 'rgba(165, 38, 62, 0.24)',
+  veinRgb: '182, 32, 54',
+  cleftInner: 'rgba(162, 24, 46, 0.72)',
+  wetSheen: 'rgba(255, 255, 255, 0.86)',
+  mucusStrand: 'rgba(100, 116, 139, 0.42)',
+  shadowFill: 'rgba(15, 23, 42, 0.22)',
+  legShadowStroke: 'rgba(15, 23, 42, 0.18)',
+  smudgeFill: 'rgba(15, 23, 42, 0.16)',
 };
 
-// Enemy: Obsidian-slate parasitic tissue with toxic internal acid-green vasculature & organs
+// Enemy: Deep solid obsidian-black predatory organism with dark crimson visceral pulse
 const ENEMY_PALETTE: OrganismPalette = {
-  bodyHighlight: '#1D2920',
-  bodyBase: '#0C140E',
-  bodyRim: '#050806',
-  bodyEdge: 'rgba(3, 6, 4, 0.84)',
-  foldDark: '#040705',
-  foldRaised: '#17231A',
-  limbObsidian: '#0C140E',
-  limbCrease: '#040605',
-  rootWeld: 'rgba(11, 18, 13, 0.96)',
-  organCore: 'rgba(118, 178, 24, 0.82)',
-  organMid: 'rgba(72, 118, 16, 0.42)',
-  veinRgb: '132, 196, 28',
-  cleftInner: 'rgba(108, 168, 22, 0.72)',
-  wetSheen: 'rgba(190, 210, 180, 0.24)',
-  mucusStrand: 'rgba(66, 98, 18, 0.46)',
+  bodyHighlight: '#1B1D24',
+  bodyBase: '#07080B',
+  bodyRim: '#020204',
+  bodyEdge: 'rgba(0, 0, 0, 0.96)',
+  bodyEdgeWidth: 1.15,
+  foldDark: '#010102',
+  foldRaised: '#161922',
+  limbObsidian: '#07080B',
+  limbOutline: null,
+  limbCrease: '#000000',
+  rootWeld: 'rgba(7, 8, 11, 0.98)',
+  organCore: 'rgba(166, 20, 38, 0.76)',
+  organMid: 'rgba(98, 12, 24, 0.34)',
+  veinRgb: '176, 24, 44',
+  cleftInner: 'rgba(154, 16, 34, 0.76)',
+  wetSheen: 'rgba(148, 163, 184, 0.22)',
+  mucusStrand: 'rgba(15, 23, 42, 0.44)',
+  shadowFill: 'rgba(15, 23, 42, 0.26)',
+  legShadowStroke: 'rgba(15, 23, 42, 0.22)',
+  smudgeFill: 'rgba(15, 23, 42, 0.22)',
 };
 
 // Cyclic angular order of the 8 asymmetric appendages around the body mass
@@ -142,7 +157,7 @@ function ensureBodyGradients(
 
   const pGrad = ctx.createRadialGradient(-2.8, -2.8, 1.4, 0, 0, 16.0);
   pGrad.addColorStop(0, PLAYER_PALETTE.bodyHighlight);
-  pGrad.addColorStop(0.58, PLAYER_PALETTE.bodyBase);
+  pGrad.addColorStop(0.62, PLAYER_PALETTE.bodyBase);
   pGrad.addColorStop(1, PLAYER_PALETTE.bodyRim);
 
   const eGrad = ctx.createRadialGradient(-2.8, -2.8, 1.4, 0, 0, 16.0);
@@ -153,7 +168,7 @@ function ensureBodyGradients(
   const pOrgGrad = ctx.createRadialGradient(0, 0, 0.6, 0, 0, 9.5);
   pOrgGrad.addColorStop(0, PLAYER_PALETTE.organCore);
   pOrgGrad.addColorStop(0.55, PLAYER_PALETTE.organMid);
-  pOrgGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  pOrgGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
 
   const eOrgGrad = ctx.createRadialGradient(0, 0, 0.6, 0, 0, 9.5);
   eOrgGrad.addColorStop(0, ENEMY_PALETTE.organCore);
@@ -186,56 +201,92 @@ function traceSmoothClosedLoop(ctx: CanvasRenderingContext2D, points: readonly V
 
 function paintArenaSurfaceDirect(
   ctx: CanvasRenderingContext2D,
-  w: number,
-  h: number,
-  m: number
+  world: NeurophageWorld
 ): void {
-  ctx.fillStyle = '#0A0D13';
+  const w = world.arenaWidth;
+  const h = world.arenaHeight;
+  const m = world.wallMargin;
+  const walls = world.walls;
+
+  // Outer clean architectural margin frame
+  ctx.fillStyle = '#E6EBF2';
   ctx.fillRect(0, 0, w, h);
 
+  // Bright pure-white tactical floor with subtle studio depth
   const grad = ctx.createRadialGradient(
     w * 0.5,
     h * 0.5,
-    18,
+    24,
     w * 0.5,
     h * 0.5,
-    Math.max(w, h) * 0.64
+    Math.max(w, h) * 0.68
   );
-  grad.addColorStop(0, '#232B3A');
-  grad.addColorStop(0.64, '#181E2B');
-  grad.addColorStop(1, '#101520');
+  grad.addColorStop(0, '#FFFFFF');
+  grad.addColorStop(0.68, '#F7F9FC');
+  grad.addColorStop(1, '#EDF1F6');
 
   ctx.fillStyle = grad;
   ctx.beginPath();
-  ctx.roundRect(m, m, w - m * 2, h - m * 2, 22);
+  ctx.roundRect(m, m, w - m * 2, h - m * 2, 16);
   ctx.fill();
 
   ctx.save();
   ctx.beginPath();
-  ctx.roundRect(m, m, w - m * 2, h - m * 2, 22);
+  ctx.roundRect(m, m, w - m * 2, h - m * 2, 16);
   ctx.clip();
 
-  ctx.strokeStyle = 'rgba(148, 163, 184, 0.068)';
+  // Faint architectural floor reference lines (non-noisy, guides spacing judgment)
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.045)';
   ctx.lineWidth = 1;
-
-  const cx = w * 0.5;
-  const cy = h * 0.5;
   ctx.beginPath();
-  ctx.arc(cx, cy, 78, 0, Math.PI * 2);
-  ctx.moveTo(cx + 152, cy);
-  ctx.arc(cx, cy, 152, 0, Math.PI * 2);
-  ctx.moveTo(m + 24, cy);
-  ctx.lineTo(w - m - 24, cy);
-  ctx.moveTo(cx, m + 36);
-  ctx.lineTo(cx, h - m - 36);
+  for (let x = m + 84; x < w - m - 10; x += 84) {
+    ctx.moveTo(x, m);
+    ctx.lineTo(x, h - m);
+  }
+  for (let y = m + 77; y < h - m - 10; y += 77) {
+    ctx.moveTo(m, y);
+    ctx.lineTo(w - m, y);
+  }
   ctx.stroke();
+
+  // Batched labyrinth monolith walls (3 lightweight draw calls total)
+  if (walls.length > 0) {
+    // 1. Directional grounded drop-shadow beneath raised white walls
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.11)';
+    ctx.beginPath();
+    for (let i = 0; i < walls.length; i += 1) {
+      const r = walls[i];
+      ctx.roundRect(r.x + 2.5, r.y + 3.5, r.w, r.h, 3);
+    }
+    ctx.fill();
+
+    // 2. Clean matte-white raised wall bodies (slightly brighter/crisper than recessed corridors)
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    for (let i = 0; i < walls.length; i += 1) {
+      const r = walls[i];
+      ctx.roundRect(r.x, r.y, r.w, r.h, 3);
+    }
+    ctx.fill();
+
+    // 3. Subtle cool-slate architectural edge stroke for instant corridor readability
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.24)';
+    ctx.lineWidth = 1.15;
+    ctx.beginPath();
+    for (let i = 0; i < walls.length; i += 1) {
+      const r = walls[i];
+      ctx.roundRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1, 2.5);
+    }
+    ctx.stroke();
+  }
 
   ctx.restore();
 
-  ctx.strokeStyle = 'rgba(148, 163, 184, 0.24)';
-  ctx.lineWidth = 1.5;
+  // Crisp outer labyrinth containment wall rim
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.30)';
+  ctx.lineWidth = 1.6;
   ctx.beginPath();
-  ctx.roundRect(m, m, w - m * 2, h - m * 2, 22);
+  ctx.roundRect(m, m, w - m * 2, h - m * 2, 16);
   ctx.stroke();
 }
 
@@ -247,7 +298,7 @@ function drawArenaSurface(
   const w = world.arenaWidth;
   const h = world.arenaHeight;
   const m = world.wallMargin;
-  const key = `${w}x${h}:${m}`;
+  const key = `${w}x${h}:${m}:${world.layout}:${world.walls.length}`;
 
   if (typeof document !== 'undefined') {
     if (!cache.arenaCanvas || cache.arenaKey !== key) {
@@ -258,7 +309,7 @@ function drawArenaSurface(
       const offCtx = offscreen.getContext('2d');
       if (offCtx) {
         offCtx.setTransform(scale, 0, 0, scale, 0, 0);
-        paintArenaSurfaceDirect(offCtx, w, h, m);
+        paintArenaSurfaceDirect(offCtx, world);
         cache.arenaCanvas = offscreen;
         cache.arenaKey = key;
       }
@@ -269,7 +320,7 @@ function drawArenaSurface(
     }
   }
 
-  paintArenaSurfaceDirect(ctx, w, h, m);
+  paintArenaSurfaceDirect(ctx, world);
 }
 
 function drawSlimeResidues(ctx: CanvasRenderingContext2D, world: NeurophageWorld): void {
@@ -289,8 +340,8 @@ function drawSlimeResidues(ctx: CanvasRenderingContext2D, world: NeurophageWorld
 
     ctx.fillStyle =
       s.side === 'player'
-        ? `rgba(24, 12, 18, ${fade * 0.42})`
-        : `rgba(18, 28, 14, ${fade * 0.4})`;
+        ? `rgba(148, 163, 184, ${fade * 0.28})`
+        : `rgba(10, 12, 16, ${fade * 0.24})`;
     ctx.beginPath();
     ctx.ellipse(s.x, s.y, rx, ry, s.angle, 0, Math.PI * 2);
     ctx.fill();
@@ -298,8 +349,8 @@ function drawSlimeResidues(ctx: CanvasRenderingContext2D, world: NeurophageWorld
     if (fade > 0.35) {
       ctx.fillStyle =
         s.side === 'player'
-          ? `rgba(110, 20, 34, ${fade * 0.14})`
-          : `rgba(82, 128, 20, ${fade * 0.13})`;
+          ? `rgba(182, 32, 54, ${fade * 0.12})`
+          : `rgba(154, 18, 34, ${fade * 0.12})`;
       ctx.beginPath();
       ctx.ellipse(s.x - rx * 0.12, s.y - ry * 0.12, rx * 0.46, ry * 0.42, s.angle + 0.3, 0, Math.PI * 2);
       ctx.fill();
@@ -310,15 +361,15 @@ function drawSlimeResidues(ctx: CanvasRenderingContext2D, world: NeurophageWorld
 function drawSurfaceRipples(ctx: CanvasRenderingContext2D, world: NeurophageWorld): void {
   if (world.player.alive && world.player.intent.kind === 'move') {
     const t = world.player.intent.target;
-    const pulse = 0.5 + 0.5 * Math.sin(world.time * 5.8);
-    ctx.strokeStyle = `rgba(226, 232, 240, ${0.22 + pulse * 0.16})`;
-    ctx.lineWidth = 1.1;
+    const pulse = 0.5 + 0.5 * Math.sin(world.time * 6.4);
+    ctx.strokeStyle = `rgba(15, 23, 42, ${0.32 + pulse * 0.22})`;
+    ctx.lineWidth = 1.2;
     ctx.beginPath();
-    ctx.arc(t.x, t.y, 4.0 + pulse * 1.5, 0, Math.PI * 2);
+    ctx.arc(t.x, t.y, 4.0 + pulse * 1.6, 0, Math.PI * 2);
     ctx.stroke();
-    ctx.fillStyle = 'rgba(226, 232, 240, 0.42)';
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.58)';
     ctx.beginPath();
-    ctx.arc(t.x, t.y, 1.7, 0, Math.PI * 2);
+    ctx.arc(t.x, t.y, 1.8, 0, Math.PI * 2);
     ctx.fill();
   }
 
@@ -328,30 +379,30 @@ function drawSurfaceRipples(ctx: CanvasRenderingContext2D, world: NeurophageWorl
     const u = clamp(r.age / Math.max(0.01, r.maxAge), 0, 1);
     const alpha = (1 - u) * (1 - u);
     if (r.kind === 'move') {
-      ctx.strokeStyle = `rgba(226, 232, 240, ${alpha * 0.44})`;
-      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = `rgba(15, 23, 42, ${alpha * 0.42})`;
+      ctx.lineWidth = 1.25;
       ctx.beginPath();
       ctx.arc(r.x, r.y, 5 + u * 22, 0, Math.PI * 2);
       ctx.stroke();
     } else if (r.kind === 'target') {
       const radius = 32 - u * 11;
       ctx.save();
-      ctx.strokeStyle = `rgba(210, 32, 52, ${alpha * 0.78})`;
-      ctx.lineWidth = 1.55;
+      ctx.strokeStyle = `rgba(204, 24, 46, ${alpha * 0.85})`;
+      ctx.lineWidth = 1.65;
       ctx.setLineDash([5, 4]);
       ctx.beginPath();
       ctx.arc(r.x, r.y, radius, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
     } else if (r.kind === 'venom') {
-      ctx.strokeStyle = `rgba(196, 28, 48, ${alpha * 0.78})`;
+      ctx.strokeStyle = `rgba(28, 152, 62, ${alpha * 0.78})`;
       ctx.lineWidth = 1.65;
       ctx.beginPath();
       ctx.arc(r.x, r.y, 5 + u * 24, 0, Math.PI * 2);
       ctx.stroke();
     } else {
-      ctx.strokeStyle = `rgba(226, 232, 240, ${alpha * 0.58})`;
-      ctx.lineWidth = 1.4;
+      ctx.strokeStyle = `rgba(15, 23, 42, ${alpha * 0.56})`;
+      ctx.lineWidth = 1.45;
       ctx.beginPath();
       ctx.arc(r.x, r.y, 4 + u * 18, 0, Math.PI * 2);
       ctx.stroke();
@@ -367,18 +418,18 @@ function drawDroplets(ctx: CanvasRenderingContext2D, world: NeurophageWorld): vo
       continue;
     }
     const u = clamp(d.age / Math.max(0.01, d.maxAge), 0, 1);
-    const alpha = (1 - u) * 0.84;
+    const alpha = (1 - u) * 0.86;
     const r = Math.max(0.55, d.radius * (1 - u * 0.62));
     const spd = Math.hypot(d.vx, d.vy);
     const stretch = 1 + clamp(spd / 75, 0, 1.35);
     const ang = spd > 1e-3 ? Math.atan2(d.vy, d.vx) : 0;
 
     if (d.tone === 'venom') {
-      ctx.fillStyle = `rgba(176, 24, 42, ${alpha})`;
+      ctx.fillStyle = `rgba(28, 148, 56, ${alpha})`;
     } else if (d.tone === 'player') {
-      ctx.fillStyle = `rgba(132, 18, 34, ${alpha})`;
+      ctx.fillStyle = `rgba(176, 30, 52, ${alpha * 0.88})`;
     } else {
-      ctx.fillStyle = `rgba(104, 158, 22, ${alpha})`;
+      ctx.fillStyle = `rgba(10, 12, 16, ${alpha})`;
     }
     ctx.beginPath();
     ctx.ellipse(d.x, d.y, r * stretch, r * 0.72, ang, 0, Math.PI * 2);
@@ -389,12 +440,13 @@ function drawDroplets(ctx: CanvasRenderingContext2D, world: NeurophageWorld): vo
 function drawBatchedLegShadows(
   ctx: CanvasRenderingContext2D,
   org: OrganismState,
-  sockets: readonly Vec2[]
+  sockets: readonly Vec2[],
+  palette: OrganismPalette
 ): void {
   const limbs = org.limbs;
-  ctx.strokeStyle = 'rgba(2, 4, 7, 0.42)';
+  ctx.strokeStyle = palette.legShadowStroke;
   ctx.lineCap = 'round';
-  ctx.lineWidth = 3.2;
+  ctx.lineWidth = 3.0;
   ctx.beginPath();
   for (let i = 0; i < limbs.length; i += 1) {
     const limb = limbs[i];
@@ -403,14 +455,14 @@ function drawBatchedLegShadows(
     }
     const socket = sockets[i];
     const lift = limb.liftHeight;
-    ctx.moveTo(socket.x + 2.8, socket.y + 5.2);
+    ctx.moveTo(socket.x + 2.4, socket.y + 4.4);
     ctx.bezierCurveTo(
-      limb.midWorld.x + 3.8 + lift * 2.6,
-      limb.midWorld.y + 6.4 + lift * 4.5,
-      limb.whipWorld.x + 2.8 + lift * 2.2,
-      limb.whipWorld.y + 4.8 + lift * 3.8,
-      limb.tipWorld.x + lift * 2.2,
-      limb.tipWorld.y + 1.4 + lift * 4.2
+      limb.midWorld.x + 3.2 + lift * 2.4,
+      limb.midWorld.y + 5.2 + lift * 4.0,
+      limb.whipWorld.x + 2.4 + lift * 2.0,
+      limb.whipWorld.y + 4.0 + lift * 3.4,
+      limb.tipWorld.x + lift * 2.0,
+      limb.tipWorld.y + 1.2 + lift * 3.6
     );
   }
   ctx.stroke();
@@ -419,11 +471,12 @@ function drawBatchedLegShadows(
 function drawBatchedAnchoredSmudges(
   ctx: CanvasRenderingContext2D,
   org: OrganismState,
-  sockets: readonly Vec2[]
+  sockets: readonly Vec2[],
+  palette: OrganismPalette
 ): void {
   const limbs = org.limbs;
   let hasAny = false;
-  ctx.fillStyle = 'rgba(4, 6, 9, 0.34)';
+  ctx.fillStyle = palette.smudgeFill;
   ctx.beginPath();
   for (let i = 0; i < limbs.length; i += 1) {
     const limb = limbs[i];
@@ -490,7 +543,8 @@ function drawVariableWidthRibbonFromCache(
   cache: NeurophageRendererCache,
   offset: number,
   stations: number,
-  fillStyle: string
+  fillStyle: string,
+  strokeStyle: string | null = null
 ): void {
   const sx = cache.spineX;
   const sy = cache.spineY;
@@ -514,6 +568,11 @@ function drawVariableWidthRibbonFromCache(
   }
   ctx.closePath();
   ctx.fill();
+  if (strokeStyle) {
+    ctx.strokeStyle = strokeStyle;
+    ctx.lineWidth = 1.05;
+    ctx.stroke();
+  }
 }
 
 function drawOrganicTentaclesBatched(
@@ -691,12 +750,36 @@ function drawOrganicTentaclesBatched(
     activeFlags[i] = 1;
     anyActive = true;
 
-    // Variable-width obsidian flesh body tapering to a sharp irregular tip
+    // Variable-width organic flesh body tapering to a sharp irregular tip
     drawVariableWidthRibbonFromCache(ctx, cache, offset, TENTACLE_STATIONS, palette.limbObsidian);
   }
 
   if (!anyActive) {
     return;
+  }
+
+  // Batched dark outline around pure-white player tentacles for high contrast on white floor (1 draw call)
+  if (palette.limbOutline) {
+    ctx.strokeStyle = palette.limbOutline;
+    ctx.lineWidth = 1.05;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    for (let i = 0; i < limbs.length; i += 1) {
+      if (!activeFlags[i]) continue;
+      const offset = i * TENTACLE_STATIONS;
+      ctx.moveTo(sx[offset] + nx[offset] * wL[offset], sy[offset] + ny[offset] * wL[offset]);
+      for (let k = 1; k < TENTACLE_STATIONS - 1; k += 1) {
+        const idx = offset + k;
+        ctx.lineTo(sx[idx] + nx[idx] * wL[idx], sy[idx] + ny[idx] * wL[idx]);
+      }
+      const endIdx = offset + TENTACLE_STATIONS - 1;
+      ctx.lineTo(sx[endIdx], sy[endIdx]);
+      for (let k = TENTACLE_STATIONS - 2; k >= 0; k -= 1) {
+        const idx = offset + k;
+        ctx.lineTo(sx[idx] - nx[idx] * wR[idx], sy[idx] - ny[idx] * wR[idx]);
+      }
+    }
+    ctx.stroke();
   }
 
   // Batched recessed muscular fold creases across all active tentacles (1 draw call)
@@ -716,11 +799,7 @@ function drawOrganicTentaclesBatched(
   ctx.stroke();
 
   // Batched subtle internal subcutaneous veins confined inside the thick proximal/mid flesh (k = 0..5)
-  const veinRgb = org.venom.poisonActive
-    ? org.side === 'player'
-      ? '132, 196, 28'
-      : '204, 34, 54'
-    : palette.veinRgb;
+  const veinRgb = org.venom.poisonActive ? '34, 158, 64' : palette.veinRgb;
   const veinAlpha = clamp(
     0.26 + 0.12 * Math.sin(org.deformation.breathPhase * 1.3) + org.feeding.intensity * 0.32,
     0.2,
@@ -788,8 +867,8 @@ function drawOrganismAttack(
     const coilA = Math.sin(time * 26 + 0.5) * 4.2 * progress;
     const coilB = Math.cos(time * 21 - 0.8) * 3.8 * progress;
 
-    ctx.strokeStyle = palette.limbObsidian;
-    ctx.lineWidth = 2.6 + progress * 1.4;
+    ctx.strokeStyle = palette.limbOutline ?? palette.limbObsidian;
+    ctx.lineWidth = 2.8 + progress * 1.4;
     ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.moveTo(cx + cosA * startR, cy + sinA * startR);
@@ -830,7 +909,8 @@ function drawOrganismAttack(
   const baseR = computeEffectiveBodyRadius(org) * 0.48;
   const rootX = cx + cosA * baseR;
   const rootY = cy + sinA * baseR;
-  const length = atk.reach * ext;
+  const clampedDist = Math.hypot(atk.tipWorld.x - org.x, atk.tipWorld.y - org.y);
+  const length = Math.min(atk.reach * ext, Math.max(baseR + 4, clampedDist));
   const tx = cx + cosA * length;
   const ty = cy + sinA * length;
 
@@ -887,7 +967,14 @@ function drawOrganismAttack(
       ny[k] = dx / l;
     }
 
-    drawVariableWidthRibbonFromCache(ctx, cache, 0, TENTACLE_STATIONS, palette.limbObsidian);
+    drawVariableWidthRibbonFromCache(
+      ctx,
+      cache,
+      0,
+      TENTACLE_STATIONS,
+      palette.limbObsidian,
+      palette.limbOutline
+    );
 
     ctx.strokeStyle = veinStroke;
     ctx.lineWidth = atk.venomInfused ? 1.5 : 1.05;
@@ -941,7 +1028,14 @@ function drawOrganismAttack(
       ny[k] = dx / l;
     }
 
-    drawVariableWidthRibbonFromCache(ctx, cache, 0, TENTACLE_STATIONS, palette.limbObsidian);
+    drawVariableWidthRibbonFromCache(
+      ctx,
+      cache,
+      0,
+      TENTACLE_STATIONS,
+      palette.limbObsidian,
+      palette.limbOutline
+    );
 
     ctx.strokeStyle = veinStroke;
     ctx.lineWidth = atk.venomInfused ? 1.65 : 1.15;
@@ -992,6 +1086,11 @@ function drawOrganismAttack(
     );
     ctx.closePath();
     ctx.fill();
+    if (palette.limbOutline) {
+      ctx.strokeStyle = palette.limbOutline;
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+    }
 
     ctx.strokeStyle = veinStroke;
     ctx.lineWidth = atk.venomInfused ? 1.7 : 1.2;
@@ -1063,15 +1162,15 @@ function drawOrganism(
 
   // Pass 1: Asymmetrical ground shadow following deformed living silhouette
   ctx.save();
-  ctx.translate(3.0, 5.6);
+  ctx.translate(2.6, 4.8);
   traceSmoothClosedLoop(ctx, contour);
-  ctx.fillStyle = 'rgba(2, 4, 7, 0.46)';
+  ctx.fillStyle = palette.shadowFill;
   ctx.fill();
   ctx.restore();
-  drawBatchedLegShadows(ctx, org, sockets);
-  drawBatchedAnchoredSmudges(ctx, org, sockets);
+  drawBatchedLegShadows(ctx, org, sockets, palette);
+  drawBatchedAnchoredSmudges(ctx, org, sockets, palette);
 
-  // Pass 2: 8 independent tapered muscular tentacles (with batched crease, vein & wet sheen passes)
+  // Pass 2: 8 independent tapered muscular tentacles (with batched outline, crease, vein & wet sheen passes)
   drawOrganicTentaclesBatched(ctx, org, sockets, palette, cache);
 
   // Pass 3: Seamless fleshy root welds connecting tentacles into body mass
@@ -1080,7 +1179,7 @@ function drawOrganism(
   // Pass 4: Predatory biological attack expression
   drawOrganismAttack(ctx, org, cx, cy, palette, world.time, cache);
 
-  // Pass 5: Central asymmetrical obsidian organic mass
+  // Pass 5: Central asymmetrical organic mass
   traceSmoothClosedLoop(ctx, contour);
   ctx.save();
   ctx.translate(cx, cy);
@@ -1089,7 +1188,7 @@ function drawOrganism(
   ctx.restore();
 
   ctx.strokeStyle = palette.bodyEdge;
-  ctx.lineWidth = 1.0;
+  ctx.lineWidth = palette.bodyEdgeWidth;
   ctx.stroke();
 
   // Pass 6: Clipped internal organic folds, visceral organ nexus, branching veins, & eyeless cleft
@@ -1135,18 +1234,14 @@ function drawOrganism(
 
   // Branching irregular subcutaneous veins radiating from visceral nexus
   const isPoisoned = org.venom.poisonActive;
-  const veinRgb = isPoisoned
-    ? isPlayer
-      ? '132, 196, 28'
-      : '204, 34, 54'
-    : palette.veinRgb;
+  const veinRgb = isPoisoned ? '34, 158, 64' : palette.veinRgb;
   const veinBreath = 0.5 + 0.5 * Math.sin(def.breathPhase * (isPoisoned ? 2.4 : 1.05));
   const veinAlpha = clamp(
-    (isPoisoned ? 0.42 + 0.34 * org.venom.poisonIntensity : 0.26 + venomCharge * 0.18) +
+    (isPoisoned ? 0.46 + 0.34 * org.venom.poisonIntensity : 0.28 + venomCharge * 0.18) +
       veinBreath * 0.18 +
       feed.intensity * 0.26,
     0.22,
-    0.86
+    0.88
   );
 
   ctx.strokeStyle = `rgba(${veinRgb}, ${veinAlpha})`;
@@ -1169,7 +1264,7 @@ function drawOrganism(
   }
   ctx.stroke();
 
-  // Dark muscular fiber striation folds across surface
+  // Muscular fiber striation folds across surface
   ctx.strokeStyle = palette.foldDark;
   ctx.lineWidth = 0.95;
   ctx.beginPath();
@@ -1271,7 +1366,7 @@ function drawOutcomeOverlay(ctx: CanvasRenderingContext2D, world: NeurophageWorl
   const cy = world.arenaHeight * 0.5;
 
   ctx.save();
-  ctx.fillStyle = `rgba(10, 13, 19, ${fade * 0.42})`;
+  ctx.fillStyle = `rgba(248, 250, 252, ${fade * 0.72})`;
   ctx.fillRect(0, 0, world.arenaWidth, world.arenaHeight);
 
   ctx.textAlign = 'center';
@@ -1279,12 +1374,12 @@ function drawOutcomeOverlay(ctx: CanvasRenderingContext2D, world: NeurophageWorl
 
   const isVictory = world.phase === 'victory';
   ctx.fillStyle = isVictory
-    ? `rgba(236, 241, 248, ${fade * 0.96})`
-    : `rgba(240, 48, 72, ${fade * 0.95})`;
+    ? `rgba(11, 14, 19, ${fade * 0.96})`
+    : `rgba(196, 22, 44, ${fade * 0.96})`;
   ctx.font = '700 26px "Plus Jakarta Sans", sans-serif';
   ctx.fillText(isVictory ? 'VICTORY' : 'DEFEAT', cx, cy - 16);
 
-  ctx.fillStyle = `rgba(148, 163, 184, ${fade * 0.85})`;
+  ctx.fillStyle = `rgba(71, 85, 105, ${fade * 0.9})`;
   ctx.font = '500 11px "IBM Plex Mono", monospace';
   ctx.fillText('TAP TO DUEL AGAIN', cx, cy + 16);
 
@@ -1305,7 +1400,7 @@ export function renderNeurophageWorld(
   ensureBodyGradients(ctx, cache);
 
   ctx.save();
-  ctx.fillStyle = '#0A0D13';
+  ctx.fillStyle = '#E6EBF2';
   ctx.fillRect(0, 0, width, height);
 
   const transform = computeArenaTransform(width, height, world.arenaWidth, world.arenaHeight);
@@ -1331,8 +1426,8 @@ export function renderNeurophageWorld(
 
   if (world.phase === 'opening') {
     const u = clamp(world.openingTimer / 0.65, 0, 1);
-    ctx.strokeStyle = `rgba(226, 232, 240, ${u * 0.24})`;
-    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = `rgba(15, 23, 42, ${u * 0.22})`;
+    ctx.lineWidth = 1.25;
     ctx.beginPath();
     ctx.arc(world.arenaWidth * 0.5, world.arenaHeight * 0.5, 28 + (1 - u) * 58, 0, Math.PI * 2);
     ctx.stroke();

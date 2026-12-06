@@ -1,10 +1,16 @@
 {
-  "version": 1,
+  "version": 2,
+  "abiVersion": 2,
+  "arenaLayout": "white-labyrinth-v1",
+  "promotionStatus": "retained-champion-v1-padded",
+  "sourceChampion": "tools/cortex-selfplay/champions/champion-v1-20261206-open-arena.json",
+  "latestCandidate": "tools/cortex-selfplay/candidates/candidate-v2-20261206-hybrid.json",
+  "notes": "Retained archived champion weights padded to 16 ABI v2 terms after held-out White Labyrinth tournament: champion_v1_padded retained higher combined fitness (+1.5546 vs +1.4817), lower loss rate (4.0% vs 8.0%), and a 12-8 head-to-head lead over candidate-v2-20261206-hybrid (which remains staged in tools/cortex-selfplay/candidates/ with a 91.0% overall / 96.7% unfamiliar win rate).",
   "seed": 20261206,
   "generations": 48,
   "boutsEvaluated": 5805,
-  "baselineFitness": 1.387284,
-  "trainedFitness": 1.756768,
+  "baselineFitness": 0.863722,
+  "trainedFitness": 1.554621,
   "weights": [
     1.732745,
     1.956769,
@@ -17,6 +23,10 @@
     0.899483,
     0.592483,
     1.087807,
-    0.697842
+    0.697842,
+    0.0,
+    0.0,
+    0.0,
+    0.0
   ]
 }
