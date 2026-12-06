@@ -1,0 +1,231 @@
+{
+  "version": 1,
+  "mandatory": [
+    "amc-context"
+  ],
+  "skills": [
+    {
+      "name": "amc-context",
+      "description": "Orient any AMC task, identify current contracts and scope, and prevent architectural drift.",
+      "path": "skills/amc-context/SKILL.md",
+      "keywords": [
+        "amc",
+        "architecture",
+        "repository",
+        "struktur",
+        "audit",
+        "orient"
+      ]
+    },
+    {
+      "name": "amc-cartridge",
+      "description": "Add or modify bundled AMC cartridges, game definitions, registry discovery, and engine or view adapters.",
+      "path": "skills/amc-cartridge/SKILL.md",
+      "keywords": [
+        "cartridge",
+        "game baru",
+        "new game",
+        "registry",
+        "catalog",
+        "definition",
+        "integrasi",
+        "add game"
+      ]
+    },
+    {
+      "name": "amc-lifecycle",
+      "description": "Maintain game lifecycle, fixed or variable timestep, input edges, pause, restart, and state bridge behavior.",
+      "path": "skills/amc-lifecycle/SKILL.md",
+      "keywords": [
+        "lifecycle",
+        "loop",
+        "pause",
+        "reset",
+        "restart",
+        "tick",
+        "delta",
+        "frame",
+        "resume",
+        "gameover",
+        "timing"
+      ]
+    },
+    {
+      "name": "amc-mathematics",
+      "description": "Design mathematically consistent physics, collisions, procedural motion, simulation and geometry in AMC games.",
+      "path": "skills/amc-mathematics/SKILL.md",
+      "keywords": [
+        "math",
+        "matematika",
+        "physics",
+        "fisika",
+        "collision",
+        "jump",
+        "lompat",
+        "movement",
+        "gerakan",
+        "kinematics",
+        "interpolation",
+        "vector"
+      ]
+    },
+    {
+      "name": "amc-rendering",
+      "description": "Create or improve Canvas, SVG, sprite atlases, procedural characters and animation while protecting mobile rendering performance.",
+      "path": "skills/amc-rendering/SKILL.md",
+      "keywords": [
+        "render",
+        "canvas",
+        "svg",
+        "sprite",
+        "atlas",
+        "animation",
+        "animasi",
+        "visual",
+        "skin",
+        "coat",
+        "feline",
+        "gambar",
+        "aset"
+      ]
+    },
+    {
+      "name": "amc-game-intelligence",
+      "description": "Develop fair bounded game bots, wildlife behavior, decision logic and local AI without unnecessary model or network dependencies.",
+      "path": "skills/amc-game-intelligence/SKILL.md",
+      "keywords": [
+        "bot",
+        "ai",
+        "npc",
+        "wildlife",
+        "ular liar",
+        "kecerdasan",
+        "enemy",
+        "musuh",
+        "pathfinding",
+        "chess",
+        "ludo",
+        "stockfish"
+      ]
+    },
+    {
+      "name": "amc-input-layout",
+      "description": "Modify adaptive shells, touch controls, layout editor, pointer and keyboard input, module transitions and accessibility.",
+      "path": "skills/amc-input-layout/SKILL.md",
+      "keywords": [
+        "input",
+        "control",
+        "kontrol",
+        "layout",
+        "shell",
+        "deck",
+        "hud",
+        "touch",
+        "pointer",
+        "keyboard",
+        "mirror",
+        "module",
+        "tombol",
+        "ui",
+        "aksesibilitas"
+      ]
+    },
+    {
+      "name": "amc-memory",
+      "description": "Maintain AMC save envelopes, IndexedDB checkpoints, import/export, recovery, validation and backwards compatibility.",
+      "path": "skills/amc-memory/SKILL.md",
+      "keywords": [
+        "save",
+        "memory",
+        "amc file",
+        "indexeddb",
+        "storage",
+        "serialize",
+        "deserialize",
+        "import",
+        "export",
+        "checksum",
+        "recovery",
+        "penyimpanan",
+        "simpan",
+        "security"
+      ]
+    },
+    {
+      "name": "amc-performance",
+      "description": "Optimize low-end mobile performance, memory, CPU/GPU work and resource budgets with evidence and regression protection.",
+      "path": "skills/amc-performance/SKILL.md",
+      "keywords": [
+        "performance",
+        "optimization",
+        "optimize",
+        "lag",
+        "fps",
+        "hemat",
+        "memory leak",
+        "profiling",
+        "benchmark",
+        "ringan",
+        "slow"
+      ]
+    },
+    {
+      "name": "amc-polyglot",
+      "description": "Evaluate and integrate complementary languages or WebAssembly modules without breaking AMC browser contracts and build portability.",
+      "path": "skills/amc-polyglot/SKILL.md",
+      "keywords": [
+        "rust",
+        "c++",
+        "wasm",
+        "webassembly",
+        "polyglot",
+        "lua",
+        "python",
+        "language",
+        "bahasa",
+        "worker",
+        "wgsl",
+        "glsl",
+        "native"
+      ]
+    },
+    {
+      "name": "amc-verification",
+      "description": "Review, test and debug AMC changes with reproducible regression evidence, source-aware checks and honest reporting.",
+      "path": "skills/amc-verification/SKILL.md",
+      "keywords": [
+        "test",
+        "debug",
+        "bug",
+        "review",
+        "qa",
+        "regression",
+        "lint",
+        "build",
+        "verify",
+        "validasi",
+        "error",
+        "crash"
+      ]
+    },
+    {
+      "name": "amc-agent-collaboration",
+      "description": "Coordinate multi-agent AMC work with targeted patches, branch safety, handoffs and neutral architecture standards.",
+      "path": "skills/amc-agent-collaboration/SKILL.md",
+      "keywords": [
+        "agent",
+        "agen",
+        "collaboration",
+        "kolaborasi",
+        "pull request",
+        "branch",
+        "handoff",
+        "refactor",
+        "codex",
+        "claude",
+        "antigravity",
+        "gemini"
+      ]
+    }
+  ]
+}

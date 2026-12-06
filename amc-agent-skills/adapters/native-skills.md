@@ -1,0 +1,10 @@
+# Native and manual adapters
+The canonical pack is portable Markdown with name/description frontmatter. No proprietary runtime or network service is required. Native registration depends on host version, environment and policy. Consult the host's currently documented skill locations before copying directories. Never overwrite existing skills or project instructions; merge only with approval.
+
+- Codex / Antigravity / Gemini agents supporting Agent Skills: if the host supports project-level `.agents/skills/`, copy each individual `skills/amc-*` folder into that directory, or use the host's documented installer. Keep the original pack for bootstrap and architecture reference. Check discovery in a fresh session; manually invoke the skill or bootstrap when unavailable.
+- Claude Code: if the current version supports project-level `.claude/skills/`, copy the individual skill folders there or use the host's documented installer. Use an approved instruction reference in CLAUDE.md if needed, without replacing existing contents. Verify discovery and invocation.
+- Google AI Studio Build: use `manual-bootstrap.txt`. The user-provided audit reports custom skills not auto-indexed, and host system skills virtual/read-only. Do not attempt writes to `/skills/system_skills/` or treat that path as a shell filesystem. Place this pack within the project workspace and explicitly read instructions. Workspace persistence across sessions must be tested separately.
+- Other agents / Colab: extract into an accessible folder, provide the bootstrap prompt and use file tools or optional Python router. For agents with no file access, paste the relevant SKILL.md text manually.
+
+## Discovery smoke test
+Start a fresh conversation and request a harmless AMC code-review plan. Ask the agent to report skill name, path and one concrete relevant contract with source evidence. Verify it actually read the intended skill; a correct answer alone is not proof of auto-loading. Repeat with a new conversation without the bootstrap if testing native discovery. Do not mistake manual loading for native registration.
