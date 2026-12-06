@@ -8,6 +8,13 @@ import {
 } from 'react';
 import { amcAudio } from '../../core/audioSynth';
 import { observeCanvas } from '../../core/canvasSurface';
+import {
+  getCortexPlannerRuntime,
+  getCortexWasmDiagnostic,
+  preloadCortexWasm,
+  type PlannerRuntime,
+} from '../../core/cortexPlanner';
+import { cortexSlot, readCheckpoint, saveCheckpoint } from '../../core/memoryStore';
 import type { AmcTouchViewProps } from '../../types/amc';
 import { screenToArena } from './arena';
 import {
@@ -96,7 +103,16 @@ export const NeurophageTouchView: FC<AmcTouchViewProps> = ({
   const runnerRef = useRef<ReturnType<typeof createFixedStepRunner> | null>(null);
   const cacheRef = useRef(createRendererCache());
   const pausedPropRef = useRef(false);
+  const cortexRevisionRef = useRef<string | null>(null);
+  const persistQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const prevOutcomeRecordedRef = useRef(false);
   const [muted, setMuted] = useState<boolean>(() => amcAudio.isMuted());
+  const [cortexEnabled, setCortexEnabled] = useState<boolean>(true);
+  const [threatPct, setThreatPct] = useState<number>(12);
+  const [plannerRuntime, setPlannerRuntime] = useState<PlannerRuntime>(() =>
+    getCortexPlannerRuntime(true)
+  );
+  const [memoryResetFeedback, setMemoryResetFeedback] = useState<boolean>(false);
 
   if (!worldRef.current) {
     const restoredStats = initialSavedState
@@ -106,7 +122,82 @@ export const NeurophageTouchView: FC<AmcTouchViewProps> = ({
     runnerRef.current = createFixedStepRunner(worldRef.current);
   }
 
+  const syncCortexUi = useCallback((world: NeurophageWorld): void => {
+    const enabled = world.cortex.isEnabled();
+    setCortexEnabled(enabled);
+    setThreatPct(enabled ? Math.round(world.cortex.getThreatLevel() * 100) : 0);
+    setPlannerRuntime(getCortexPlannerRuntime(enabled));
+  }, []);
+
+  const persistCortexMemory = useCallback((): void => {
+    const world = worldRef.current;
+    if (!world) {
+      return;
+    }
+    const payload = world.cortex.toPayload();
+    const slot = cortexSlot();
+    persistQueueRef.current = persistQueueRef.current
+      .then(async () => {
+        try {
+          cortexRevisionRef.current = await saveCheckpoint(
+            slot,
+            payload,
+            cortexRevisionRef.current
+          );
+        } catch {
+          const latest = await readCheckpoint(slot);
+          cortexRevisionRef.current = latest.revision;
+          cortexRevisionRef.current = await saveCheckpoint(
+            slot,
+            payload,
+            cortexRevisionRef.current
+          );
+        }
+      })
+      .catch(() => {
+        // Ignore IndexedDB quota/availability errors to keep gameplay uninterrupted.
+      });
+  }, []);
+
   pausedPropRef.current = settingsOpen || editMode;
+
+  useEffect(() => {
+    let cancelled = false;
+    void preloadCortexWasm().then(() => {
+      if (!cancelled && worldRef.current) {
+        const enabled = worldRef.current.cortex.isEnabled();
+        const rt = getCortexPlannerRuntime(enabled);
+        worldRef.current.bot.lastPlannerRuntime = rt;
+        setPlannerRuntime(rt);
+      }
+    });
+
+    const slot = cortexSlot();
+    void readCheckpoint(slot)
+      .then((checkpoint) => {
+        if (cancelled) {
+          return;
+        }
+        cortexRevisionRef.current = checkpoint.revision;
+        const world = worldRef.current;
+        if (world && checkpoint.payload && !world.cortex.hasObservations()) {
+          if (world.cortex.loadPayload(checkpoint.payload)) {
+            world.bot.lastThreatLevel = world.cortex.isEnabled()
+              ? world.cortex.getThreatLevel()
+              : 0;
+            world.bot.lastPlannerRuntime = getCortexPlannerRuntime(world.cortex.isEnabled());
+            syncCortexUi(world);
+          }
+        }
+      })
+      .catch(() => {
+        // Ignore offline/private storage failures.
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [syncCortexUi]);
 
   useEffect(() => {
     const world = worldRef.current;
@@ -115,7 +206,10 @@ export const NeurophageTouchView: FC<AmcTouchViewProps> = ({
     }
     world.paused = settingsOpen || editMode;
     document.body.dataset.gameState = mapWorldPhaseToAmcState(world);
-  }, [editMode, settingsOpen]);
+    if (settingsOpen) {
+      syncCortexUi(world);
+    }
+  }, [editMode, settingsOpen, syncCortexUi]);
 
   useEffect(() => {
     bridgeRef.current = {
@@ -183,6 +277,14 @@ export const NeurophageTouchView: FC<AmcTouchViewProps> = ({
           runner.step(rawDt);
         }
 
+        if (world.outcomeRecorded !== prevOutcomeRecordedRef.current) {
+          prevOutcomeRecordedRef.current = world.outcomeRecorded;
+          if (world.outcomeRecorded) {
+            syncCortexUi(world);
+            persistCortexMemory();
+          }
+        }
+
         if (world.soundQueue.length > 0) {
           for (let i = 0; i < world.soundQueue.length; i += 1) {
             playNeurophageSound(world.soundQueue[i]);
@@ -211,8 +313,12 @@ export const NeurophageTouchView: FC<AmcTouchViewProps> = ({
       window.cancelAnimationFrame(rafId);
       surface.disconnect();
       delete document.body.dataset.gameState;
+      const world = worldRef.current;
+      if (world && world.cortex.hasObservations()) {
+        persistCortexMemory();
+      }
     };
-  }, []);
+  }, [persistCortexMemory, syncCortexUi]);
 
   const handlePointerDown = useCallback((e: PointerEvent<HTMLCanvasElement>): void => {
     if (pausedPropRef.current) {
@@ -258,10 +364,41 @@ export const NeurophageTouchView: FC<AmcTouchViewProps> = ({
     }
   }, [muted]);
 
+  const handleToggleAdaptiveAi = useCallback((): void => {
+    const world = worldRef.current;
+    if (!world) {
+      return;
+    }
+    const next = !world.cortex.isEnabled();
+    world.cortex.setEnabled(next);
+    world.bot.lastThreatLevel = next ? world.cortex.getThreatLevel() : 0;
+    world.bot.lastPlannerRuntime = getCortexPlannerRuntime(next);
+    syncCortexUi(world);
+    persistCortexMemory();
+    amcAudio.click();
+  }, [persistCortexMemory, syncCortexUi]);
+
+  const handleResetAiMemory = useCallback((): void => {
+    const world = worldRef.current;
+    if (!world) {
+      return;
+    }
+    world.cortex.reset();
+    world.bot.lastObservedAction = undefined;
+    world.bot.lastThreatLevel = world.cortex.getThreatLevel();
+    syncCortexUi(world);
+    persistCortexMemory();
+    setMemoryResetFeedback(true);
+    amcAudio.select();
+    window.setTimeout(() => setMemoryResetFeedback(false), 1200);
+  }, [persistCortexMemory, syncCortexUi]);
+
   const handleResume = useCallback((): void => {
     amcAudio.click();
     onCloseSettings?.();
   }, [onCloseSettings]);
+
+  const runtimeLabel = plannerRuntime.toUpperCase();
 
   return (
     <div className="w-full h-full relative rounded-[22px] overflow-hidden border-[2.5px] border-[#1E2430] bg-[#0B0E13] shadow-[inset_0_2px_10px_rgba(0,0,0,0.45)]">
@@ -279,17 +416,28 @@ export const NeurophageTouchView: FC<AmcTouchViewProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label="Paused"
-          className="absolute inset-0 z-30 bg-[#0B0E13]/82 flex items-center justify-center p-6"
+          className="absolute inset-0 z-30 bg-[#0B0E13]/82 flex items-center justify-center p-5"
         >
-          <div className="w-full max-w-[236px] rounded-[20px] border border-[#2B3342] bg-[#141922] p-5 flex flex-col gap-3 shadow-2xl">
-            <div className="text-center text-sm font-semibold tracking-[0.14em] text-[#E2E8F0] pb-1">
+          <div className="w-full max-w-[244px] rounded-[20px] border border-[#2B3342] bg-[#141922] p-4 flex flex-col gap-2.5 shadow-2xl">
+            <div className="text-center text-sm font-semibold tracking-[0.14em] text-[#E2E8F0]">
               PAUSED
+            </div>
+
+            <div
+              data-testid="cortex-status-pill"
+              data-wasm-diag={getCortexWasmDiagnostic()}
+              className="flex items-center justify-between px-3 py-1.5 rounded-lg border border-[#263040] bg-[#0F141D] text-[10px] font-mono tracking-wider text-[#94A3B8]"
+            >
+              <span>CORTEX APEX</span>
+              <span className="text-[#CBD5E1]">
+                THREAT {threatPct}% · {runtimeLabel}
+              </span>
             </div>
 
             <button
               type="button"
               onClick={handleResume}
-              className="w-full h-11 rounded-xl bg-[#E2E8F0] text-[#0F172A] text-sm font-semibold tracking-wide transition-transform active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E2E8F0] cursor-pointer"
+              className="w-full h-10 rounded-xl bg-[#E2E8F0] text-[#0F172A] text-sm font-semibold tracking-wide transition-transform active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E2E8F0] cursor-pointer"
             >
               Resume
             </button>
@@ -297,7 +445,7 @@ export const NeurophageTouchView: FC<AmcTouchViewProps> = ({
             <button
               type="button"
               onClick={handleRestartFromMenu}
-              className="w-full h-11 rounded-xl border border-[#333D4F] bg-[#1C2330] text-[#E2E8F0] text-sm font-medium tracking-wide transition-transform active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E2E8F0] cursor-pointer"
+              className="w-full h-10 rounded-xl border border-[#333D4F] bg-[#1C2330] text-[#E2E8F0] text-sm font-medium tracking-wide transition-transform active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E2E8F0] cursor-pointer"
             >
               Restart Duel
             </button>
@@ -305,9 +453,25 @@ export const NeurophageTouchView: FC<AmcTouchViewProps> = ({
             <button
               type="button"
               onClick={handleToggleMute}
-              className="w-full h-11 rounded-xl border border-[#333D4F] bg-[#1C2330] text-[#CBD5E1] text-sm font-medium tracking-wide transition-transform active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E2E8F0] cursor-pointer"
+              className="w-full h-10 rounded-xl border border-[#333D4F] bg-[#1C2330] text-[#CBD5E1] text-sm font-medium tracking-wide transition-transform active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E2E8F0] cursor-pointer"
             >
               {muted ? 'Sound: Off' : 'Sound: On'}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleToggleAdaptiveAi}
+              className="w-full h-10 rounded-xl border border-[#333D4F] bg-[#1C2330] text-[#CBD5E1] text-sm font-medium tracking-wide transition-transform active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E2E8F0] cursor-pointer"
+            >
+              {cortexEnabled ? 'Adaptive AI: On' : 'Adaptive AI: Off'}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleResetAiMemory}
+              className="w-full h-10 rounded-xl border border-[#442832] bg-[#21151B] text-[#FCA5A5] text-xs font-medium tracking-wide transition-transform active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FCA5A5] cursor-pointer"
+            >
+              {memoryResetFeedback ? 'AI Memory Cleared' : 'Reset AI Memory'}
             </button>
           </div>
         </div>

@@ -1,4 +1,5 @@
 import { ALL_CONSOLE_MODELS, type AmcGameDefinition, type ConsoleModelId, type ControlLayoutConfig } from '../types/amc';
+import { acceptsCortexMemory } from './cortex';
 import { assertByteLimit, canonicalJson, computeIntegrityChecksum, isGameId, isRecord, MemoryError,
   serializeAmcMemoryCard, validLayout, validateAmcMemoryCard } from './saveSecurity';
 import { fields, integer, list } from './saveFields';
@@ -24,6 +25,11 @@ export function gameSlot(game: Cartridge): Slot {
 export function layoutSlot(model: ConsoleModelId): Slot {
   if (!ALL_CONSOLE_MODELS.includes(model)) throw new MemoryError('GAME_MISMATCH');
   return { key: 'amc:layout:v1:' + model, accepts: validLayout };
+}
+
+export function cortexSlot(profile = 'default'): Slot {
+  if (!isGameId(profile)) throw new MemoryError('GAME_MISMATCH');
+  return { key: 'amc:cortex:v2:' + profile, accepts: acceptsCortexMemory };
 }
 
 function copy(slot: Slot, payload: unknown): Copy {

@@ -974,3 +974,74 @@ test('procedural renderer avoids mechanical rings or tip orbs and stays within m
   stepNeurophageFixed(world, NEUROPHAGE_CONFIG.fixedDt);
   checkFrame(world);
 });
+
+test('18. CORTEX Apex adapts tactically while maintaining identical physical constraints and rngState isolation', async () => {
+  const { CortexV2 } = await import('../../core/cortex');
+
+  const offWorld = createNeurophageWorld(0x42424242);
+  offWorld.cortex.setEnabled(false);
+
+  const apexCortex = new CortexV2(() => 0.37, 0.92);
+  for (let i = 0; i < 25; i += 1) {
+    apexCortex.observe('neurophage', 'mid_neutral', 'retreat', 'bait');
+    apexCortex.observe('neurophage', 'close_alert', 'evade_left', 'retreat');
+    apexCortex.feedback('neurophage', 'mid_neutral', 'close_in', 0.92);
+  }
+  const apexWorld = createNeurophageWorld(0x42424242, undefined, apexCortex);
+
+  // Physics parity: bot and player share identical physical bounds
+  assert.equal(apexWorld.player.mass, apexWorld.enemy.mass);
+  assert.equal(apexWorld.player.momentOfInertia, apexWorld.enemy.momentOfInertia);
+  assert.equal(apexWorld.player.bodyRadius, apexWorld.enemy.bodyRadius);
+  assert.equal(apexWorld.player.limbs[0].maxReach, apexWorld.enemy.limbs[0].maxReach);
+  assert.equal(apexWorld.player.limbs[0].basePullForce, apexWorld.enemy.limbs[0].basePullForce);
+
+  // Cortex PRNG isolation: calling Cortex methods never mutates world.rngState
+  const rngBefore = apexWorld.rngState;
+  apexWorld.cortex.observe('neurophage', 'far_neutral', 'bait');
+  assert.equal(apexWorld.rngState, rngBefore);
+
+  const runMultiSeed = (enable: boolean): number => {
+    let totalDamageDealt = 0;
+    for (let s = 1; s <= 4; s += 1) {
+      const c = new CortexV2(() => ((s * 37) % 100) / 100, 0.92);
+      for (let i = 0; i < 25; i += 1) {
+        c.observe('neurophage', 'mid_neutral', 'retreat', 'bait');
+        c.observe('neurophage', 'close_alert', 'evade_left', 'retreat');
+      }
+      c.setEnabled(enable);
+      const w = createNeurophageWorld(0x101010 * s, undefined, c);
+      w.phase = 'playing';
+      w.openingTimer = 0;
+
+      for (let step = 0; step < 660; step += 1) {
+        if (!w.player.alive || !w.enemy.alive) break;
+        if (step % 15 === 0) {
+          const d = Math.hypot(w.enemy.x - w.player.x, w.enemy.y - w.player.y);
+          if (d < 95) {
+            handleArenaTap(
+              w,
+              w.player.x + (w.player.x - w.enemy.x),
+              w.player.y + (w.player.y - w.enemy.y)
+            );
+          } else {
+            handleArenaTap(w, w.enemy.x, w.enemy.y);
+          }
+        }
+        stepNeurophageFixed(w, NEUROPHAGE_CONFIG.fixedDt);
+      }
+      totalDamageDealt += w.player.maxVitality - w.player.vitality;
+    }
+    return totalDamageDealt / 4;
+  };
+
+  const offDamageDealt = runMultiSeed(false);
+  const apexDamageDealt = runMultiSeed(true);
+
+  assert.ok(
+    apexDamageDealt >= offDamageDealt && apexDamageDealt > 0,
+    `Expected CORTEX Apex to pressure patterned opponent (>= baseline): apex=${apexDamageDealt.toFixed(1)}, off=${offDamageDealt.toFixed(1)}`
+  );
+  assert.equal(apexWorld.bot.lastThreatLevel > 0.8, true);
+});
+

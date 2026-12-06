@@ -1,4 +1,5 @@
 import type { FC } from 'react';
+import { preloadCortexWasm } from '../../core/cortexPlanner';
 import type { AmcGameDefinition, AmcGameEngine, AmcInputState } from '../../types/amc';
 import {
   createFixedStepRunner,
@@ -58,6 +59,7 @@ const NeurophageIcon: FC<{ className?: string }> = ({ className = 'w-11 h-11' })
 );
 
 function createNeurophageEngine(savedState?: Record<string, unknown>): AmcGameEngine {
+  void preloadCortexWasm();
   const stats = savedState ? deserializeNeurophageStats(savedState) : null;
   const world = createNeurophageWorld(0x51f29a3b, stats ?? undefined);
   const runner = createFixedStepRunner(world);
