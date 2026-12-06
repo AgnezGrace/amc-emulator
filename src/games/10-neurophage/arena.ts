@@ -75,6 +75,19 @@ export function clampToArena(
   };
 }
 
+export function clampToArenaInto(
+  world: Pick<NeurophageWorld, 'arenaWidth' | 'arenaHeight' | 'wallMargin'>,
+  x: number,
+  y: number,
+  padding: number,
+  out: Vec2
+): Vec2 {
+  const inset = world.wallMargin + padding;
+  out.x = clamp(x, inset, world.arenaWidth - inset);
+  out.y = clamp(y, inset, world.arenaHeight - inset);
+  return out;
+}
+
 export function enforceArenaBoundaries(world: NeurophageWorld, org: OrganismState): void {
   const minX = world.wallMargin + org.bodyRadius;
   const maxX = world.arenaWidth - world.wallMargin - org.bodyRadius;

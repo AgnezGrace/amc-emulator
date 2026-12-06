@@ -43,13 +43,6 @@ export function segmentToSegmentDistance(
   q2x: number,
   q2y: number
 ): { dist: number; tA: number; point: Vec2 } {
-  const candidates = [
-    closestPointOnSegment(p1x, p1y, p2x, p2y, q1x, q1y),
-    closestPointOnSegment(p1x, p1y, p2x, p2y, q2x, q2y),
-  ];
-  const revA = closestPointOnSegment(q1x, q1y, q2x, q2y, p1x, p1y);
-  const revB = closestPointOnSegment(q1x, q1y, q2x, q2y, p2x, p2y);
-
   const ux = p2x - p1x;
   const uy = p2y - p1y;
   const vx = q2x - q1x;
@@ -70,29 +63,53 @@ export function segmentToSegmentDistance(
     }
   }
 
-  let bestDist = candidates[0].dist;
-  let bestTA = candidates[0].t;
-  let bestPoint: Vec2 = { x: candidates[0].x, y: candidates[0].y };
+  const uLenSq = ux * ux + uy * uy;
+  const vLenSq = vx * vx + vy * vy;
 
-  if (candidates[1].dist < bestDist) {
-    bestDist = candidates[1].dist;
-    bestTA = candidates[1].t;
-    bestPoint = { x: candidates[1].x, y: candidates[1].y };
+  // Candidate 1: q1 projected onto p1-p2
+  const t1 = uLenSq > 1e-6 ? clamp(((q1x - p1x) * ux + (q1y - p1y) * uy) / uLenSq, 0, 1) : 0;
+  let bestPx = p1x + ux * t1;
+  let bestPy = p1y + uy * t1;
+  let bestDist = Math.hypot(q1x - bestPx, q1y - bestPy);
+  let bestTA = t1;
+
+  // Candidate 2: q2 projected onto p1-p2
+  const t2 = uLenSq > 1e-6 ? clamp(((q2x - p1x) * ux + (q2y - p1y) * uy) / uLenSq, 0, 1) : 0;
+  const c2x = p1x + ux * t2;
+  const c2y = p1y + uy * t2;
+  const d2 = Math.hypot(q2x - c2x, q2y - c2y);
+  if (d2 < bestDist) {
+    bestDist = d2;
+    bestTA = t2;
+    bestPx = c2x;
+    bestPy = c2y;
   }
 
-  if (revA.dist < bestDist) {
-    bestDist = revA.dist;
+  // Candidate 3: p1 projected onto q1-q2
+  const t3 = vLenSq > 1e-6 ? clamp(((p1x - q1x) * vx + (p1y - q1y) * vy) / vLenSq, 0, 1) : 0;
+  const c3x = q1x + vx * t3;
+  const c3y = q1y + vy * t3;
+  const d3 = Math.hypot(p1x - c3x, p1y - c3y);
+  if (d3 < bestDist) {
+    bestDist = d3;
     bestTA = 0;
-    bestPoint = { x: (p1x + revA.x) * 0.5, y: (p1y + revA.y) * 0.5 };
+    bestPx = (p1x + c3x) * 0.5;
+    bestPy = (p1y + c3y) * 0.5;
   }
 
-  if (revB.dist < bestDist) {
-    bestDist = revB.dist;
+  // Candidate 4: p2 projected onto q1-q2
+  const t4 = vLenSq > 1e-6 ? clamp(((p2x - q1x) * vx + (p2y - q1y) * vy) / vLenSq, 0, 1) : 0;
+  const c4x = q1x + vx * t4;
+  const c4y = q1y + vy * t4;
+  const d4 = Math.hypot(p2x - c4x, p2y - c4y);
+  if (d4 < bestDist) {
+    bestDist = d4;
     bestTA = 1;
-    bestPoint = { x: (p2x + revB.x) * 0.5, y: (p2y + revB.y) * 0.5 };
+    bestPx = (p2x + c4x) * 0.5;
+    bestPy = (p2y + c4y) * 0.5;
   }
 
-  return { dist: bestDist, tA: bestTA, point: bestPoint };
+  return { dist: bestDist, tA: bestTA, point: { x: bestPx, y: bestPy } };
 }
 
 export function resolveStrikeCollision(

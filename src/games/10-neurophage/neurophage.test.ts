@@ -407,3 +407,49 @@ test('save payloads satisfy AMC security envelope and cartridge schema validatio
     assert.equal(neurophageGame.acceptsSave(validated.envelope.payload), true);
   }
 });
+
+test('8-legged spider-symbiote uses alternating tetrapod gait with parabolic step lift and grounded support', () => {
+  const world = createNeurophageWorld(1212);
+  world.phase = 'playing';
+  world.openingTimer = 0;
+  world.enemy.alive = false;
+
+  assert.equal(world.player.limbs.length, 8);
+  const group0 = world.player.limbs.filter((l) => l.gaitGroup === 0).length;
+  const group1 = world.player.limbs.filter((l) => l.gaitGroup === 1).length;
+  assert.equal(group0, 4);
+  assert.equal(group1, 4);
+
+  handleArenaTap(world, 290, 180);
+
+  let observedLift = false;
+  let observedGroup0Swing = false;
+  let observedGroup1Swing = false;
+  let minAnchoredDuringCrawl = 8;
+
+  for (let i = 0; i < 90; i += 1) {
+    stepNeurophageFixed(world, NEUROPHAGE_CONFIG.fixedDt);
+    let anchored = 0;
+    for (const limb of world.player.limbs) {
+      if (limb.state === 'anchored') {
+        anchored += 1;
+      } else if (limb.state === 'extending') {
+        if (limb.liftHeight > 0.25) {
+          observedLift = true;
+        }
+        if (limb.gaitGroup === 0) observedGroup0Swing = true;
+        if (limb.gaitGroup === 1) observedGroup1Swing = true;
+      }
+    }
+    if (anchored < minAnchoredDuringCrawl) {
+      minAnchoredDuringCrawl = anchored;
+    }
+  }
+
+  assert.equal(observedLift, true);
+  assert.equal(observedGroup0Swing, true);
+  assert.equal(observedGroup1Swing, true);
+  assert.ok(minAnchoredDuringCrawl >= 3);
+  assertAllFinite(world);
+});
+

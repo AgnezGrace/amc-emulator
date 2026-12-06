@@ -11,6 +11,21 @@ import type {
   VenomState,
 } from './types';
 
+export function computeLimbSocketWorldInto(
+  orgX: number,
+  orgY: number,
+  orgAngle: number,
+  bodyRadius: number,
+  limb: Pick<Appendage, 'mountAngle' | 'mountRadiusFactor'>,
+  out: Vec2
+): Vec2 {
+  const worldAngle = orgAngle + limb.mountAngle;
+  const r = bodyRadius * limb.mountRadiusFactor;
+  out.x = orgX + Math.cos(worldAngle) * r;
+  out.y = orgY + Math.sin(worldAngle) * r;
+  return out;
+}
+
 export function computeLimbSocketWorld(
   orgX: number,
   orgY: number,
@@ -18,12 +33,8 @@ export function computeLimbSocketWorld(
   bodyRadius: number,
   limb: Pick<Appendage, 'mountAngle' | 'mountRadiusFactor'>
 ): Vec2 {
-  const worldAngle = orgAngle + limb.mountAngle;
-  const r = bodyRadius * limb.mountRadiusFactor;
-  return {
-    x: orgX + Math.cos(worldAngle) * r,
-    y: orgY + Math.sin(worldAngle) * r,
-  };
+  const out: Vec2 = { x: 0, y: 0 };
+  return computeLimbSocketWorldInto(orgX, orgY, orgAngle, bodyRadius, limb, out);
 }
 
 function createInitialAppendages(
@@ -37,7 +48,8 @@ function createInitialAppendages(
     const mountAngle = NEUROPHAGE_CONFIG.limbMountAngles[i];
     const reachFactor = NEUROPHAGE_CONFIG.limbReachFactors[i];
     const thickness = NEUROPHAGE_CONFIG.limbThicknesses[i];
-    const mountRadiusFactor = 0.78 + (i % 2 === 0 ? 0.05 : -0.03);
+    const gaitGroup = NEUROPHAGE_CONFIG.limbGaitGroups[i] ?? (i % 2 === 0 ? 0 : 1);
+    const mountRadiusFactor = 0.72 + (i % 2 === 0 ? 0.04 : -0.02);
     const maxReach = NEUROPHAGE_CONFIG.limbBaseReach * reachFactor;
     const socket = computeLimbSocketWorld(
       originX,
@@ -47,11 +59,18 @@ function createInitialAppendages(
       { mountAngle, mountRadiusFactor }
     );
     const worldAngle = headingAngle + mountAngle;
-    const restDist = maxReach * 0.62;
-    const tipX = socket.x + Math.cos(worldAngle) * restDist;
-    const tipY = socket.y + Math.sin(worldAngle) * restDist;
-    const midX = (socket.x + tipX) * 0.5 - Math.sin(worldAngle) * 5;
-    const midY = (socket.y + tipY) * 0.5 + Math.cos(worldAngle) * 5;
+    const restDist = maxReach * 0.72;
+    const cosW = Math.cos(worldAngle);
+    const sinW = Math.sin(worldAngle);
+    const tipX = socket.x + cosW * restDist;
+    const tipY = socket.y + sinW * restDist;
+
+    // Anatomical spider-leg arch bias: left/right mirror cleanly, front bows forward-outward, rear bows backward-outward
+    const sideSign = Math.sin(mountAngle);
+    const isFront = Math.cos(mountAngle) >= 0;
+    const bendBias = (sideSign < 0 ? 1 : -1) * (isFront ? 1 : -1);
+    const midX = (socket.x + tipX) * 0.5 - sinW * 12 * bendBias;
+    const midY = (socket.y + tipY) * 0.5 + cosW * 12 * bendBias;
 
     limbs.push({
       id: i,
@@ -66,17 +85,22 @@ function createInitialAppendages(
       tipWorld: { x: tipX, y: tipY },
       midWorld: { x: midX, y: midY },
       socketWorld: socket,
-      extension: 0.68,
+      extension: 0.72,
       phaseTimer: (i * 0.17) % 1,
-      tension: 0.15,
+      tension: 0.18,
       recoveryDelay: 0,
       regrowProgress: 0,
-      sideSign: Math.sin(mountAngle),
+      sideSign,
       thickness,
-      bendBias: i % 2 === 0 ? 1 : -1,
+      bendBias,
       detachFade: 0,
       detachPos: { x: tipX, y: tipY },
       gripEfficiency: 1,
+      gaitGroup,
+      stepStartWorld: { x: tipX, y: tipY },
+      stepProgress: 1,
+      stepDuration: 0.11,
+      liftHeight: 0,
     });
   }
   return limbs;
@@ -241,6 +265,21 @@ export function computeEffectiveBodyRadius(org: OrganismState): number {
   return org.bodyRadius * (0.82 + 0.18 * vitalityFrac);
 }
 
+const CONTOUR_SEGMENTS = 12;
+const TWO_PI = Math.PI * 2;
+const CONTOUR_THETAS: readonly number[] = Array.from(
+  { length: CONTOUR_SEGMENTS },
+  (_, i) => (i / CONTOUR_SEGMENTS) * TWO_PI
+);
+const CONTOUR_COS_THETA: readonly number[] = CONTOUR_THETAS.map((t) => Math.cos(t));
+
+function fastWrapDelta(delta: number): number {
+  let d = delta % TWO_PI;
+  if (d > Math.PI) d -= TWO_PI;
+  else if (d < -Math.PI) d += TWO_PI;
+  return d;
+}
+
 export function buildOrganismContour(
   org: OrganismState,
   cx: number,
@@ -249,49 +288,54 @@ export function buildOrganismContour(
   time: number,
   outPoints: Vec2[]
 ): Vec2[] {
-  const segments = 16;
   const baseR = computeEffectiveBodyRadius(org);
   const def = org.deformation;
   const stretchCos = Math.cos(def.stretchAngle);
   const stretchSin = Math.sin(def.stretchAngle);
-  const pulse = Math.sin(def.pulsePhase) * 0.042;
-  const poisonWobble = org.venom.poisonActive ? org.venom.poisonIntensity * 0.07 : 0;
+  const pulse = Math.sin(def.pulsePhase) * 0.032;
+  const poisonWobble = org.venom.poisonActive ? org.venom.poisonIntensity * 0.06 : 0;
   const dissolveScale = org.alive ? 1 : clamp(1 - org.dissolveProgress * 0.72, 0.25, 1);
 
-  if (outPoints.length !== segments) {
+  if (outPoints.length !== CONTOUR_SEGMENTS) {
     outPoints.length = 0;
-    for (let i = 0; i < segments; i += 1) {
+    for (let i = 0; i < CONTOUR_SEGMENTS; i += 1) {
       outPoints.push({ x: 0, y: 0 });
     }
   }
 
-  for (let i = 0; i < segments; i += 1) {
-    const theta = (i / segments) * Math.PI * 2;
+  const lobeLen = def.lobePhases.length;
+  const limbs = org.limbs;
+  const limbLen = limbs.length;
+  const compTerm = def.compression * 0.14;
+
+  for (let i = 0; i < CONTOUR_SEGMENTS; i += 1) {
+    const theta = CONTOUR_THETAS[i];
     const worldTheta = headingAngle + theta;
-    const lobeIdx = i % def.lobePhases.length;
-    const harmonicA = Math.sin(theta * 2 + def.lobePhases[lobeIdx] + time * 1.9) * def.lobeAmps[lobeIdx];
-    const harmonicB = Math.cos(theta * 3 - time * 2.6 + def.lobePhases[(lobeIdx + 3) % def.lobePhases.length]) * 0.042;
+    const lobeIdx = i % lobeLen;
+    const harmonicA = Math.sin(theta * 2 + def.lobePhases[lobeIdx] + time * 2.1) * def.lobeAmps[lobeIdx] * 0.55;
     const poisonRipple = poisonWobble > 0 ? Math.sin(theta * 5 + time * 9.5) * poisonWobble : 0;
-    const frontPolar = Math.cos(theta) * (org.side === 'player' ? 0.09 : 0.06);
+    // Sleek cephalothorax elongation along forward-rear axis
+    const cosT = CONTOUR_COS_THETA[i];
+    const arachnidAxis = cosT * (org.side === 'player' ? 0.14 : 0.11) + (cosT * cosT - 0.5) * 0.12;
 
     let limbBulge = 0;
-    for (let l = 0; l < org.limbs.length; l += 1) {
-      const limb = org.limbs[l];
+    for (let l = 0; l < limbLen; l += 1) {
+      const limb = limbs[l];
       if (limb.state === 'severed') {
         continue;
       }
-      const dAngle = Math.atan2(
-        Math.sin(theta - limb.mountAngle),
-        Math.cos(theta - limb.mountAngle)
-      );
-      const proximity = Math.exp(-(dAngle * dAngle) / 0.24);
-      limbBulge += proximity * (0.08 + limb.tension * 0.12) * limb.integrity;
+      const dAngle = fastWrapDelta(theta - limb.mountAngle);
+      const dSq = dAngle * dAngle;
+      if (dSq < 0.72) {
+        const proximity = Math.exp(-dSq * 4.5);
+        limbBulge += proximity * (0.055 + limb.tension * 0.09) * limb.integrity;
+      }
     }
 
     const r =
       baseR *
       dissolveScale *
-      (1 + pulse + harmonicA + harmonicB + poisonRipple + frontPolar + limbBulge - def.compression * 0.14);
+      (0.92 + pulse + harmonicA + poisonRipple + arachnidAxis + limbBulge - compTerm);
 
     const localX = Math.cos(worldTheta) * r;
     const localY = Math.sin(worldTheta) * r;
@@ -302,11 +346,8 @@ export function buildOrganismContour(
     const sx = projAlong * def.stretchX;
     const sy = projPerp * def.stretchY;
 
-    const finalX = sx * stretchCos - sy * stretchSin + def.recoilX;
-    const finalY = sx * stretchSin + sy * stretchCos + def.recoilY;
-
-    outPoints[i].x = cx + finalX;
-    outPoints[i].y = cy + finalY;
+    outPoints[i].x = cx + sx * stretchCos - sy * stretchSin + def.recoilX;
+    outPoints[i].y = cy + sx * stretchSin + sy * stretchCos + def.recoilY;
   }
 
   return outPoints;

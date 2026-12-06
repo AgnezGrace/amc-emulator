@@ -2,7 +2,7 @@ import { NEUROPHAGE_CONFIG } from './config';
 import {
   angleDiff,
   clamp,
-  clampToArena,
+  clampToArenaInto,
   cross2D,
   dot2D,
   enforceArenaBoundaries,
@@ -13,7 +13,7 @@ import {
 } from './arena';
 import {
   computeLimbBalance,
-  computeLimbSocketWorld,
+  computeLimbSocketWorldInto,
   countFunctionalLimbs,
 } from './morphology';
 import {
@@ -23,21 +23,35 @@ import {
 } from './venom';
 import type { Appendage, NeurophageWorld, OrganismState, Vec2 } from './types';
 
+type DriveVector = {
+  dirX: number;
+  dirY: number;
+  driveStrength: number;
+  targetAngle: number | null;
+};
+
+const DRIVE_SCRATCH: DriveVector = { dirX: 0, dirY: 0, driveStrength: 0, targetAngle: null };
+const IDEAL_FOOT_SCRATCH: Vec2 = { x: 0, y: 0 };
+
 function computeDesiredDriveVector(
   org: OrganismState,
-  opponent: OrganismState
-): { dirX: number; dirY: number; driveStrength: number; targetAngle: number | null } {
+  opponent: OrganismState,
+  out: DriveVector
+): DriveVector {
   if (!org.alive) {
-    return { dirX: 0, dirY: 0, driveStrength: 0, targetAngle: null };
+    out.dirX = 0;
+    out.dirY = 0;
+    out.driveStrength = 0;
+    out.targetAngle = null;
+    return out;
   }
 
   if (org.attack.phase === 'committed' || org.attack.phase === 'active') {
-    return {
-      dirX: Math.cos(org.attack.lockedAngle),
-      dirY: Math.sin(org.attack.lockedAngle),
-      driveStrength: org.attack.expression === 'lunge' ? 0.55 : 0.14,
-      targetAngle: org.attack.lockedAngle,
-    };
+    out.dirX = Math.cos(org.attack.lockedAngle);
+    out.dirY = Math.sin(org.attack.lockedAngle);
+    out.driveStrength = org.attack.expression === 'lunge' ? 0.58 : 0.16;
+    out.targetAngle = org.attack.lockedAngle;
+    return out;
   }
 
   if (org.attack.phase === 'preparing') {
@@ -45,12 +59,11 @@ function computeDesiredDriveVector(
     const toOppY = opponent.y - org.y;
     const dist = Math.hypot(toOppX, toOppY);
     const desiredAngle = dist > 1e-4 ? Math.atan2(toOppY, toOppX) : org.angle;
-    return {
-      dirX: dist > 1e-4 ? toOppX / dist : 0,
-      dirY: dist > 1e-4 ? toOppY / dist : 0,
-      driveStrength: 0.18,
-      targetAngle: desiredAngle,
-    };
+    out.dirX = dist > 1e-4 ? toOppX / dist : 0;
+    out.dirY = dist > 1e-4 ? toOppY / dist : 0;
+    out.driveStrength = 0.2;
+    out.targetAngle = desiredAngle;
+    return out;
   }
 
   if (org.attack.phase === 'recovering') {
@@ -59,15 +72,18 @@ function computeDesiredDriveVector(
       const dy = org.intent.target.y - org.y;
       const dist = Math.hypot(dx, dy);
       if (dist > NEUROPHAGE_CONFIG.arrivalStopRadius) {
-        return {
-          dirX: dx / dist,
-          dirY: dy / dist,
-          driveStrength: 0.32,
-          targetAngle: Math.atan2(dy, dx),
-        };
+        out.dirX = dx / dist;
+        out.dirY = dy / dist;
+        out.driveStrength = 0.36;
+        out.targetAngle = Math.atan2(dy, dx);
+        return out;
       }
     }
-    return { dirX: 0, dirY: 0, driveStrength: 0, targetAngle: null };
+    out.dirX = 0;
+    out.dirY = 0;
+    out.driveStrength = 0;
+    out.targetAngle = null;
+    return out;
   }
 
   if (org.intent.kind === 'attack') {
@@ -77,16 +93,20 @@ function computeDesiredDriveVector(
     if (dist > 1e-4) {
       const dirX = dx / dist;
       const dirY = dy / dist;
-      const idealStop = Math.max(46, org.attack.reach * 0.72);
-      const strength = dist > idealStop ? 1 : clamp((dist - 36) / Math.max(1, idealStop - 36), 0.18, 0.85);
-      return {
-        dirX,
-        dirY,
-        driveStrength: strength,
-        targetAngle: Math.atan2(dy, dx),
-      };
+      const idealStop = Math.max(44, org.attack.reach * 0.72);
+      const strength =
+        dist > idealStop ? 1 : clamp((dist - 34) / Math.max(1, idealStop - 34), 0.2, 0.88);
+      out.dirX = dirX;
+      out.dirY = dirY;
+      out.driveStrength = strength;
+      out.targetAngle = Math.atan2(dy, dx);
+      return out;
     }
-    return { dirX: 0, dirY: 0, driveStrength: 0, targetAngle: null };
+    out.dirX = 0;
+    out.dirY = 0;
+    out.driveStrength = 0;
+    out.targetAngle = null;
+    return out;
   }
 
   if (org.intent.kind === 'move') {
@@ -95,64 +115,131 @@ function computeDesiredDriveVector(
     const dist = Math.hypot(dx, dy);
     if (dist <= NEUROPHAGE_CONFIG.arrivalStopRadius) {
       const speed = Math.hypot(org.vx, org.vy);
-      if (speed < 18) {
+      if (speed < 20) {
         org.intent = { kind: 'idle' };
       }
-      return { dirX: 0, dirY: 0, driveStrength: 0, targetAngle: null };
+      out.dirX = 0;
+      out.dirY = 0;
+      out.driveStrength = 0;
+      out.targetAngle = null;
+      return out;
     }
-    const dirX = dx / dist;
-    const dirY = dy / dist;
     const slowScale = clamp(
       (dist - NEUROPHAGE_CONFIG.arrivalStopRadius) /
         (NEUROPHAGE_CONFIG.arrivalSlowRadius - NEUROPHAGE_CONFIG.arrivalStopRadius),
-      0.24,
+      0.26,
       1
     );
-    return {
-      dirX,
-      dirY,
-      driveStrength: slowScale,
-      targetAngle: Math.atan2(dy, dx),
-    };
+    out.dirX = dx / dist;
+    out.dirY = dy / dist;
+    out.driveStrength = slowScale;
+    out.targetAngle = Math.atan2(dy, dx);
+    return out;
   }
 
-  return { dirX: 0, dirY: 0, driveStrength: 0, targetAngle: null };
+  out.dirX = 0;
+  out.dirY = 0;
+  out.driveStrength = 0;
+  out.targetAngle = null;
+  return out;
 }
 
-function chooseNextAnchorTarget(
+function computeIdealFootTargetInto(
   world: NeurophageWorld,
   org: OrganismState,
   limb: Appendage,
   socket: Vec2,
   dirX: number,
   dirY: number,
-  driveStrength: number
+  driveStrength: number,
+  withJitter: boolean,
+  out: Vec2
 ): Vec2 {
   const naturalAngle = org.angle + limb.mountAngle;
   const natX = Math.cos(naturalAngle);
   const natY = Math.sin(naturalAngle);
-  const jitterAngle = (nextRandom(world) - 0.5) * 0.34;
-  const cosJ = Math.cos(jitterAngle);
-  const sinJ = Math.sin(jitterAngle);
 
-  const forwardBias = driveStrength > 0.08 ? 0.64 * driveStrength : 0.08;
-  const rawX = natX * (1 - forwardBias * 0.45) + dirX * forwardBias + org.vx * 0.0022;
-  const rawY = natY * (1 - forwardBias * 0.45) + dirY * forwardBias + org.vy * 0.0022;
-  const rawLen = Math.hypot(rawX, rawY);
-  const baseDirX = rawLen > 1e-4 ? rawX / rawLen : natX;
-  const baseDirY = rawLen > 1e-4 ? rawY / rawLen : natY;
+  // Rest stance radiates wide around the spider core
+  const restDist = limb.maxReach * (driveStrength > 0.08 ? 0.74 : 0.68);
+  let targetX = socket.x + natX * restDist;
+  let targetY = socket.y + natY * restDist;
 
-  const rotX = baseDirX * cosJ - baseDirY * sinJ;
-  const rotY = baseDirX * sinJ + baseDirY * cosJ;
+  // Predictive velocity + drive lead so legs reach forward into motion & turns
+  const strideLead = driveStrength > 0.06 ? limb.maxReach * 0.34 * driveStrength : 0;
+  const velLeadTime = 0.14;
+  targetX += dirX * strideLead + org.vx * velLeadTime;
+  targetY += dirY * strideLead + org.vy * velLeadTime;
 
-  const reachScale = driveStrength > 0.1 ? 0.78 + nextRandom(world) * 0.14 : 0.54 + nextRandom(world) * 0.12;
-  const reachDist = limb.maxReach * reachScale;
+  // Rotational lead when pivoting rapidly
+  if (Math.abs(org.angularVelocity) > 0.2) {
+    const tangX = -natY;
+    const tangY = natX;
+    const turnLead = clamp(org.angularVelocity * 0.16, -0.5, 0.5) * limb.maxReach * 0.42;
+    targetX += tangX * turnLead;
+    targetY += tangY * turnLead;
+  }
 
-  return clampToArena(
+  if (withJitter) {
+    const jitterAngle = (nextRandom(world) - 0.5) * 0.22;
+    const dx = targetX - socket.x;
+    const dy = targetY - socket.y;
+    const cosJ = Math.cos(jitterAngle);
+    const sinJ = Math.sin(jitterAngle);
+    targetX = socket.x + dx * cosJ - dy * sinJ;
+    targetY = socket.y + dx * sinJ + dy * cosJ;
+  }
+
+  // Keep target inside reachable radius from socket
+  const relX = targetX - socket.x;
+  const relY = targetY - socket.y;
+  const relDist = Math.hypot(relX, relY);
+  const maxStepReach = limb.maxReach * 0.94;
+  if (relDist > maxStepReach && relDist > 1e-4) {
+    const scale = maxStepReach / relDist;
+    targetX = socket.x + relX * scale;
+    targetY = socket.y + relY * scale;
+  }
+
+  return clampToArenaInto(world, targetX, targetY, 4, out);
+}
+
+function beginLimbStep(
+  world: NeurophageWorld,
+  org: OrganismState,
+  limb: Appendage,
+  socket: Vec2,
+  drive: DriveVector,
+  speed: number,
+  contractionScale: number
+): void {
+  limb.state = 'extending';
+  limb.phaseTimer = 0;
+  limb.tension = 0.08;
+  limb.stepStartWorld.x = limb.tipWorld.x;
+  limb.stepStartWorld.y = limb.tipWorld.y;
+  limb.stepProgress = 0;
+  limb.liftHeight = 0;
+
+  // Faster, snappier skitter steps at higher speed; slowed when poisoned or damaged
+  const speedRatio = clamp(speed / NEUROPHAGE_CONFIG.maxSpeed, 0, 1);
+  const baseDur = lerp(
+    NEUROPHAGE_CONFIG.limbStepMaxDuration,
+    NEUROPHAGE_CONFIG.limbStepMinDuration,
+    speedRatio
+  );
+  const agilityScale = Math.max(0.45, (0.68 + 0.32 * limb.integrity) * contractionScale);
+  limb.stepDuration = clamp(baseDur / agilityScale, 0.072, 0.26);
+
+  computeIdealFootTargetInto(
     world,
-    socket.x + rotX * reachDist,
-    socket.y + rotY * reachDist,
-    4
+    org,
+    limb,
+    socket,
+    drive.dirX,
+    drive.dirY,
+    drive.driveStrength,
+    true,
+    limb.targetAnchorWorld
   );
 }
 
@@ -175,9 +262,14 @@ function updateLimbRecovery(org: OrganismState, limb: Appendage, dt: number): vo
       limb.state = 'retracted';
       limb.extension = 0.2;
       limb.tension = 0;
-      limb.tipWorld = { ...limb.socketWorld };
-      limb.anchorWorld = { ...limb.socketWorld };
-      limb.midWorld = { ...limb.socketWorld };
+      limb.stepProgress = 1;
+      limb.liftHeight = 0;
+      limb.tipWorld.x = limb.socketWorld.x;
+      limb.tipWorld.y = limb.socketWorld.y;
+      limb.anchorWorld.x = limb.socketWorld.x;
+      limb.anchorWorld.y = limb.socketWorld.y;
+      limb.midWorld.x = limb.socketWorld.x;
+      limb.midWorld.y = limb.socketWorld.y;
     }
   } else if (limb.integrity < 1) {
     limb.integrity = Math.min(
@@ -198,15 +290,24 @@ export function stepOrganismLocomotion(
   org.prevAngle = org.angle;
   org.lastDamageTimer += dt;
 
-  const drive = computeDesiredDriveVector(org, opponent);
+  const drive = computeDesiredDriveVector(org, opponent, DRIVE_SCRATCH);
   const balance = computeLimbBalance(org);
   const contractionScale = getVenomContractionScale(org);
   const tractionScale = getVenomTractionScale(org);
+  const currentSpeed = Math.hypot(org.vx, org.vy);
 
   let anchoredCount = 0;
-  for (let i = 0; i < org.limbs.length; i += 1) {
-    if (org.limbs[i].state === 'anchored') {
+  let swingingGroup0 = 0;
+  let swingingGroup1 = 0;
+  const limbs = org.limbs;
+  const limbLen = limbs.length;
+  for (let i = 0; i < limbLen; i += 1) {
+    const l = limbs[i];
+    if (l.state === 'anchored') {
       anchoredCount += 1;
+    } else if (l.state === 'extending' || l.state === 'releasing') {
+      if (l.gaitGroup === 0) swingingGroup0 += 1;
+      else swingingGroup1 += 1;
     }
   }
 
@@ -214,12 +315,18 @@ export function stepOrganismLocomotion(
   let forceY = 0;
   let limbTorque = 0;
   let totalTraction = 0;
+  const midSmooth = 1 - Math.exp(-26 * dt);
 
-  for (let i = 0; i < org.limbs.length; i += 1) {
-    const limb = org.limbs[i];
-    const socket = computeLimbSocketWorld(org.x, org.y, org.angle, org.bodyRadius, limb);
-    limb.socketWorld.x = socket.x;
-    limb.socketWorld.y = socket.y;
+  for (let i = 0; i < limbLen; i += 1) {
+    const limb = limbs[i];
+    const socket = computeLimbSocketWorldInto(
+      org.x,
+      org.y,
+      org.angle,
+      org.bodyRadius,
+      limb,
+      limb.socketWorld
+    );
 
     updateLimbRecovery(org, limb, dt);
 
@@ -228,6 +335,7 @@ export function stepOrganismLocomotion(
       limb.integrity = 0;
       limb.tension = 0;
       limb.extension = 0;
+      limb.liftHeight = 0;
       limb.tipWorld.x = socket.x;
       limb.tipWorld.y = socket.y;
       limb.midWorld.x = socket.x;
@@ -238,29 +346,53 @@ export function stepOrganismLocomotion(
     limb.phaseTimer += dt;
 
     if (limb.state === 'anchored') {
+      limb.liftHeight = 0;
       const toAnchorX = limb.anchorWorld.x - socket.x;
       const toAnchorY = limb.anchorWorld.y - socket.y;
       const dist = Math.hypot(toAnchorX, toAnchorY);
       const dirToAnchorX = dist > 1e-4 ? toAnchorX / dist : Math.cos(org.angle + limb.mountAngle);
       const dirToAnchorY = dist > 1e-4 ? toAnchorY / dist : Math.sin(org.angle + limb.mountAngle);
 
-      const alignment = drive.driveStrength > 0.05
-        ? dot2D(dirToAnchorX, dirToAnchorY, drive.dirX, drive.dirY)
-        : 0;
+      const alignment =
+        drive.driveStrength > 0.05
+          ? dot2D(dirToAnchorX, dirToAnchorY, drive.dirX, drive.dirY)
+          : 0;
+
+      // Compute velocity-predicted ideal foot position to decide whether to step
+      computeIdealFootTargetInto(
+        world,
+        org,
+        limb,
+        socket,
+        drive.dirX,
+        drive.dirY,
+        drive.driveStrength,
+        false,
+        IDEAL_FOOT_SCRATCH
+      );
+      const footError = Math.hypot(
+        IDEAL_FOOT_SCRATCH.x - limb.anchorWorld.x,
+        IDEAL_FOOT_SCRATCH.y - limb.anchorWorld.y
+      );
 
       const overStretched = dist > limb.maxReach * NEUROPHAGE_CONFIG.limbMaxAnchorStretchRatio;
+      const tooCramped = dist < org.bodyRadius * 0.46 && drive.driveStrength > 0.12;
+      const strideThreshold =
+        limb.maxReach *
+        (drive.driveStrength > 0.1 ? NEUROPHAGE_CONFIG.limbStepTriggerRatio : 0.62);
+      const strideExceeded = footError > strideThreshold;
       const trailingBehind =
-        drive.driveStrength > 0.14 &&
-        alignment < -0.22 &&
-        dist > limb.maxReach * 0.36;
-      const tooCramped = dist < org.bodyRadius * 0.34 && drive.driveStrength > 0.15;
-      const canRelease = anchoredCount > 2 || overStretched || balance.functionalCount <= 2;
+        drive.driveStrength > 0.12 && alignment < -0.26 && dist > limb.maxReach * 0.42;
 
-      if ((overStretched || trailingBehind || tooCramped) && canRelease) {
-        limb.state = 'releasing';
-        limb.phaseTimer = 0;
-        limb.tension = 0;
+      const otherGroupSwinging = limb.gaitGroup === 0 ? swingingGroup1 : swingingGroup0;
+      const gaitAllowed = otherGroupSwinging === 0 || balance.functionalCount <= 3;
+      const canStep = overStretched || ((anchoredCount > 2 || balance.functionalCount <= 2) && gaitAllowed);
+
+      if ((overStretched || tooCramped || strideExceeded || trailingBehind) && canStep) {
         anchoredCount = Math.max(0, anchoredCount - 1);
+        if (limb.gaitGroup === 0) swingingGroup0 += 1;
+        else swingingGroup1 += 1;
+        beginLimbStep(world, org, limb, socket, drive, currentSpeed, contractionScale);
       } else {
         const stretchRatio = clamp(dist / Math.max(1, limb.maxReach), 0, 1.25);
         limb.tipWorld.x = limb.anchorWorld.x;
@@ -275,36 +407,35 @@ export function stepOrganismLocomotion(
         let limbFy = 0;
 
         if (drive.driveStrength > 0.05) {
-          const pullAlign = clamp((alignment + 0.35) / 1.35, 0, 1);
+          const pullAlign = clamp((alignment + 0.38) / 1.38, 0, 1);
           const pullMag =
             limb.basePullForce *
             limb.integrity *
             grip *
             contractionScale *
             drive.driveStrength *
-            (0.28 + 0.72 * pullAlign);
+            (0.32 + 0.68 * pullAlign);
 
-          const blendPullX = dirToAnchorX * 0.58 + drive.dirX * 0.42;
-          const blendPullY = dirToAnchorY * 0.58 + drive.dirY * 0.42;
+          const blendPullX = dirToAnchorX * 0.52 + drive.dirX * 0.48;
+          const blendPullY = dirToAnchorY * 0.52 + drive.dirY * 0.48;
           const blendLen = Math.hypot(blendPullX, blendPullY);
           if (blendLen > 1e-4) {
             limbFx = (blendPullX / blendLen) * pullMag;
             limbFy = (blendPullY / blendLen) * pullMag;
           }
-          limb.tension = clamp(0.25 + pullAlign * 0.65 * drive.driveStrength, 0.15, 1);
+          limb.tension = clamp(0.28 + pullAlign * 0.64 * drive.driveStrength, 0.16, 1);
         } else {
-          const speed = Math.hypot(org.vx, org.vy);
-          if (speed > 4) {
-            const brakeScale = 2.4 * limb.integrity * grip * contractionScale;
-            limbFx = -org.vx * brakeScale * 0.32;
-            limbFy = -org.vy * brakeScale * 0.32;
-            limb.tension = clamp(speed / 160, 0.1, 0.65);
+          if (currentSpeed > 4) {
+            const brakeScale = 2.6 * limb.integrity * grip * contractionScale;
+            limbFx = -org.vx * brakeScale * 0.34;
+            limbFy = -org.vy * brakeScale * 0.34;
+            limb.tension = clamp(currentSpeed / 160, 0.12, 0.68);
           } else {
-            const restDist = limb.maxReach * 0.62;
+            const restDist = limb.maxReach * 0.68;
             const springErr = dist - restDist;
-            limbFx = dirToAnchorX * springErr * 1.15 * limb.integrity;
-            limbFy = dirToAnchorY * springErr * 1.15 * limb.integrity;
-            limb.tension = 0.14;
+            limbFx = dirToAnchorX * springErr * 1.1 * limb.integrity;
+            limbFy = dirToAnchorY * springErr * 1.1 * limb.integrity;
+            limb.tension = 0.16;
           }
         }
 
@@ -313,39 +444,28 @@ export function stepOrganismLocomotion(
 
         const offsetX = socket.x - org.x;
         const offsetY = socket.y - org.y;
-        limbTorque += cross2D(offsetX, offsetY, limbFx, limbFy) * 0.46;
+        limbTorque += cross2D(offsetX, offsetY, limbFx, limbFy) * 0.44;
       }
     } else if (limb.state === 'releasing') {
-      limb.tipWorld.x = lerp(limb.tipWorld.x, socket.x, clamp(dt * 14, 0, 1));
-      limb.tipWorld.y = lerp(limb.tipWorld.y, socket.y, clamp(dt * 14, 0, 1));
-      limb.extension = clamp(
-        Math.hypot(limb.tipWorld.x - socket.x, limb.tipWorld.y - socket.y) / Math.max(1, limb.maxReach),
-        0,
-        1
-      );
-      limb.tension = 0;
-
-      if (limb.phaseTimer >= NEUROPHAGE_CONFIG.limbReleaseDuration) {
-        limb.state = 'extending';
-        limb.phaseTimer = 0;
-        limb.targetAnchorWorld = chooseNextAnchorTarget(
-          world,
-          org,
-          limb,
-          socket,
-          drive.dirX,
-          drive.dirY,
-          drive.driveStrength
-        );
-      }
+      // Legacy compatibility transition straight into crisp parabolic swing
+      beginLimbStep(world, org, limb, socket, drive, currentSpeed, contractionScale);
     } else if (limb.state === 'extending') {
-      const extendSpeed =
-        NEUROPHAGE_CONFIG.limbExtendRate *
-        (0.65 + 0.35 * limb.integrity) *
-        contractionScale;
-      const stepFactor = clamp(dt * extendSpeed, 0, 1);
-      limb.tipWorld.x = lerp(limb.tipWorld.x, limb.targetAnchorWorld.x, stepFactor);
-      limb.tipWorld.y = lerp(limb.tipWorld.y, limb.targetAnchorWorld.y, stepFactor);
+      limb.stepProgress = clamp(limb.stepProgress + dt / Math.max(0.05, limb.stepDuration), 0, 1);
+      const u = limb.stepProgress;
+      const ease = u * u * (3 - 2 * u);
+      const lift = Math.sin(u * Math.PI);
+      limb.liftHeight = lift;
+
+      // Subtle outward arachnid sweep during mid-swing
+      const startToEndX = limb.targetAnchorWorld.x - limb.stepStartWorld.x;
+      const startToEndY = limb.targetAnchorWorld.y - limb.stepStartWorld.y;
+      const stepDist = Math.hypot(startToEndX, startToEndY);
+      const sweepPerpX = stepDist > 1e-4 ? (-startToEndY / stepDist) * limb.bendBias : 0;
+      const sweepPerpY = stepDist > 1e-4 ? (startToEndX / stepDist) * limb.bendBias : 0;
+      const sweepMag = Math.min(10, stepDist * 0.16) * lift;
+
+      limb.tipWorld.x = lerp(limb.stepStartWorld.x, limb.targetAnchorWorld.x, ease) + sweepPerpX * sweepMag;
+      limb.tipWorld.y = lerp(limb.stepStartWorld.y, limb.targetAnchorWorld.y, ease) + sweepPerpY * sweepMag;
 
       const curDx = limb.tipWorld.x - socket.x;
       const curDy = limb.tipWorld.y - socket.y;
@@ -356,45 +476,36 @@ export function stepOrganismLocomotion(
         limb.tipWorld.y = socket.y + curDy * s;
       }
       limb.extension = clamp(curDist / Math.max(1, limb.maxReach), 0, 1);
-      limb.tension = 0.08;
+      limb.tension = 0.08 + lift * 0.14;
 
-      const distToTarget = Math.hypot(
-        limb.targetAnchorWorld.x - limb.tipWorld.x,
-        limb.targetAnchorWorld.y - limb.tipWorld.y
-      );
-      if (distToTarget < 6.5 || limb.phaseTimer > 0.24) {
-        const clampedAnchor = clampToArena(world, limb.tipWorld.x, limb.tipWorld.y, 4);
-        limb.anchorWorld.x = clampedAnchor.x;
-        limb.anchorWorld.y = clampedAnchor.y;
-        limb.tipWorld.x = clampedAnchor.x;
-        limb.tipWorld.y = clampedAnchor.y;
+      if (limb.stepProgress >= 1) {
+        clampToArenaInto(world, limb.tipWorld.x, limb.tipWorld.y, 4, limb.anchorWorld);
+        limb.tipWorld.x = limb.anchorWorld.x;
+        limb.tipWorld.y = limb.anchorWorld.y;
         limb.state = 'anchored';
         limb.phaseTimer = 0;
+        limb.liftHeight = 0;
         anchoredCount += 1;
       }
     } else {
-      limb.state = 'extending';
-      limb.phaseTimer = 0;
-      limb.targetAnchorWorld = chooseNextAnchorTarget(
-        world,
-        org,
-        limb,
-        socket,
-        drive.dirX,
-        drive.dirY,
-        drive.driveStrength
-      );
+      beginLimbStep(world, org, limb, socket, drive, currentSpeed, contractionScale);
     }
 
+    // Analytical 2-bone spider-leg knee joint (midWorld) — never flips, arches organically
     const chordX = limb.tipWorld.x - socket.x;
     const chordY = limb.tipWorld.y - socket.y;
     const chordLen = Math.hypot(chordX, chordY);
     const perpX = chordLen > 1e-4 ? -chordY / chordLen : 0;
     const perpY = chordLen > 1e-4 ? chordX / chordLen : 0;
-    const slackArch = (1 - limb.tension * 0.72) * (6.5 + Math.sin(world.time * 4.2 + limb.id * 1.3) * 2.2) * limb.bendBias;
-    const targetMidX = (socket.x + limb.tipWorld.x) * 0.5 + perpX * slackArch;
-    const targetMidY = (socket.y + limb.tipWorld.y) * 0.5 + perpY * slackArch;
-    const midSmooth = 1 - Math.exp(-18 * dt);
+    const segLen = limb.maxReach * 0.56;
+    const halfChord = Math.min(chordLen * 0.5, segLen * 0.98);
+    const ikArch = Math.sqrt(Math.max(0, segLen * segLen - halfChord * halfChord)) * 0.48;
+    const idleWave = Math.sin(world.time * 4.8 + limb.id * 1.15) * (1.8 - limb.tension * 1.1);
+    const archOffset = (ikArch + limb.liftHeight * 7.5 + idleWave) * limb.bendBias;
+
+    // Slight proximal bias (0.44 from socket -> knee) gives authentic long-shin spider silhouette
+    const targetMidX = socket.x + chordX * 0.44 + perpX * archOffset;
+    const targetMidY = socket.y + chordY * 0.44 + perpY * archOffset;
     limb.midWorld.x = lerp(limb.midWorld.x, targetMidX, midSmooth);
     limb.midWorld.y = lerp(limb.midWorld.y, targetMidY, midSmooth);
   }
@@ -415,17 +526,16 @@ export function stepOrganismLocomotion(
     if (Math.abs(balance.balanceSkew) > 0.06 && functionalLimbs > 0) {
       const driftPerpX = -drive.dirY;
       const driftPerpY = drive.dirX;
-      const driftMag = balance.balanceSkew * drive.driveStrength * 92 * contractionScale;
+      const driftMag = balance.balanceSkew * drive.driveStrength * 98 * contractionScale;
       forceX += driftPerpX * driftMag;
       forceY += driftPerpY * driftMag;
-      limbTorque += balance.balanceSkew * drive.driveStrength * 520 * contractionScale;
+      limbTorque += balance.balanceSkew * drive.driveStrength * 540 * contractionScale;
     }
   }
 
-  const speed = Math.hypot(org.vx, org.vy);
   const dragCoeff =
     NEUROPHAGE_CONFIG.linearViscousDrag +
-    speed * NEUROPHAGE_CONFIG.quadraticViscousDrag +
+    currentSpeed * NEUROPHAGE_CONFIG.quadraticViscousDrag +
     (functionalLimbs === 0 ? 1.65 : 0);
   const dragX = -org.vx * dragCoeff;
   const dragY = -org.vy * dragCoeff;
@@ -440,12 +550,13 @@ export function stepOrganismLocomotion(
 
   const integritySpeedCap =
     NEUROPHAGE_CONFIG.maxSpeed *
-    (0.24 + 0.76 * clamp(balance.totalIntegrity / NEUROPHAGE_CONFIG.limbCount, 0, 1)) *
+    (0.22 + 0.78 * clamp(balance.totalIntegrity / NEUROPHAGE_CONFIG.limbCount, 0, 1)) *
     contractionScale;
   const nextSpeed = Math.hypot(org.vx, org.vy);
-  const cap = org.attack.phase === 'active' && org.attack.expression === 'lunge'
-    ? Math.max(integritySpeedCap, 250)
-    : integritySpeedCap;
+  const cap =
+    org.attack.phase === 'active' && org.attack.expression === 'lunge'
+      ? Math.max(integritySpeedCap, 280)
+      : integritySpeedCap;
   if (nextSpeed > cap && nextSpeed > 1e-4) {
     const s = cap / nextSpeed;
     org.vx *= s;
@@ -460,9 +571,9 @@ export function stepOrganismLocomotion(
   if (drive.targetAngle !== null) {
     const err = angleDiff(org.angle, drive.targetAngle);
     const turnAuthority =
-      (0.22 + 0.78 * clamp(balance.totalIntegrity / NEUROPHAGE_CONFIG.limbCount, 0, 1)) *
+      (0.24 + 0.76 * clamp(balance.totalIntegrity / NEUROPHAGE_CONFIG.limbCount, 0, 1)) *
       contractionScale;
-    steeringTorque = err * 1550 * turnAuthority;
+    steeringTorque = err * 1680 * turnAuthority;
   }
 
   const angularDrag = -org.angularVelocity * NEUROPHAGE_CONFIG.angularDamping * org.momentOfInertia;

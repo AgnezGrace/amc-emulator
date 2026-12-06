@@ -16,71 +16,35 @@ import {
 
 const NeurophageIcon: FC<{ className?: string }> = ({ className = 'w-11 h-11' }) => (
   <svg viewBox="0 0 64 64" className={className} fill="none" aria-hidden="true">
-    <rect x="6" y="6" width="52" height="52" rx="14" fill="#12161E" />
-    <circle cx="32" cy="33" r="19" stroke="#DC3844" strokeWidth="1.7" strokeOpacity="0.82" />
-    <path
-      d="M25 27 C19 22, 14 21, 12 16"
-      stroke="#A8B5C7"
-      strokeWidth="3.2"
-      strokeLinecap="round"
-    />
-    <path
-      d="M39 27 C45 22, 50 22, 53 17"
-      stroke="#A8B5C7"
-      strokeWidth="3.0"
-      strokeLinecap="round"
-    />
-    <path
-      d="M22 34 C16 35, 13 38, 10 37"
-      stroke="#96A5BA"
-      strokeWidth="2.8"
-      strokeLinecap="round"
-    />
-    <path
-      d="M42 35 C48 36, 51 39, 54 37"
-      stroke="#96A5BA"
-      strokeWidth="2.9"
-      strokeLinecap="round"
-    />
-    <path
-      d="M25 40 C21 46, 17 48, 15 52"
-      stroke="#A8B5C7"
-      strokeWidth="2.7"
-      strokeLinecap="round"
-    />
-    <path
-      d="M38 41 C42 46, 46 49, 49 52"
-      stroke="#A8B5C7"
-      strokeWidth="2.8"
-      strokeLinecap="round"
-    />
-    <path
-      d="M32 21 C32 16, 33 13, 35 10"
-      stroke="#DCE4F0"
-      strokeWidth="2.5"
-      strokeLinecap="round"
-    />
-    <circle cx="12" cy="16" r="1.9" fill="#CBD5E1" />
-    <circle cx="53" cy="17" r="1.8" fill="#CBD5E1" />
-    <circle cx="10" cy="37" r="1.7" fill="#CBD5E1" />
-    <circle cx="54" cy="37" r="1.7" fill="#CBD5E1" />
-    <circle cx="15" cy="52" r="1.7" fill="#CBD5E1" />
-    <circle cx="49" cy="52" r="1.7" fill="#CBD5E1" />
-    <circle cx="35" cy="10" r="2.0" fill="#DC3844" />
-    <path
-      d="M23 26 C27 20, 38 20, 42 27 C46 33, 43 43, 35 44 C28 45, 21 41, 20 34 C19.5 30.5, 20.5 28, 23 26 Z"
-      fill="#D7E0EC"
-      stroke="#7D8CA3"
-      strokeWidth="1.4"
-    />
-    <ellipse cx="32.5" cy="31" rx="4.6" ry="3.6" fill="#2A3342" />
-    <path
-      d="M25.5 28.5 C27.5 25.5, 31.5 24.5, 34.5 25.5"
-      stroke="#F8FAFC"
-      strokeWidth="1.6"
-      strokeLinecap="round"
-      strokeOpacity="0.7"
-    />
+    <rect x="6" y="6" width="52" height="52" rx="14" fill="#181E2A" />
+    <circle cx="32" cy="32" r="20" stroke="#DC2638" strokeWidth="1.4" strokeOpacity="0.62" />
+    {/* Soft ground shadow */}
+    <ellipse cx="33.5" cy="35" rx="7.5" ry="6.2" fill="#06080D" fillOpacity="0.55" />
+    {/* 8 curved spider-symbiote tentacles with crimson tips */}
+    <path d="M29 29 Q20 20 14 14" stroke="#0E131B" strokeWidth="3.0" strokeLinecap="round" />
+    <path d="M21 21 Q17 17 14 14" stroke="#DC2638" strokeWidth="1.8" strokeLinecap="round" />
+    <path d="M35 29 Q44 20 50 14" stroke="#0E131B" strokeWidth="3.0" strokeLinecap="round" />
+    <path d="M43 21 Q47 17 50 14" stroke="#DC2638" strokeWidth="1.8" strokeLinecap="round" />
+
+    <path d="M27 31 Q17 26 10 27" stroke="#0E131B" strokeWidth="3.1" strokeLinecap="round" />
+    <path d="M18 27 Q13.5 26.5 10 27" stroke="#DC2638" strokeWidth="1.8" strokeLinecap="round" />
+    <path d="M37 31 Q47 26 54 27" stroke="#0E131B" strokeWidth="3.1" strokeLinecap="round" />
+    <path d="M46 27 Q50.5 26.5 54 27" stroke="#DC2638" strokeWidth="1.8" strokeLinecap="round" />
+
+    <path d="M27 34 Q17 39 11 42" stroke="#0E131B" strokeWidth="3.0" strokeLinecap="round" />
+    <path d="M18 38.5 Q14 40.5 11 42" stroke="#DC2638" strokeWidth="1.8" strokeLinecap="round" />
+    <path d="M37 34 Q47 39 53 42" stroke="#0E131B" strokeWidth="3.0" strokeLinecap="round" />
+    <path d="M46 38.5 Q50 40.5 53 42" stroke="#DC2638" strokeWidth="1.8" strokeLinecap="round" />
+
+    <path d="M29 36 Q22 45 18 52" stroke="#0E131B" strokeWidth="2.8" strokeLinecap="round" />
+    <path d="M23.5 44 Q20.5 48.5 18 52" stroke="#DC2638" strokeWidth="1.7" strokeLinecap="round" />
+    <path d="M35 36 Q42 45 46 52" stroke="#0E131B" strokeWidth="2.8" strokeLinecap="round" />
+    <path d="M40.5 44 Q43.5 48.5 46 52" stroke="#DC2638" strokeWidth="1.7" strokeLinecap="round" />
+
+    {/* Compact glossy obsidian cephalothorax core */}
+    <ellipse cx="32" cy="32" rx="6.6" ry="7.4" fill="#131822" stroke="#CBD5E1" strokeWidth="1.1" strokeOpacity="0.65" />
+    <ellipse cx="32" cy="30" rx="2.6" ry="2.2" fill="#E6394B" />
+    <path d="M28.5 29 C29.5 27.2, 31.5 26.6, 33.5 27.2" stroke="#F8FAFC" strokeWidth="1.3" strokeLinecap="round" strokeOpacity="0.65" />
   </svg>
 );
 
