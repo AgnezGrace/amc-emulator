@@ -1,3 +1,5 @@
+import { CortexV2 } from '../../core/cortex';
+import { getCortexPlannerRuntime } from '../../core/cortexPlanner';
 import { NEUROPHAGE_CONFIG } from './config';
 import { clamp, classifyTapOnArena } from './arena';
 import { resolveOrganismBodySeparation } from './collision';
@@ -58,9 +60,23 @@ function createSlimePool(): SlimeResidue[] {
   return pool;
 }
 
+function createCortexPrng(seed: number): () => number {
+  let x = (seed ^ 0x2c1b3c6d) >>> 0;
+  if (x === 0) {
+    x = 0x9e3779b9;
+  }
+  return () => {
+    x ^= x << 13;
+    x ^= x >>> 17;
+    x ^= x << 5;
+    return (x >>> 0) / 4294967296;
+  };
+}
+
 export function createNeurophageWorld(
   seed = 0x51f29a3b,
-  initialStats?: NeurophageStats
+  initialStats?: NeurophageStats,
+  initialCortex?: CortexV2
 ): NeurophageWorld {
   const arenaWidth = NEUROPHAGE_CONFIG.arenaWidth;
   const arenaHeight = NEUROPHAGE_CONFIG.arenaHeight;
@@ -72,6 +88,10 @@ export function createNeurophageWorld(
   const stats: NeurophageStats = initialStats
     ? { ...initialStats }
     : createDefaultStats();
+  const cortex = initialCortex ?? new CortexV2(createCortexPrng(seed));
+  const bot = createInitialBotBrain(enemyX, enemyY);
+  bot.lastThreatLevel = cortex.isEnabled() ? cortex.getThreatLevel() : 0;
+  bot.lastPlannerRuntime = getCortexPlannerRuntime(cortex.isEnabled());
 
   return {
     arenaWidth,
@@ -88,7 +108,8 @@ export function createNeurophageWorld(
     nextEventId: 1,
     player: createOrganism('player', playerX, playerY, -Math.PI * 0.5),
     enemy: createOrganism('enemy', enemyX, enemyY, Math.PI * 0.5),
-    bot: createInitialBotBrain(enemyX, enemyY),
+    bot,
+    cortex,
     intentEvents: [],
     ripples: [],
     droplets: createDropletPool(),
@@ -103,8 +124,9 @@ export function createNeurophageWorld(
 
 export function resetNeurophageDuel(world: NeurophageWorld, nextSeed?: number): void {
   const preservedStats: NeurophageStats = { ...world.stats };
+  const preservedCortex = world.cortex;
   const seed = nextSeed !== undefined ? nextSeed : ((world.rngState ^ 0x9e3779b9) + 0x7f4a7c15) >>> 0;
-  const fresh = createNeurophageWorld(seed, preservedStats);
+  const fresh = createNeurophageWorld(seed, preservedStats, preservedCortex);
   Object.assign(world, fresh);
 }
 
@@ -182,6 +204,7 @@ function checkDuelOutcome(world: NeurophageWorld, dt: number): void {
         if (world.stats.currentStreak > world.stats.bestStreak) {
           world.stats.bestStreak = world.stats.currentStreak;
         }
+        world.cortex.recordMatchOutcome(true);
       }
       world.soundQueue.push('victory');
     } else if (!world.player.alive) {
@@ -192,6 +215,7 @@ function checkDuelOutcome(world: NeurophageWorld, dt: number): void {
         world.stats.losses += 1;
         world.stats.duelsPlayed += 1;
         world.stats.currentStreak = 0;
+        world.cortex.recordMatchOutcome(false);
       }
       world.soundQueue.push('defeat');
     }

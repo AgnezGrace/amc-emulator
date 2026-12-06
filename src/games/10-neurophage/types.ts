@@ -1,3 +1,6 @@
+import type { CortexV2 } from '../../core/cortex';
+import type { PlannerRuntime } from '../../core/cortexPlanner';
+
 export type Vec2 = {
   x: number;
   y: number;
@@ -233,6 +236,17 @@ export type BotBrainState = {
   lastFactors: BotTacticalFactors;
   decisionsEvaluated: number;
   evasionAttempts: number;
+  lastCue: string;
+  lastObservedAction: string | undefined;
+  lastActionObserveTime: number;
+  evalStartTime: number;
+  evalStartBotVitality: number;
+  evalStartPlayerVitality: number;
+  evalStartDist: number;
+  lastThreatLevel: number;
+  lastPlannerRuntime: PlannerRuntime;
+  lastOptimalAngle: number;
+  lastRolloutBestTactic: BotTactic;
 };
 
 export type SurfaceRipple = {
@@ -317,6 +331,7 @@ export type NeurophageWorld = {
   player: OrganismState;
   enemy: OrganismState;
   bot: BotBrainState;
+  cortex: CortexV2;
   intentEvents: TargetingIntentEvent[];
   ripples: SurfaceRipple[];
   droplets: DissolveDroplet[];

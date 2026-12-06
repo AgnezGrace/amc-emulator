@@ -1,3 +1,16 @@
+import {
+  DEFAULT_TRAINED_WEIGHTS,
+  NEUROPHAGE_TACTICS,
+  PLANNER_PRIORS_LEN,
+  PLANNER_SCORES_LEN,
+  PLANNER_STATE_LEN,
+  PLANNER_TACTIC_COUNT,
+  PLANNER_WEIGHTS_LEN,
+  PLAYER_MODES,
+  evaluateNeurophageRollouts,
+  getCortexPlannerRuntime,
+} from '../../core/cortexPlanner';
+import type { CortexStrategy } from '../../core/cortex';
 import { NEUROPHAGE_CONFIG } from './config';
 import {
   angleDiff,
@@ -18,6 +31,51 @@ import type {
   TargetingIntentEvent,
   Vec2,
 } from './types';
+
+const STATE_BUF = new Float32Array(PLANNER_STATE_LEN);
+const PRIORS_BUF = new Float32Array(PLANNER_PRIORS_LEN);
+const WEIGHTS_BUF = new Float32Array(PLANNER_WEIGHTS_LEN);
+const SCORES_BUF = new Float32Array(PLANNER_SCORES_LEN);
+WEIGHTS_BUF.set(DEFAULT_TRAINED_WEIGHTS);
+
+const CORTEX_STRATEGIES: readonly CortexStrategy[] = [
+  {
+    id: 'counterattack',
+    counters: { rush: 0.72, evade_left: 0.48, evade_right: 0.48, retreat: 0.35, bait: 0.65, strike: 0.60 },
+  },
+  {
+    id: 'evade_lateral',
+    counters: { rush: 0.66, evade_left: 0.45, evade_right: 0.45, retreat: 0.25, bait: 0.42, strike: 0.88 },
+  },
+  {
+    id: 'close_in',
+    counters: { rush: 0.50, evade_left: 0.78, evade_right: 0.78, retreat: 0.88, bait: 0.74, strike: 0.35 },
+  },
+  {
+    id: 'retreat',
+    counters: { rush: 0.62, evade_left: 0.35, evade_right: 0.35, retreat: 0.30, bait: 0.45, strike: 0.76 },
+  },
+  {
+    id: 'circle',
+    counters: { rush: 0.68, evade_left: 0.66, evade_right: 0.66, retreat: 0.40, bait: 0.58, strike: 0.64 },
+  },
+  {
+    id: 'feint_shift',
+    counters: { rush: 0.62, evade_left: 0.80, evade_right: 0.80, retreat: 0.52, bait: 0.78, strike: 0.58 },
+  },
+  {
+    id: 'bait',
+    counters: { rush: 0.76, evade_left: 0.50, evade_right: 0.50, retreat: 0.25, bait: 0.40, strike: 0.70 },
+  },
+  {
+    id: 'trade_position',
+    counters: { rush: 0.55, evade_left: 0.52, evade_right: 0.52, retreat: 0.45, bait: 0.50, strike: 0.60 },
+  },
+  {
+    id: 'hold',
+    counters: { rush: 0.25, evade_left: 0.30, evade_right: 0.30, retreat: 0.55, bait: 0.50, strike: 0.20 },
+  },
+];
 
 export function createInitialBotBrain(spawnX: number, spawnY: number): BotBrainState {
   return {
@@ -44,6 +102,17 @@ export function createInitialBotBrain(spawnX: number, spawnY: number): BotBrainS
     },
     decisionsEvaluated: 0,
     evasionAttempts: 0,
+    lastCue: 'mid_neutral',
+    lastObservedAction: undefined,
+    lastActionObserveTime: -1,
+    evalStartTime: 0,
+    evalStartBotVitality: 1,
+    evalStartPlayerVitality: 1,
+    evalStartDist: 200,
+    lastThreatLevel: 0.12,
+    lastPlannerRuntime: getCortexPlannerRuntime(true),
+    lastOptimalAngle: Math.PI * 0.5,
+    lastRolloutBestTactic: 'close_in',
   };
 }
 
@@ -63,16 +132,77 @@ export function notifyBotTargetingIntent(
     NEUROPHAGE_CONFIG.botMinReactionDelay +
     nextRandom(world) *
       (NEUROPHAGE_CONFIG.botMaxReactionDelay - NEUROPHAGE_CONFIG.botMinReactionDelay);
+  const reactionScale = world.cortex.isEnabled()
+    ? world.cortex.getAdaptationProfile().reactionScale
+    : 1;
   const poisonPenalty = world.enemy.venom.poisonActive
     ? 0.05 * world.enemy.venom.poisonIntensity
     : 0;
   const recoveryPenalty = world.enemy.attack.phase === 'recovering' ? 0.05 : 0;
   const distanceLeadBonus = clamp((event.distance - 70) / 300, 0, 0.035);
   bot.reactionDelayRemaining = clamp(
-    baseDelay + poisonPenalty + recoveryPenalty - distanceLeadBonus,
+    baseDelay * reactionScale + poisonPenalty + recoveryPenalty - distanceLeadBonus,
     0.065,
     0.26
   );
+}
+
+function mapAttackPhaseToInt(phase: OrganismState['attack']['phase']): number {
+  switch (phase) {
+    case 'orienting':
+      return 1;
+    case 'preparing':
+      return 2;
+    case 'committed':
+    case 'active':
+      return 3;
+    case 'recovering':
+      return 4;
+    default:
+      return 0;
+  }
+}
+
+function classifyCue(
+  playerOrg: OrganismState,
+  dist: number,
+  threat: TargetingIntentEvent | null
+): string {
+  const rangeBand = dist < 92 ? 'close' : dist < 146 ? 'mid' : 'far';
+  const threatTag =
+    threat !== null || playerOrg.attack.phase === 'preparing' || playerOrg.attack.phase === 'committed' || playerOrg.attack.phase === 'active'
+      ? 'alert'
+      : playerOrg.attack.phase === 'recovering'
+        ? 'rec'
+        : 'neutral';
+  return `${rangeBand}_${threatTag}`;
+}
+
+function classifyPlayerAction(
+  botOrg: OrganismState,
+  playerOrg: OrganismState,
+  dist: number,
+  threat: TargetingIntentEvent | null
+): string {
+  if (
+    threat !== null ||
+    playerOrg.attack.phase === 'preparing' ||
+    playerOrg.attack.phase === 'committed' ||
+    playerOrg.attack.phase === 'active'
+  ) {
+    return 'strike';
+  }
+  const dx = playerOrg.x - botOrg.x;
+  const dy = playerOrg.y - botOrg.y;
+  const invD = dist > 1e-4 ? 1 / dist : 0;
+  const ux = dx * invD;
+  const uy = dy * invD;
+  const towardBot = -(playerOrg.vx * ux + playerOrg.vy * uy);
+  const lateral = playerOrg.vx * -uy + playerOrg.vy * ux;
+  if (towardBot > 55) return 'rush';
+  if (towardBot < -55) return 'retreat';
+  if (Math.abs(lateral) > 45) return lateral >= 0 ? 'evade_right' : 'evade_left';
+  return 'bait';
 }
 
 function evaluateTacticalFactors(
@@ -280,7 +410,10 @@ function chooseBotTactic(
     botOrg.attack.phase === 'orienting' && dist <= NEUROPHAGE_CONFIG.attackProfiles.tendril.maxTriggerDistance + 36;
   const inStrikeBand = dist <= NEUROPHAGE_CONFIG.attackProfiles.tendril.maxTriggerDistance * 1.04;
 
-  const noise = () => (nextRandom(world) - 0.5) * NEUROPHAGE_CONFIG.botImperfectionAmplitude;
+  const profile = world.cortex.getAdaptationProfile();
+  const noiseScale = profile.adaptationWeight > 0 ? profile.imperfectionScale : 1;
+  const noise = () =>
+    (nextRandom(world) - 0.5) * NEUROPHAGE_CONFIG.botImperfectionAmplitude * noiseScale;
 
   const scores: Record<BotTactic, number> = {
     evade_lateral:
@@ -361,22 +494,92 @@ function chooseBotTactic(
       noise(),
   };
 
+  if (world.cortex.isEnabled() && profile.adaptationWeight > 0) {
+    const decision = world.cortex.choose(
+      'neurophage',
+      bot.lastCue,
+      PLAYER_MODES,
+      CORTEX_STRATEGIES,
+      { prevAction: bot.lastObservedAction }
+    );
+
+    const botBalance = computeLimbBalance(botOrg);
+    const playerBalance = computeLimbBalance(playerOrg);
+    STATE_BUF[0] = botOrg.x;
+    STATE_BUF[1] = botOrg.y;
+    STATE_BUF[2] = botOrg.vx;
+    STATE_BUF[3] = botOrg.vy;
+    STATE_BUF[4] = botOrg.angle;
+    STATE_BUF[5] = botOrg.vitality / Math.max(1, botOrg.maxVitality);
+    STATE_BUF[6] = botOrg.venom.ready ? 1 : 0;
+    STATE_BUF[7] = botOrg.venom.poisonActive ? 1 : 0;
+    STATE_BUF[8] = clamp(botBalance.totalIntegrity / NEUROPHAGE_CONFIG.limbCount, 0, 1);
+    STATE_BUF[9] = botBalance.balanceSkew;
+    STATE_BUF[10] = mapAttackPhaseToInt(botOrg.attack.phase);
+    STATE_BUF[11] = botOrg.attack.phaseTimer;
+
+    STATE_BUF[12] = playerOrg.x;
+    STATE_BUF[13] = playerOrg.y;
+    STATE_BUF[14] = playerOrg.vx;
+    STATE_BUF[15] = playerOrg.vy;
+    STATE_BUF[16] = playerOrg.angle;
+    STATE_BUF[17] = playerOrg.vitality / Math.max(1, playerOrg.maxVitality);
+    STATE_BUF[18] = playerOrg.venom.ready ? 1 : 0;
+    STATE_BUF[19] = playerOrg.venom.poisonActive ? 1 : 0;
+    STATE_BUF[20] = clamp(playerBalance.totalIntegrity / NEUROPHAGE_CONFIG.limbCount, 0, 1);
+    STATE_BUF[21] = playerBalance.balanceSkew;
+    STATE_BUF[22] = mapAttackPhaseToInt(playerOrg.attack.phase);
+    STATE_BUF[23] = playerOrg.attack.phaseTimer;
+
+    STATE_BUF[24] = world.arenaWidth;
+    STATE_BUF[25] = world.arenaHeight;
+    STATE_BUF[26] = world.wallMargin;
+    STATE_BUF[27] = profile.threatLevel;
+    STATE_BUF[28] = ((world.rngState ^ Math.round(world.time * 1000)) & 0x00ffffff) || 1;
+    STATE_BUF[29] = profile.rolloutsPerTactic;
+    STATE_BUF[30] = profile.horizonSteps;
+    STATE_BUF[31] = bot.orbitSign;
+
+    for (let i = 0; i < PLAYER_MODES.length; i += 1) {
+      PRIORS_BUF[i] = decision.prediction[PLAYER_MODES[i]] ?? 1 / PLAYER_MODES.length;
+    }
+    for (let i = 0; i < PLANNER_TACTIC_COUNT; i += 1) {
+      PRIORS_BUF[6 + i] = decision.scores[i]?.score ?? 0.5;
+    }
+    PRIORS_BUF[15] = decision.shift;
+
+    const { bestIndex, runtime } = evaluateNeurophageRollouts(
+      STATE_BUF,
+      PRIORS_BUF,
+      WEIGHTS_BUF,
+      SCORES_BUF
+    );
+
+    bot.lastThreatLevel = profile.threatLevel;
+    bot.lastPlannerRuntime = runtime;
+    bot.lastOptimalAngle = SCORES_BUF[10];
+    bot.lastRolloutBestTactic = NEUROPHAGE_TACTICS[bestIndex] ?? 'close_in';
+
+    for (let i = 0; i < PLANNER_TACTIC_COUNT; i += 1) {
+      const tactic = NEUROPHAGE_TACTICS[i];
+      const rolloutUtil = SCORES_BUF[i];
+      const cortexPrior = PRIORS_BUF[6 + i];
+      const shiftBoost =
+        decision.strategy === tactic && decision.shift > 0.25 ? 0.14 : 0;
+      const adaptiveDelta =
+        ((rolloutUtil - 0.5) * 0.92 + (cortexPrior - 0.5) * 0.62 + shiftBoost) *
+        profile.adaptationWeight;
+      scores[tactic] += adaptiveDelta;
+    }
+  } else {
+    bot.lastThreatLevel = world.cortex.isEnabled() ? profile.threatLevel : 0;
+    bot.lastPlannerRuntime = getCortexPlannerRuntime(world.cortex.isEnabled());
+  }
+
   let bestTactic: BotTactic = 'close_in';
   let bestScore = -Infinity;
-  const tacticKeys: readonly BotTactic[] = [
-    'counterattack',
-    'evade_lateral',
-    'close_in',
-    'retreat',
-    'circle',
-    'feint_shift',
-    'bait',
-    'trade_position',
-    'hold',
-  ];
-
-  for (let i = 0; i < tacticKeys.length; i += 1) {
-    const key = tacticKeys[i];
+  for (let i = 0; i < NEUROPHAGE_TACTICS.length; i += 1) {
+    const key = NEUROPHAGE_TACTICS[i];
     if (scores[key] > bestScore) {
       bestScore = scores[key];
       bestTactic = key;
@@ -572,6 +775,40 @@ export function stepBotIntelligence(world: NeurophageWorld, dt: number): void {
   bot.lastFactors = factors;
   bot.decisionsEvaluated += 1;
 
+  const dx = playerOrg.x - botOrg.x;
+  const dy = playerOrg.y - botOrg.y;
+  const dist = Math.hypot(dx, dy);
+  const cue = classifyCue(playerOrg, dist, activeThreat);
+  const playerAction = classifyPlayerAction(botOrg, playerOrg, dist, activeThreat);
+
+  const botVitalNorm = botOrg.vitality / Math.max(1, botOrg.maxVitality);
+  const plVitalNorm = playerOrg.vitality / Math.max(1, playerOrg.maxVitality);
+
+  if (world.cortex.isEnabled()) {
+    if (bot.decisionsEvaluated > 1 && world.time > bot.evalStartTime + 0.05) {
+      const botDelta = botVitalNorm - bot.evalStartBotVitality;
+      const plDelta = plVitalNorm - bot.evalStartPlayerVitality;
+      const distProgress =
+        bot.currentTactic === 'close_in'
+          ? clamp((bot.evalStartDist - dist) / 140, -0.15, 0.25)
+          : 0;
+      const rawReward = 0.5 + (botDelta - plDelta) * 2.2 + distProgress * 0.35;
+      world.cortex.feedback('neurophage', bot.lastCue, bot.currentTactic, clamp(rawReward, 0, 1));
+    }
+
+    if (world.time - bot.lastActionObserveTime >= 0.14 || playerAction !== bot.lastObservedAction) {
+      world.cortex.observe('neurophage', cue, playerAction, bot.lastObservedAction);
+      bot.lastObservedAction = playerAction;
+      bot.lastActionObserveTime = world.time;
+    }
+  }
+
+  bot.lastCue = cue;
+  bot.evalStartTime = world.time;
+  bot.evalStartBotVitality = botVitalNorm;
+  bot.evalStartPlayerVitality = plVitalNorm;
+  bot.evalStartDist = dist;
+
   const chosen = chooseBotTactic(world, botOrg, playerOrg, factors, activeThreat);
   bot.currentTactic = chosen;
   bot.recentTactics.push(chosen);
@@ -585,11 +822,16 @@ export function stepBotIntelligence(world: NeurophageWorld, dt: number): void {
     bot.pendingThreat = null;
   }
 
-  bot.decisionTimer = NEUROPHAGE_CONFIG.botDecisionInterval;
+  const profile = world.cortex.getAdaptationProfile();
+  bot.decisionTimer = clamp(
+    NEUROPHAGE_CONFIG.botDecisionInterval * profile.decisionIntervalScale,
+    0.06,
+    NEUROPHAGE_CONFIG.botDecisionInterval
+  );
+  const minCommit = NEUROPHAGE_CONFIG.botMinCommitment * (1 - profile.threatLevel * 0.25);
+  const maxCommit = NEUROPHAGE_CONFIG.botMaxCommitment * (1 - profile.threatLevel * 0.12);
   bot.commitmentTimer =
     chosen === 'counterattack'
-      ? NEUROPHAGE_CONFIG.botMaxCommitment * 1.15
-      : NEUROPHAGE_CONFIG.botMinCommitment +
-        nextRandom(world) *
-          (NEUROPHAGE_CONFIG.botMaxCommitment - NEUROPHAGE_CONFIG.botMinCommitment);
+      ? maxCommit * 1.12
+      : minCommit + nextRandom(world) * Math.max(0.02, maxCommit - minCommit);
 }
