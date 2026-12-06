@@ -36,6 +36,11 @@ export type Appendage = {
   detachFade: number;
   detachPos: Vec2;
   gripEfficiency: number;
+  gaitGroup: 0 | 1;
+  stepStartWorld: Vec2;
+  stepProgress: number;
+  stepDuration: number;
+  liftHeight: number;
 };
 
 export type AttackPhase =
