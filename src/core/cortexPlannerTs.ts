@@ -33,18 +33,18 @@ export const PLAYER_MODES = [
 
 /** Self-play evolutionary weights trained via tools/cortex-selfplay/train_weights.py. */
 export const DEFAULT_TRAINED_WEIGHTS: readonly number[] = [
-  0.580279,
-  1.067108,
-  0.314448,
-  0.942314,
-  0.699489,
-  0.913049,
-  1.786303,
-  1.317077,
-  0.774859,
-  1.111616,
+  1.732745,
+  1.956769,
   0.05,
   0.05,
+  0.139858,
+  0.102943,
+  0.427895,
+  1.129501,
+  0.899483,
+  0.592483,
+  1.087807,
+  0.697842,
 ];
 
 function clamp(v: number, lo: number, hi: number): number {
