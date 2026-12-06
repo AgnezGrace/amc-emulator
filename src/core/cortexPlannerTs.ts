@@ -72,16 +72,18 @@ export function packWallsBuffer(
   return out;
 }
 
-const GRID_CELL = 20.0;
+const GRID_CELL = 16.0;
 const MAX_GRID_COLS = 32;
 const MAX_GRID_ROWS = 48;
 const MAX_GRID_CELLS = MAX_GRID_COLS * MAX_GRID_ROWS;
-const BODY_RADIUS = 9.8;
+const BODY_RADIUS = 6.8;
 
 const wallRects = new Float64Array(PLANNER_MAX_WALLS * 4);
 const gridBlocked = new Uint8Array(MAX_GRID_CELLS);
 const gridClearance = new Float64Array(MAX_GRID_CELLS);
 const gridOpenness = new Float64Array(MAX_GRID_CELLS);
+const gridWallMaskNear = new Uint32Array(MAX_GRID_CELLS);
+const gridWallMask54 = new Uint32Array(MAX_GRID_CELLS);
 const plField = new Int16Array(MAX_GRID_CELLS);
 const botField = new Int16Array(MAX_GRID_CELLS);
 const bfsQueue = new Int16Array(MAX_GRID_CELLS);
@@ -152,6 +154,10 @@ function obstacleClearance(
   return Math.sqrt(minSq);
 }
 
+function fullWallMask(wallCount: number): number {
+  return wallCount >= 32 ? 0xffffffff : ((1 << wallCount) - 1) >>> 0;
+}
+
 function obstacleClearanceCapped(
   x: number,
   y: number,
@@ -169,18 +175,24 @@ function obstacleClearanceCapped(
   const minY = top < bottom ? top : bottom;
   const minEdge = minX < minY ? minX : minY;
   if (minEdge <= 0.0) return 0.0;
-  if (wallCount === 0) return minEdge < cap ? minEdge : cap;
-  if (x >= 0.0 && y >= 0.0) {
+  const init = minEdge < cap ? minEdge : cap;
+  if (wallCount === 0) return init;
+
+  let mask = fullWallMask(wallCount);
+  if (cap <= 54.0 && x >= 0.0 && y >= 0.0) {
     const c = (x * (1.0 / GRID_CELL)) | 0;
     const r = (y * (1.0 / GRID_CELL)) | 0;
-    if (c < cachedCols && r < cachedRows && gridClearance[r * cachedCols + c] >= cap + 14.5) {
-      return cap;
+    if (c < cachedCols && r < cachedRows) {
+      mask = gridWallMask54[r * cachedCols + c];
+      if (mask === 0) return init;
     }
   }
-  const init = minEdge < cap ? minEdge : cap;
-  let minSq = init * init;
 
-  for (let i = 0; i < wallCount; i += 1) {
+  let minSq = init * init;
+  while (mask !== 0) {
+    const lowBit = mask & -mask;
+    const i = 31 - Math.clz32(lowBit);
+    mask = (mask ^ lowBit) >>> 0;
     const base = i * 4;
     const rx0 = wallRects[base];
     const rx1 = wallRects[base + 2];
@@ -286,73 +298,76 @@ function resolveMoveWithWalls(
   let pvy = vy;
 
   if (wallCount > 0) {
-    let needWallCheck = true;
-    if (px >= 0.0 && py >= 0.0) {
-      const c = (px * (1.0 / GRID_CELL)) | 0;
-      const r = (py * (1.0 / GRID_CELL)) | 0;
-      if (c < cachedCols && r < cachedRows && gridClearance[r * cachedCols + c] >= 24.0) {
-        needWallCheck = false;
+    const r2 = BODY_RADIUS * BODY_RADIUS;
+    const fMask = fullWallMask(wallCount);
+    for (let pass = 0; pass < 2; pass += 1) {
+      let mask = fMask;
+      if (px >= 0.0 && py >= 0.0) {
+        const c = (px * (1.0 / GRID_CELL)) | 0;
+        const r = (py * (1.0 / GRID_CELL)) | 0;
+        if (c < cachedCols && r < cachedRows) {
+          mask = gridWallMaskNear[r * cachedCols + c];
+        }
       }
-    }
-    if (needWallCheck) {
-      const r2 = BODY_RADIUS * BODY_RADIUS;
-      for (let pass = 0; pass < 2; pass += 1) {
-        let hit = false;
-        for (let i = 0; i < wallCount; i += 1) {
-          const base = i * 4;
-          const rx0 = wallRects[base];
-          const rx1 = wallRects[base + 2];
-          if (px < rx0 - BODY_RADIUS || px > rx1 + BODY_RADIUS) continue;
-          const ry0 = wallRects[base + 1];
-          const ry1 = wallRects[base + 3];
-          if (py < ry0 - BODY_RADIUS || py > ry1 + BODY_RADIUS) continue;
+      if (mask === 0) break;
+      let hit = false;
+      while (mask !== 0) {
+        const lowBit = mask & -mask;
+        const i = 31 - Math.clz32(lowBit);
+        mask = (mask ^ lowBit) >>> 0;
+        const base = i * 4;
+        const rx0 = wallRects[base];
+        const rx1 = wallRects[base + 2];
+        if (px < rx0 - BODY_RADIUS || px > rx1 + BODY_RADIUS) continue;
+        const ry0 = wallRects[base + 1];
+        const ry1 = wallRects[base + 3];
+        if (py < ry0 - BODY_RADIUS || py > ry1 + BODY_RADIUS) continue;
 
-          const cx = px < rx0 ? rx0 : px > rx1 ? rx1 : px;
-          const cy = py < ry0 ? ry0 : py > ry1 ? ry1 : py;
-          const dx = px - cx;
-          const dy = py - cy;
-          const distSq = dx * dx + dy * dy;
-          if (distSq >= r2) continue;
+        const cx = px < rx0 ? rx0 : px > rx1 ? rx1 : px;
+        const cy = py < ry0 ? ry0 : py > ry1 ? ry1 : py;
+        const dx = px - cx;
+        const dy = py - cy;
+        const distSq = dx * dx + dy * dy;
+        if (distSq >= r2) continue;
 
-          hit = true;
-          let nx = 0.0;
-          let ny = 0.0;
-          let pen = 0.0;
-          if (distSq > 1e-8) {
-            const d = Math.sqrt(distSq);
-            nx = dx / d;
-            ny = dy / d;
-            pen = BODY_RADIUS - d;
+        hit = true;
+        let nx = 0.0;
+        let ny = 0.0;
+        let pen = 0.0;
+        if (distSq > 1e-8) {
+          const d = Math.sqrt(distSq);
+          nx = dx / d;
+          ny = dy / d;
+          pen = BODY_RADIUS - d;
+        } else {
+          const dL = px - rx0;
+          const dR = rx1 - px;
+          const dT = py - ry0;
+          const dB = ry1 - py;
+          const m = Math.min(dL, dR, dT, dB);
+          if (m === dL) {
+            nx = -1.0;
+            pen = dL + BODY_RADIUS;
+          } else if (m === dR) {
+            nx = 1.0;
+            pen = dR + BODY_RADIUS;
+          } else if (m === dT) {
+            ny = -1.0;
+            pen = dT + BODY_RADIUS;
           } else {
-            const dL = px - rx0;
-            const dR = rx1 - px;
-            const dT = py - ry0;
-            const dB = ry1 - py;
-            const m = Math.min(dL, dR, dT, dB);
-            if (m === dL) {
-              nx = -1.0;
-              pen = dL + BODY_RADIUS;
-            } else if (m === dR) {
-              nx = 1.0;
-              pen = dR + BODY_RADIUS;
-            } else if (m === dT) {
-              ny = -1.0;
-              pen = dT + BODY_RADIUS;
-            } else {
-              ny = 1.0;
-              pen = dB + BODY_RADIUS;
-            }
-          }
-          px += nx * pen;
-          py += ny * pen;
-          const vn = pvx * nx + pvy * ny;
-          if (vn < 0.0) {
-            pvx -= nx * vn * 1.25;
-            pvy -= ny * vn * 1.25;
+            ny = 1.0;
+            pen = dB + BODY_RADIUS;
           }
         }
-        if (!hit) break;
+        px += nx * pen;
+        py += ny * pen;
+        const vn = pvx * nx + pvy * ny;
+        if (vn < 0.0) {
+          pvx -= nx * vn * 1.25;
+          pvy -= ny * vn * 1.25;
+        }
       }
+      if (!hit) break;
     }
   }
 
@@ -401,6 +416,8 @@ function ensureStaticGrid(
 
   const cols = cachedCols;
   const rows = cachedRows;
+  const nearR2 = 18.5 * 18.5;
+  const cap54R2 = 66.0 * 66.0;
   for (let r = 0; r < rows; r += 1) {
     const cy = (r + 0.5) * GRID_CELL;
     for (let c = 0; c < cols; c += 1) {
@@ -408,7 +425,29 @@ function ensureStaticGrid(
       const d = obstacleClearance(cx, cy, arenaW, arenaH, margin, wallCount);
       const idx = r * cols + c;
       gridClearance[idx] = d;
-      gridBlocked[idx] = d < 9.0 ? 1 : 0;
+      gridBlocked[idx] = d < 6.2 ? 1 : 0;
+
+      let nearMask = 0;
+      let cap54Mask = 0;
+      for (let i = 0; i < wallCount; i += 1) {
+        const base = i * 4;
+        const rx0 = wallRects[base];
+        const ry0 = wallRects[base + 1];
+        const rx1 = wallRects[base + 2];
+        const ry1 = wallRects[base + 3];
+        const dx = cx < rx0 ? rx0 - cx : cx > rx1 ? cx - rx1 : 0.0;
+        const dy = cy < ry0 ? ry0 - cy : cy > ry1 ? cy - ry1 : 0.0;
+        const dSq = dx * dx + dy * dy;
+        if (dSq <= cap54R2) {
+          const bit = (1 << i) >>> 0;
+          cap54Mask = (cap54Mask | bit) >>> 0;
+          if (dSq <= nearR2) {
+            nearMask = (nearMask | bit) >>> 0;
+          }
+        }
+      }
+      gridWallMaskNear[idx] = nearMask;
+      gridWallMask54[idx] = cap54Mask;
     }
   }
 
@@ -700,9 +739,9 @@ export function evaluateNeurophageRolloutsTs(
 
   const shiftSignal = clamp(Math.fround(priors[15] ?? 0), 0.0, 1.0);
   const dt = 0.065;
-  const drag = 2.35;
-  const botCap = 420.0 * (0.22 + 0.78 * botLimb) * (1.0 - 0.38 * botPoison);
-  const plCap = 420.0 * (0.22 + 0.78 * plLimb) * (1.0 - 0.38 * plPoison);
+  const drag = 2.38;
+  const botCap = 410.0 * (0.22 + 0.78 * botLimb) * (1.0 - 0.38 * botPoison);
+  const plCap = 410.0 * (0.22 + 0.78 * plLimb) * (1.0 - 0.38 * plPoison);
   const botAccel = 430.0 * (0.35 + 0.65 * botLimb) * (1.0 - 0.35 * botPoison);
   const plAccel = 430.0 * (0.35 + 0.65 * plLimb) * (1.0 - 0.35 * plPoison);
   const centerX = arenaW * 0.5;
@@ -786,7 +825,7 @@ export function evaluateNeurophageRolloutsTs(
             if (tl > 1e-4) {
               bDesX = tx / tl;
               bDesY = ty / tl;
-              bDrive = dist > 78.0 ? 1.0 : 0.68;
+              bDrive = dist > 62.0 ? 1.0 : 0.68;
             } else {
               bDesX = dirX;
               bDesY = dirY;
@@ -794,10 +833,10 @@ export function evaluateNeurophageRolloutsTs(
             }
           }
         } else if (tactic === 1) {
-          const c1x = bx + (perpX + dirX * 0.2) * 84.0;
-          const c1y = by + (perpY + dirY * 0.2) * 84.0;
-          const c2x = bx + (-perpX + dirX * 0.2) * 84.0;
-          const c2y = by + (-perpY + dirY * 0.2) * 84.0;
+          const c1x = bx + (perpX + dirX * 0.2) * 64.0;
+          const c1y = by + (perpY + dirY * 0.2) * 64.0;
+          const c2x = bx + (-perpX + dirX * 0.2) * 64.0;
+          const c2y = by + (-perpY + dirY * 0.2) * 64.0;
           const w1 =
             obstacleClearance(c1x, c1y, arenaW, arenaH, wallMargin, wallCount) +
             sampleGridOpenness(c1x, c1y, wallCount) * 32.0 +
@@ -821,8 +860,8 @@ export function evaluateNeurophageRolloutsTs(
           } else {
             const rotX = -dirX * cosFlank + dirY * sinFlank;
             const rotY = -dirY * cosFlank - dirX * sinFlank;
-            const tx = px + pvx * 0.16 + rotX * 72.0 - bx;
-            const ty = py + pvy * 0.16 + rotY * 72.0 - by;
+            const tx = px + pvx * 0.16 + rotX * 56.0 - bx;
+            const ty = py + pvy * 0.16 + rotY * 56.0 - by;
             const tl = len2(tx, ty);
             if (tl > 1e-4) {
               bDesX = tx / tl;
@@ -856,7 +895,7 @@ export function evaluateNeurophageRolloutsTs(
             }
           }
         } else if (tactic === 4) {
-          const desiredR = botVenom ? 96.0 : 120.0;
+          const desiredR = botVenom ? 78.0 : 96.0;
           const radialErr = clamp((dist - desiredR) / 60.0, -0.7, 0.7);
           const vx = perpX * orbitSign + dirX * radialErr;
           const vy = perpY * orbitSign + dirY * radialErr;
@@ -873,7 +912,7 @@ export function evaluateNeurophageRolloutsTs(
           bDesY = vy / vl;
           bDrive = 0.94;
         } else if (tactic === 6) {
-          const radialErr = clamp((dist - 146.0) / 55.0, -0.75, 0.75);
+          const radialErr = clamp((dist - 116.0) / 55.0, -0.75, 0.75);
           const vx = dirX * radialErr + perpX * orbitSign * 0.38;
           const vy = dirY * radialErr + perpY * orbitSign * 0.38;
           const vl = len2(vx, vy);
@@ -917,7 +956,7 @@ export function evaluateNeurophageRolloutsTs(
           } else {
             pDesX = -dirX + perpX * jitterA * 0.25;
             pDesY = -dirY + perpY * jitterA * 0.25;
-            pDrive = dist > 68.0 ? 0.96 : 0.65;
+            pDrive = dist > 54.0 ? 0.96 : 0.65;
           }
         } else if (pMode === 1) {
           const vx = -perpX - dirX * 0.12;
@@ -947,7 +986,7 @@ export function evaluateNeurophageRolloutsTs(
             pDrive = 0.90;
           }
         } else {
-          const radialErr = clamp((dist - 146.0) / 60.0, -0.6, 0.6);
+          const radialErr = clamp((dist - 116.0) / 60.0, -0.6, 0.6);
           const vx = -dirX * radialErr + perpX * 0.3;
           const vy = -dirY * radialErr + perpY * 0.3;
           const vl = len2(vx, vy);
@@ -992,10 +1031,10 @@ export function evaluateNeurophageRolloutsTs(
         const sdx = px - bx;
         const sdy = py - by;
         const sdist = len2(sdx, sdy);
-        if (sdist < 27.0 && sdist > 1e-4) {
+        if (sdist < 20.5 && sdist > 1e-4) {
           const snx = sdx / sdist;
           const sny = sdy / sdist;
-          const push = (27.0 - sdist) * 0.5;
+          const push = (20.5 - sdist) * 0.5;
           bx -= snx * push;
           by -= sny * push;
           px += snx * push;
@@ -1011,10 +1050,10 @@ export function evaluateNeurophageRolloutsTs(
         const postLos = hasLosWalls(bx, by, px, py, wallCount, 2.0);
         stepLos = postLos;
 
-        if (postLos && (tactic === 0 || tactic === 2) && bCd <= 0.0 && ndist <= 136.0) {
+        if (postLos && (tactic === 0 || tactic === 2) && bCd <= 0.0 && ndist <= 110.0) {
           const pLat = Math.abs(pvx * (-dy * invD) + pvy * (dx * invD));
           const hitProb = clamp(
-            0.82 - ndist / 270.0 - pLat / 460.0 + (plPhase === 4 ? 0.25 : 0.0),
+            0.82 - ndist / 240.0 - pLat / 460.0 + (plPhase === 4 ? 0.25 : 0.0),
             0.15,
             0.96
           );
@@ -1028,10 +1067,10 @@ export function evaluateNeurophageRolloutsTs(
           postLos &&
           (pMode === 0 || pMode === 5 || plPhase === 2 || plPhase === 3) &&
           pCd <= 0.0 &&
-          ndist <= 132.0
+          ndist <= 106.0
         ) {
           const bLat = Math.abs(bvx * perpX + bvy * perpY);
-          const pHitProb = clamp(0.76 - ndist / 270.0 - bLat / 400.0, 0.12, 0.92);
+          const pHitProb = clamp(0.76 - ndist / 240.0 - bLat / 400.0, 0.12, 0.92);
           const pDmg = (0.13 + (plVenom ? 0.05 : 0.0)) * pHitProb;
           plHits += pDmg;
           bv = clamp(bv - pDmg, 0.0, 1.0);
@@ -1046,9 +1085,9 @@ export function evaluateNeurophageRolloutsTs(
         const flankAlign = Math.max(0.0, sinRel * flankSign);
         flankAcc += flankAlign * Math.abs(plSkew);
 
-        const idealD = botVenom ? 98.0 : 114.0;
-        const stickyPen = ndist < 44.0 ? (44.0 - ndist) / 44.0 * 0.45 : 0.0;
-        spacingAcc += clamp(1.0 - Math.abs(ndist - idealD) / 132.0 - stickyPen, -0.4, 1.0);
+        const idealD = botVenom ? 78.0 : 92.0;
+        const stickyPen = ndist < 34.0 ? (34.0 - ndist) / 34.0 * 0.45 : 0.0;
+        spacingAcc += clamp(1.0 - Math.abs(ndist - idealD) / 118.0 - stickyPen, -0.4, 1.0);
 
         if (postLos && plPhase === 4 && (tactic === 0 || tactic === 2)) {
           recPunishAcc += 1.0;

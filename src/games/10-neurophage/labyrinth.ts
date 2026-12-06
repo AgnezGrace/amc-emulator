@@ -8,24 +8,42 @@ import type {
   WallRect,
 } from './types';
 
-export const LABYRINTH_CELL_SIZE = 20;
+export const LABYRINTH_CELL_SIZE = 16;
 
-// 180-degree rotationally symmetric tactical labyrinth inside 360x640 (margin 12).
+// 180-degree rotationally symmetric intricate tactical labyrinth inside 360x640 (margin 12, 16u thick walls).
 // Must stay identical to src/games/10-neurophage/labyrinthLayout.json.
 export const WHITE_LABYRINTH_WALLS: readonly WallRect[] = [
-  { x: 174, y: 83, w: 96, h: 12 },
-  { x: 12, y: 160, w: 90, h: 12 },
-  { x: 90, y: 237, w: 96, h: 12 },
-  { x: 174, y: 391, w: 96, h: 12 },
-  { x: 258, y: 468, w: 90, h: 12 },
-  { x: 90, y: 545, w: 96, h: 12 },
-  { x: 90, y: 12, w: 12, h: 83 },
-  { x: 90, y: 160, w: 12, h: 89 },
-  { x: 90, y: 391, w: 12, h: 166 },
-  { x: 258, y: 83, w: 12, h: 166 },
-  { x: 258, y: 391, w: 12, h: 89 },
-  { x: 258, y: 545, w: 12, h: 83 },
-  { x: 144, y: 304, w: 72, h: 32 },
+  { x: 60, y: 72, w: 128, h: 16 },
+  { x: 228, y: 72, w: 72, h: 16 },
+  { x: 12, y: 132, w: 64, h: 16 },
+  { x: 172, y: 132, w: 72, h: 16 },
+  { x: 60, y: 192, w: 240, h: 16 },
+  { x: 12, y: 252, w: 64, h: 16 },
+  { x: 172, y: 252, w: 72, h: 16 },
+  { x: 116, y: 312, w: 128, h: 16 },
+  { x: 116, y: 372, w: 72, h: 16 },
+  { x: 284, y: 372, w: 64, h: 16 },
+  { x: 60, y: 432, w: 240, h: 16 },
+  { x: 116, y: 492, w: 72, h: 16 },
+  { x: 284, y: 492, w: 64, h: 16 },
+  { x: 60, y: 552, w: 72, h: 16 },
+  { x: 172, y: 552, w: 128, h: 16 },
+  { x: 60, y: 12, w: 16, h: 76 },
+  { x: 60, y: 312, w: 16, h: 76 },
+  { x: 60, y: 432, w: 16, h: 136 },
+  { x: 116, y: 72, w: 16, h: 76 },
+  { x: 116, y: 192, w: 16, h: 76 },
+  { x: 116, y: 372, w: 16, h: 76 },
+  { x: 116, y: 552, w: 16, h: 76 },
+  { x: 172, y: 132, w: 16, h: 76 },
+  { x: 172, y: 432, w: 16, h: 76 },
+  { x: 228, y: 12, w: 16, h: 76 },
+  { x: 228, y: 192, w: 16, h: 76 },
+  { x: 228, y: 372, w: 16, h: 76 },
+  { x: 228, y: 492, w: 16, h: 76 },
+  { x: 284, y: 72, w: 16, h: 136 },
+  { x: 284, y: 252, w: 16, h: 76 },
+  { x: 284, y: 552, w: 16, h: 76 },
 ];
 
 export const EMPTY_WALLS: readonly WallRect[] = [];
@@ -499,6 +517,38 @@ export function pushPointOutOfWallsInto(
     const freeIdx = nearestFreeCell(world.nav, px, py);
     px = cellCenterX(world.nav, freeIdx);
     py = cellCenterY(world.nav, freeIdx);
+  }
+
+  out.x = px;
+  out.y = py;
+  return out;
+}
+
+// Clamp a limb/appendage point along the ray from (originX, originY) so it stops at the near wall face
+// and can never visually or physically step across a labyrinth wall.
+export function clampPointAlongWallRayInto(
+  world: Pick<NeurophageWorld, 'arenaWidth' | 'arenaHeight' | 'wallMargin' | 'walls'>,
+  originX: number,
+  originY: number,
+  targetX: number,
+  targetY: number,
+  padding: number,
+  out: Vec2
+): Vec2 {
+  const inset = world.wallMargin + padding;
+  let px = Math.max(inset, Math.min(world.arenaWidth - inset, targetX));
+  let py = Math.max(inset, Math.min(world.arenaHeight - inset, targetY));
+
+  const walls = world.walls;
+  if (walls.length > 0) {
+    const hit = raycastSegmentAgainstWalls(walls, originX, originY, px, py, padding);
+    if (hit.hit) {
+      const safeT = Math.max(0, hit.t * 0.96 - 0.01);
+      px = originX + (px - originX) * safeT;
+      py = originY + (py - originY) * safeT;
+    }
+    px = Math.max(inset, Math.min(world.arenaWidth - inset, px));
+    py = Math.max(inset, Math.min(world.arenaHeight - inset, py));
   }
 
   out.x = px;

@@ -12,9 +12,9 @@ import {
   wrapAngle,
 } from './arena';
 import {
+  clampPointAlongWallRayInto,
   computeNavWaypointInto,
   hasLineOfSight,
-  pushPointOutOfWallsInto,
 } from './labyrinth';
 import {
   computeEffectiveBodyRadius,
@@ -327,7 +327,7 @@ function computeIdealFootTargetInto(
   }
 
   return world.walls.length > 0
-    ? pushPointOutOfWallsInto(world, targetX, targetY, 3, out)
+    ? clampPointAlongWallRayInto(world, org.x, org.y, targetX, targetY, 2.2, out)
     : clampToArenaInto(world, targetX, targetY, 4, out);
 }
 
@@ -343,6 +343,9 @@ function beginLimbStep(
   limb.state = 'extending';
   limb.phaseTimer = 0;
   limb.tension = 0.08;
+  if (world.walls.length > 0) {
+    clampPointAlongWallRayInto(world, org.x, org.y, limb.tipWorld.x, limb.tipWorld.y, 2.0, limb.tipWorld);
+  }
   limb.stepStartWorld.x = limb.tipWorld.x;
   limb.stepStartWorld.y = limb.tipWorld.y;
   limb.stepProgress = 0;
@@ -397,7 +400,7 @@ function beginIdleProbeStep(
   const rawX = socket.x + Math.cos(probeAngle) * probeDist;
   const rawY = socket.y + Math.sin(probeAngle) * probeDist;
   if (world.walls.length > 0) {
-    pushPointOutOfWallsInto(world, rawX, rawY, 3, limb.targetAnchorWorld);
+    clampPointAlongWallRayInto(world, org.x, org.y, rawX, rawY, 2.2, limb.targetAnchorWorld);
   } else {
     clampToArenaInto(world, rawX, rawY, 4, limb.targetAnchorWorld);
   }
@@ -774,6 +777,9 @@ export function stepOrganismLocomotion(
       );
 
       const overStretched = dist > limb.maxReach * NEUROPHAGE_CONFIG.limbMaxAnchorStretchRatio;
+      const wallBlocked =
+        world.walls.length > 0 &&
+        !hasLineOfSight(world, org.x, org.y, limb.anchorWorld.x, limb.anchorWorld.y, 1.5);
       const tooCramped = dist < org.bodyRadius * 0.56 && drive.driveStrength > 0.12;
       const strideThreshold =
         limb.maxReach *
@@ -784,7 +790,8 @@ export function stepOrganismLocomotion(
 
       const otherGroupSwinging = limb.gaitGroup === 0 ? swingingGroup1 : swingingGroup0;
       const gaitAllowed = otherGroupSwinging === 0 || balance.functionalCount <= 3;
-      const canStep = overStretched || ((anchoredCount > 2 || balance.functionalCount <= 2) && gaitAllowed);
+      const canStep =
+        overStretched || wallBlocked || ((anchoredCount > 2 || balance.functionalCount <= 2) && gaitAllowed);
 
       const idleProbeTrigger =
         isStationaryIdle &&
@@ -798,12 +805,23 @@ export function stepOrganismLocomotion(
         if (limb.gaitGroup === 0) swingingGroup0 += 1;
         else swingingGroup1 += 1;
         beginIdleProbeStep(world, org, limb, socket, gesture.hashIdx);
-      } else if ((overStretched || tooCramped || strideExceeded || trailingBehind) && canStep) {
+      } else if ((overStretched || wallBlocked || tooCramped || strideExceeded || trailingBehind) && canStep) {
         anchoredCount = Math.max(0, anchoredCount - 1);
         if (limb.gaitGroup === 0) swingingGroup0 += 1;
         else swingingGroup1 += 1;
         beginLimbStep(world, org, limb, socket, drive, currentSpeed, contractionScale);
       } else {
+        if (world.walls.length > 0) {
+          clampPointAlongWallRayInto(
+            world,
+            org.x,
+            org.y,
+            limb.anchorWorld.x,
+            limb.anchorWorld.y,
+            2.0,
+            limb.anchorWorld
+          );
+        }
         const stretchRatio = clamp(dist / Math.max(1, limb.maxReach), 0, 1.25);
         limb.tipWorld.x = limb.anchorWorld.x;
         limb.tipWorld.y = limb.anchorWorld.y;
@@ -875,7 +893,7 @@ export function stepOrganismLocomotion(
       const stepDist = Math.hypot(startToEndX, startToEndY);
       const sweepPerpX = stepDist > 1e-4 ? (-startToEndY / stepDist) * limb.bendBias : 0;
       const sweepPerpY = stepDist > 1e-4 ? (startToEndX / stepDist) * limb.bendBias : 0;
-      const sweepMag = Math.min(14, stepDist * 0.24) * lift;
+      const sweepMag = Math.min(9.5, stepDist * 0.22) * lift;
 
       limb.tipWorld.x = lerp(limb.stepStartWorld.x, limb.targetAnchorWorld.x, ease) + sweepPerpX * sweepMag;
       limb.tipWorld.y = lerp(limb.stepStartWorld.y, limb.targetAnchorWorld.y, ease) + sweepPerpY * sweepMag;
@@ -888,12 +906,23 @@ export function stepOrganismLocomotion(
         limb.tipWorld.x = socket.x + curDx * s;
         limb.tipWorld.y = socket.y + curDy * s;
       }
+      if (world.walls.length > 0) {
+        clampPointAlongWallRayInto(world, org.x, org.y, limb.tipWorld.x, limb.tipWorld.y, 2.0, limb.tipWorld);
+      }
       limb.extension = clamp(curDist / Math.max(1, limb.maxReach), 0, 1);
       limb.tension = 0.06 + lift * 0.14;
 
       if (limb.stepProgress >= 1) {
         if (world.walls.length > 0) {
-          pushPointOutOfWallsInto(world, limb.tipWorld.x, limb.tipWorld.y, 3, limb.anchorWorld);
+          clampPointAlongWallRayInto(
+            world,
+            org.x,
+            org.y,
+            limb.tipWorld.x,
+            limb.tipWorld.y,
+            2.0,
+            limb.anchorWorld
+          );
         } else {
           clampToArenaInto(world, limb.tipWorld.x, limb.tipWorld.y, 4, limb.anchorWorld);
         }
@@ -909,7 +938,7 @@ export function stepOrganismLocomotion(
             world,
             limb.anchorWorld.x,
             limb.anchorWorld.y,
-            1.7 + nextRandom(world) * 1.4,
+            1.3 + nextRandom(world) * 1.1,
             Math.atan2(org.vy, org.vx),
             1.2 + clamp(currentSpeed / 240, 0, 0.9),
             org.side,
@@ -937,6 +966,9 @@ export function stepOrganismLocomotion(
       } else {
         limb.tipWorld.x = tx;
         limb.tipWorld.y = ty;
+      }
+      if (world.walls.length > 0) {
+        clampPointAlongWallRayInto(world, org.x, org.y, limb.tipWorld.x, limb.tipWorld.y, 2.0, limb.tipWorld);
       }
     }
 
@@ -1039,9 +1071,12 @@ export function stepOrganismLocomotion(
       limb.midWorld.x = targetMidX + mdx * clampM;
       limb.midWorld.y = targetMidY + mdy * clampM;
     }
+    if (world.walls.length > 0) {
+      clampPointAlongWallRayInto(world, org.x, org.y, limb.midWorld.x, limb.midWorld.y, 1.6, limb.midWorld);
+    }
 
-    const whipWave = whipWaveVal * (9.8 * slackFactor + limb.liftHeight * 8.2);
-    const whipCounterCurl = -(ikArch * archScale * 0.62 + limb.liftHeight * 11.5) * limb.bendBias;
+    const whipWave = whipWaveVal * (6.8 * slackFactor + limb.liftHeight * 5.6);
+    const whipCounterCurl = -(ikArch * archScale * 0.62 + limb.liftHeight * 7.8) * limb.bendBias;
     const alongDirX = chordLen > 1e-4 ? chordX * invChord : 0;
     const alongDirY = chordLen > 1e-4 ? chordY * invChord : 0;
     const targetWhipX =
@@ -1070,6 +1105,9 @@ export function stepOrganismLocomotion(
       const clampS = maxWhipDeviation / wErr;
       limb.whipWorld.x = targetWhipX + wdx * clampS;
       limb.whipWorld.y = targetWhipY + wdy * clampS;
+    }
+    if (world.walls.length > 0) {
+      clampPointAlongWallRayInto(world, org.x, org.y, limb.whipWorld.x, limb.whipWorld.y, 1.6, limb.whipWorld);
     }
 
     const targetTipCurl = clamp(
