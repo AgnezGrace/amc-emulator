@@ -21,7 +21,8 @@ import {
   stepNeurophageFixed,
 } from './engine';
 import { stepOrganismLocomotion } from './locomotion';
-import { computeLimbBalance, countFunctionalLimbs } from './morphology';
+import { buildOrganismContour, computeLimbBalance, countFunctionalLimbs } from './morphology';
+import { createRendererCache, renderNeurophageWorld } from './renderer';
 import {
   acceptsNeurophageSave,
   deserializeNeurophageStats,
@@ -29,7 +30,7 @@ import {
 } from './save';
 import { applyVenomInjection, stepVenom } from './venom';
 import neurophageGame from './index';
-import type { NeurophageWorld, OrganismState } from './types';
+import type { NeurophageWorld, OrganismState, Vec2 } from './types';
 
 function assertAllFinite(world: NeurophageWorld): void {
   const organisms: readonly OrganismState[] = [world.player, world.enemy];
@@ -509,4 +510,467 @@ test('predatory bot actively hunts and commits attacks without self-canceling wi
   assertAllFinite(world);
 });
 
+test('organic anatomy breaks radial symmetry while preserving balanced physical baseline and breathing silhouette', () => {
+  for (let i = 0; i < 4; i += 1) {
+    assert.notEqual(
+      NEUROPHAGE_CONFIG.limbMountAngles[i],
+      -NEUROPHAGE_CONFIG.limbMountAngles[i + 4]
+    );
+  }
+  assert.equal(new Set(NEUROPHAGE_CONFIG.limbReachFactors).size, NEUROPHAGE_CONFIG.limbCount);
+  assert.equal(new Set(NEUROPHAGE_CONFIG.limbThicknesses).size, NEUROPHAGE_CONFIG.limbCount);
+  assert.equal(new Set(NEUROPHAGE_CONFIG.limbOscFreqs).size, NEUROPHAGE_CONFIG.limbCount);
 
+  const world = createNeurophageWorld(1414);
+  world.phase = 'playing';
+  world.openingTimer = 0;
+  world.enemy.alive = false;
+
+  assert.ok(Math.abs(computeLimbBalance(world.player).balanceSkew) < 0.05);
+  assert.ok(Math.abs(computeLimbBalance(world.enemy).balanceSkew) < 0.05);
+
+  const shape = world.player.deformation.staticLobeShape;
+  assert.equal(shape.length, 20);
+  let asymPairs = 0;
+  for (let i = 1; i < 10; i += 1) {
+    if (Math.abs(shape[i] - shape[20 - i]) > 0.02) {
+      asymPairs += 1;
+    }
+  }
+  assert.ok(asymPairs >= 5);
+
+  const c0: Vec2[] = [];
+  buildOrganismContour(
+    world.player,
+    world.player.x,
+    world.player.y,
+    world.player.angle,
+    world.time,
+    c0
+  );
+  assert.equal(c0.length, 20);
+  const radii0 = c0.map((p) => Math.hypot(p.x - world.player.x, p.y - world.player.y));
+  const minR = Math.min(...radii0);
+  const maxR = Math.max(...radii0);
+  const avgR = radii0.reduce((a, b) => a + b, 0) / radii0.length;
+  assert.ok((maxR - minR) / avgR > 0.25);
+
+  // Advance stationary breathing for 0.8s and verify body contour visibly contracts/expands
+  for (let i = 0; i < 48; i += 1) {
+    stepNeurophageFixed(world, NEUROPHAGE_CONFIG.fixedDt);
+  }
+  const c1: Vec2[] = [];
+  buildOrganismContour(
+    world.player,
+    world.player.x,
+    world.player.y,
+    world.player.angle,
+    world.time,
+    c1
+  );
+  let changedPoints = 0;
+  for (let i = 0; i < c1.length; i += 1) {
+    const r0 = radii0[i];
+    const r1 = Math.hypot(c1[i].x - world.player.x, c1[i].y - world.player.y);
+    if (Math.abs(r1 - r0) > 0.25) {
+      changedPoints += 1;
+    }
+  }
+  assert.ok(changedPoints >= 10);
+  assertAllFinite(world);
+});
+
+test('stationary idle state keeps every tentacle independently alive with spontaneous gestures and stable grounding', () => {
+  const world = createNeurophageWorld(1515);
+  world.phase = 'playing';
+  world.openingTimer = 0;
+  world.enemy.alive = false;
+
+  const initialMid = world.player.limbs.map((l) => ({ x: l.midWorld.x, y: l.midWorld.y }));
+  const initialWhip = world.player.limbs.map((l) => ({ x: l.whipWorld.x, y: l.whipWorld.y }));
+  const initialPeristalsis = world.player.limbs.map((l) => l.peristalsisPhase);
+  const maxMidDelta = new Array<number>(8).fill(0);
+  const maxWhipDelta = new Array<number>(8).fill(0);
+  const observedKinds = new Set<string>();
+  let minAnchored = 8;
+
+  for (let frame = 0; frame < 180; frame += 1) {
+    stepNeurophageFixed(world, NEUROPHAGE_CONFIG.fixedDt);
+    let anchored = 0;
+    for (let i = 0; i < world.player.limbs.length; i += 1) {
+      const limb = world.player.limbs[i];
+      if (limb.state === 'anchored') {
+        anchored += 1;
+      }
+      if (limb.spontaneousKind !== 'none') {
+        observedKinds.add(limb.spontaneousKind);
+      }
+      const dm = Math.hypot(limb.midWorld.x - initialMid[i].x, limb.midWorld.y - initialMid[i].y);
+      const dw = Math.hypot(limb.whipWorld.x - initialWhip[i].x, limb.whipWorld.y - initialWhip[i].y);
+      if (dm > maxMidDelta[i]) maxMidDelta[i] = dm;
+      if (dw > maxWhipDelta[i]) maxWhipDelta[i] = dw;
+    }
+    if (anchored < minAnchored) {
+      minAnchored = anchored;
+    }
+  }
+
+  for (let i = 0; i < 8; i += 1) {
+    assert.ok(maxMidDelta[i] > 1.2 || maxWhipDelta[i] > 2.2);
+    assert.notEqual(world.player.limbs[i].peristalsisPhase, initialPeristalsis[i]);
+  }
+  const distinctTipCurls = new Set(world.player.limbs.map((l) => l.tipCurl.toFixed(2)));
+  assert.ok(distinctTipCurls.size >= 5);
+  assert.ok(observedKinds.size >= 1);
+  assert.ok(minAnchored >= 4);
+  assertAllFinite(world);
+});
+
+test('sudden direction reversal creates delayed heading lag and spring-damped tentacle trailing', () => {
+  const world = createNeurophageWorld(1616);
+  world.phase = 'playing';
+  world.openingTimer = 0;
+  world.enemy.x = 32;
+  world.enemy.y = 40;
+  world.bot.decisionTimer = 10;
+  world.bot.commitmentTimer = 10;
+
+  handleArenaTap(world, 180, 120);
+  for (let i = 0; i < 45; i += 1) {
+    stepNeurophageFixed(world, NEUROPHAGE_CONFIG.fixedDt);
+  }
+
+  // Sudden perpendicular / reverse turn
+  handleArenaTap(world, 325, 420);
+  let maxHeadingLag = 0;
+  let maxMidSpeed = 0;
+  let maxWhipSpeed = 0;
+  let maxTipCurl = 0;
+
+  for (let i = 0; i < 24; i += 1) {
+    stepNeurophageFixed(world, NEUROPHAGE_CONFIG.fixedDt);
+    const lag = Math.abs(world.player.deformation.headingLag);
+    if (lag > maxHeadingLag) maxHeadingLag = lag;
+    for (const limb of world.player.limbs) {
+      const ms = Math.hypot(limb.midVel.x, limb.midVel.y);
+      const ws = Math.hypot(limb.whipVel.x, limb.whipVel.y);
+      if (ms > maxMidSpeed) maxMidSpeed = ms;
+      if (ws > maxWhipSpeed) maxWhipSpeed = ws;
+      if (Math.abs(limb.tipCurl) > maxTipCurl) maxTipCurl = Math.abs(limb.tipCurl);
+    }
+  }
+
+  assert.ok(maxHeadingLag > 0.12);
+  assert.ok(maxMidSpeed > 15);
+  assert.ok(maxWhipSpeed > 25);
+  assert.ok(maxTipCurl > 0.25);
+  assertAllFinite(world);
+});
+
+test('predatory strikes and kills trigger tentacle coiling, prey pulling, engorgement, and return to resting shape', () => {
+  // Part A: Non-lethal hit feeding pulse & recovery
+  const hitWorld = createNeurophageWorld(1717);
+  hitWorld.phase = 'playing';
+  hitWorld.openingTimer = 0;
+  hitWorld.player.x = 180;
+  hitWorld.player.y = 290;
+  hitWorld.player.angle = -Math.PI * 0.5;
+  hitWorld.enemy.x = 180;
+  hitWorld.enemy.y = 238;
+  hitWorld.enemy.angle = Math.PI * 0.5;
+  for (let i = 0; i < 4; i += 1) {
+    damageAppendage(hitWorld, hitWorld.enemy, i, 2.0, { x: hitWorld.enemy.x, y: hitWorld.enemy.y });
+  }
+
+  handleArenaTap(hitWorld, hitWorld.enemy.x, hitWorld.enemy.y);
+  let hitTriggered = false;
+  for (let i = 0; i < 60; i += 1) {
+    stepNeurophageFixed(hitWorld, NEUROPHAGE_CONFIG.fixedDt);
+    if (hitWorld.player.hitsLanded >= 1 && hitWorld.player.feeding.active) {
+      hitTriggered = true;
+      assert.ok(hitWorld.player.feeding.engorgement > 0.15);
+      assert.ok(hitWorld.player.feeding.intensity > 0.3);
+      assert.ok(hitWorld.player.feeding.coilingLimbIds.length >= 1);
+      break;
+    }
+  }
+  assert.equal(hitTriggered, true);
+
+  hitWorld.enemy.alive = false;
+  hitWorld.player.intent = { kind: 'idle' };
+  for (let i = 0; i < 240; i += 1) {
+    stepNeurophageFixed(hitWorld, NEUROPHAGE_CONFIG.fixedDt);
+  }
+  assert.ok(hitWorld.player.feeding.engorgement < 0.05);
+  assert.equal(hitWorld.player.feeding.active, false);
+
+  // Part B: Lethal victory consumption — coil, pull prey inward, engorge, then relax
+  const killWorld = createNeurophageWorld(1818);
+  killWorld.phase = 'playing';
+  killWorld.openingTimer = 0;
+  killWorld.enemy.vitality = 2;
+  killWorld.player.x = 180;
+  killWorld.player.y = 292;
+  killWorld.player.angle = -Math.PI * 0.5;
+  killWorld.enemy.x = 180;
+  killWorld.enemy.y = 224;
+  killWorld.enemy.angle = Math.PI * 0.5;
+  for (let i = 0; i < killWorld.enemy.limbs.length; i += 1) {
+    damageAppendage(killWorld, killWorld.enemy, i, 2.0, { x: killWorld.enemy.x, y: killWorld.enemy.y });
+  }
+
+  handleArenaTap(killWorld, killWorld.enemy.x, killWorld.enemy.y);
+  for (let i = 0; i < 80; i += 1) {
+    stepNeurophageFixed(killWorld, NEUROPHAGE_CONFIG.fixedDt);
+    if (!killWorld.enemy.alive) {
+      break;
+    }
+  }
+  assert.equal((killWorld as NeurophageWorld).phase, 'victory');
+  assert.equal(killWorld.player.feeding.active, true);
+  assert.equal(killWorld.player.feeding.isLethal, true);
+  assert.ok(killWorld.player.feeding.coilingLimbIds.length >= 3);
+
+  const initialPreyDist = distanceBetween(killWorld.player, killWorld.enemy);
+  let peakEngorgement = killWorld.player.feeding.engorgement;
+  let maxCoilWeight = 0;
+  let minPreyDist = initialPreyDist;
+
+  for (let i = 0; i < 90; i += 1) {
+    stepNeurophageFixed(killWorld, NEUROPHAGE_CONFIG.fixedDt);
+    if (killWorld.player.feeding.engorgement > peakEngorgement) {
+      peakEngorgement = killWorld.player.feeding.engorgement;
+    }
+    for (const limb of killWorld.player.limbs) {
+      if (limb.coilWeight > maxCoilWeight) {
+        maxCoilWeight = limb.coilWeight;
+      }
+    }
+    const d = distanceBetween(killWorld.player, killWorld.enemy);
+    if (d < minPreyDist) {
+      minPreyDist = d;
+    }
+  }
+
+  assert.ok(peakEngorgement > 0.5);
+  assert.ok(maxCoilWeight > 0.5);
+  assert.ok(minPreyDist < initialPreyDist * 0.55);
+
+  for (let i = 0; i < 220; i += 1) {
+    stepNeurophageFixed(killWorld, NEUROPHAGE_CONFIG.fixedDt);
+  }
+  assert.ok(killWorld.player.feeding.engorgement < 0.05);
+  assertAllFinite(killWorld);
+});
+
+test('procedural renderer avoids mechanical rings or tip orbs and stays within mobile draw call budget', () => {
+  type ArcCall = { x: number; y: number; r: number; start: number; end: number };
+  function createSpyCtx() {
+    let saveCount = 0;
+    let restoreCount = 0;
+    let fillCalls = 0;
+    let strokeCalls = 0;
+    let fillRectCalls = 0;
+    let usedShadowOrFilter = false;
+    let currentArcs: ArcCall[] = [];
+    const strokedFullCircles: ArcCall[] = [];
+    const filledSmallCircles: ArcCall[] = [];
+
+    let _shadowBlur = 0;
+    let _filter = 'none';
+    let tx = 0;
+    let ty = 0;
+    let sx = 1;
+    let sy = 1;
+    const transformStack: Array<{ tx: number; ty: number; sx: number; sy: number }> = [];
+
+    const gradMock = { addColorStop() {} };
+    const ctx = {
+      fillStyle: '#000',
+      strokeStyle: '#000',
+      lineWidth: 1,
+      lineCap: 'butt',
+      globalAlpha: 1,
+      font: '12px sans-serif',
+      textAlign: 'left',
+      textBaseline: 'alphabetic',
+      get shadowBlur() {
+        return _shadowBlur;
+      },
+      set shadowBlur(v: number) {
+        _shadowBlur = v;
+        if (v > 0) usedShadowOrFilter = true;
+      },
+      get filter() {
+        return _filter;
+      },
+      set filter(v: string) {
+        _filter = v;
+        if (v && v !== 'none') usedShadowOrFilter = true;
+      },
+      createRadialGradient: () => gradMock,
+      save() {
+        saveCount += 1;
+        transformStack.push({ tx, ty, sx, sy });
+      },
+      restore() {
+        restoreCount += 1;
+        const prev = transformStack.pop();
+        if (prev) {
+          tx = prev.tx;
+          ty = prev.ty;
+          sx = prev.sx;
+          sy = prev.sy;
+        }
+      },
+      translate(dx: number, dy: number) {
+        tx += dx * sx;
+        ty += dy * sy;
+      },
+      scale(fx: number, fy: number) {
+        sx *= fx;
+        sy *= fy;
+      },
+      setTransform() {
+        tx = 0;
+        ty = 0;
+        sx = 1;
+        sy = 1;
+      },
+      beginPath() {
+        currentArcs = [];
+      },
+      closePath() {},
+      moveTo() {},
+      lineTo() {},
+      quadraticCurveTo() {},
+      bezierCurveTo() {},
+      roundRect() {},
+      ellipse() {},
+      arc(x: number, y: number, r: number, start: number, end: number) {
+        const worldX = (tx + x * sx) / sx;
+        const worldY = (ty + y * sy) / sy;
+        currentArcs.push({ x: worldX, y: worldY, r, start, end });
+      },
+      clip() {},
+      setLineDash() {},
+      drawImage() {},
+      fillText() {},
+      fillRect() {
+        fillRectCalls += 1;
+      },
+      fill() {
+        fillCalls += 1;
+        for (const a of currentArcs) {
+          if (Math.abs(a.end - a.start) >= Math.PI * 1.9 && a.r <= 3.5) {
+            filledSmallCircles.push(a);
+          }
+        }
+      },
+      stroke() {
+        strokeCalls += 1;
+        for (const a of currentArcs) {
+          if (Math.abs(a.end - a.start) >= Math.PI * 1.9) {
+            strokedFullCircles.push(a);
+          }
+        }
+      },
+    };
+
+    return {
+      ctx: ctx as unknown as CanvasRenderingContext2D,
+      resetMetrics() {
+        saveCount = 0;
+        restoreCount = 0;
+        fillCalls = 0;
+        strokeCalls = 0;
+        fillRectCalls = 0;
+        usedShadowOrFilter = false;
+        strokedFullCircles.length = 0;
+        filledSmallCircles.length = 0;
+      },
+      getMetrics() {
+        return {
+          saveCount,
+          restoreCount,
+          totalDrawCalls: fillCalls + strokeCalls + fillRectCalls,
+          usedShadowOrFilter,
+          strokedFullCircles: [...strokedFullCircles],
+          filledSmallCircles: [...filledSmallCircles],
+        };
+      },
+    };
+  }
+
+  const cache = createRendererCache();
+  const spy = createSpyCtx();
+
+  const checkFrame = (world: NeurophageWorld) => {
+    world.ripples = [];
+    spy.resetMetrics();
+    renderNeurophageWorld(spy.ctx, 360, 640, world, cache);
+    const m = spy.getMetrics();
+    assert.equal(m.saveCount, m.restoreCount);
+    assert.equal(m.usedShadowOrFilter, false);
+    assert.ok(m.totalDrawCalls < 160, `Expected < 160 draw calls, got ${m.totalDrawCalls}`);
+
+    for (const org of [world.player, world.enemy]) {
+      if (!org.alive) continue;
+      for (const c of m.strokedFullCircles) {
+        const distToOrg = Math.hypot(c.x - org.x, c.y - org.y);
+        assert.ok(
+          !(distToOrg < 8 && c.r >= 10),
+          `Found mechanical circular ring around ${org.side} at r=${c.r}`
+        );
+      }
+      for (const limb of org.limbs) {
+        if (limb.state === 'severed') continue;
+        for (const c of m.filledSmallCircles) {
+          const distToTip = Math.hypot(c.x - limb.tipWorld.x, c.y - limb.tipWorld.y);
+          assert.ok(distToTip > 4.5, `Found sphere arc near tentacle ${limb.id} tip`);
+        }
+      }
+    }
+  };
+
+  // 1. Idle
+  const world = createNeurophageWorld(1919);
+  world.phase = 'playing';
+  world.openingTimer = 0;
+  checkFrame(world);
+
+  // 2. Moving
+  handleArenaTap(world, 280, 420);
+  for (let i = 0; i < 20; i += 1) stepNeurophageFixed(world, NEUROPHAGE_CONFIG.fixedDt);
+  checkFrame(world);
+
+  // 3. Attacking
+  world.player.x = 180;
+  world.player.y = 295;
+  world.player.angle = -Math.PI * 0.5;
+  world.enemy.x = 180;
+  world.enemy.y = 225;
+  handleArenaTap(world, world.enemy.x, world.enemy.y);
+  for (let i = 0; i < 35; i += 1) {
+    stepNeurophageFixed(world, NEUROPHAGE_CONFIG.fixedDt);
+    if (world.player.attack.phase === 'active') break;
+  }
+  checkFrame(world);
+
+  // 4. Poisoned
+  applyVenomInjection(world.player);
+  applyVenomInjection(world.enemy);
+  stepNeurophageFixed(world, NEUROPHAGE_CONFIG.fixedDt);
+  checkFrame(world);
+
+  // 5. Lethal feeding
+  world.enemy.vitality = 0;
+  world.enemy.alive = false;
+  world.player.feeding.active = true;
+  world.player.feeding.isLethal = true;
+  world.player.feeding.intensity = 1;
+  world.player.feeding.engorgement = 0.75;
+  world.player.feeding.coilingLimbIds = [0, 1, 4, 5];
+  stepNeurophageFixed(world, NEUROPHAGE_CONFIG.fixedDt);
+  checkFrame(world);
+});

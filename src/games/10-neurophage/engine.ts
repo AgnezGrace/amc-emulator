@@ -10,7 +10,7 @@ import {
 } from './combat';
 import { createInitialBotBrain, notifyBotTargetingIntent, stepBotIntelligence } from './intelligence';
 import { stepOrganismLocomotion } from './locomotion';
-import { createOrganism } from './morphology';
+import { createOrganism, triggerLethalFeeding } from './morphology';
 import { createDefaultStats } from './save';
 import { stepVenom } from './venom';
 import type {
@@ -160,10 +160,14 @@ function stepEffects(world: NeurophageWorld, dt: number): void {
 
 function checkDuelOutcome(world: NeurophageWorld, dt: number): void {
   if (!world.player.alive) {
-    world.player.dissolveProgress = clamp(world.player.dissolveProgress + dt * 1.4, 0, 1);
+    const playerConsumeRate =
+      world.enemy.alive && world.enemy.feeding.active && world.enemy.feeding.isLethal ? 0.72 : 1.4;
+    world.player.dissolveProgress = clamp(world.player.dissolveProgress + dt * playerConsumeRate, 0, 1);
   }
   if (!world.enemy.alive) {
-    world.enemy.dissolveProgress = clamp(world.enemy.dissolveProgress + dt * 1.4, 0, 1);
+    const enemyConsumeRate =
+      world.player.alive && world.player.feeding.active && world.player.feeding.isLethal ? 0.72 : 1.4;
+    world.enemy.dissolveProgress = clamp(world.enemy.dissolveProgress + dt * enemyConsumeRate, 0, 1);
   }
 
   if (world.phase === 'playing') {
@@ -230,11 +234,17 @@ export function stepNeurophageFixed(world: NeurophageWorld, dt: number): void {
       world.player.alive = false;
       world.player.intent = { kind: 'idle' };
       world.player.attack.phase = 'idle';
+      if (world.enemy.alive) {
+        triggerLethalFeeding(world.enemy, world.player);
+      }
     }
     if (world.enemy.vitality <= 0 && world.enemy.alive) {
       world.enemy.alive = false;
       world.enemy.intent = { kind: 'idle' };
       world.enemy.attack.phase = 'idle';
+      if (world.player.alive) {
+        triggerLethalFeeding(world.player, world.enemy);
+      }
     }
 
     stepOrganismLocomotion(world, world.player, world.enemy, safeDt);

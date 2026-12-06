@@ -16,36 +16,44 @@ import {
 
 const NeurophageIcon: FC<{ className?: string }> = ({ className = 'w-11 h-11' }) => (
   <svg viewBox="0 0 64 64" className={className} fill="none" aria-hidden="true">
-    <rect x="6" y="6" width="52" height="52" rx="14" fill="#181E2B" />
-    <circle cx="32" cy="32" r="20" stroke="#DC223A" strokeWidth="1.3" strokeOpacity="0.58" />
-    <ellipse cx="33.2" cy="34.6" rx="5.5" ry="4.8" fill="#05070B" fillOpacity="0.58" />
-    {/* 8 supple S-curved slimy tentacles with crimson whip tips */}
-    <path d="M30 29 C23 22, 19 20, 13 13" stroke="#0E131B" strokeWidth="2.8" strokeLinecap="round" />
-    <path d="M21 20 C17.5 18, 15.5 15.5, 13 13" stroke="#DC223A" strokeWidth="1.7" strokeLinecap="round" />
-    <path d="M34 29 C41 22, 45 20, 51 13" stroke="#0E131B" strokeWidth="2.8" strokeLinecap="round" />
-    <path d="M43 20 C46.5 18, 48.5 15.5, 51 13" stroke="#DC223A" strokeWidth="1.7" strokeLinecap="round" />
+    <rect x="6" y="6" width="52" height="52" rx="14" fill="#141922" />
+    {/* Soft ground shadow */}
+    <path
+      d="M25 32 C25 26, 33 25, 39 29 C43 32, 42 40, 35 42 C28 43, 24 38, 25 32 Z"
+      fill="#040508"
+      fillOpacity="0.52"
+    />
+    {/* 8 asymmetrical thick-rooted tapering tentacles (no glowing tip dots, no radial symmetry) */}
+    <path d="M29.5 29 C24 21, 18 22, 11.5 14.5 C16.5 20.5, 22.5 23, 27.5 31 Z" fill="#090B0F" />
+    <path d="M34.5 27.5 C40 20, 44 19, 49.5 12.5 C45.5 19.5, 42 23.5, 37.2 29.8 Z" fill="#090B0F" />
+    <path d="M26.5 31.5 C18.5 26, 15.5 31.5, 9.5 27 C15 30, 19 29.5, 26.2 34.4 Z" fill="#0A0C10" />
+    <path d="M37 31.2 C44.5 25, 48.5 28.5, 54.5 24 C49 29.2, 44.5 29.8, 37.8 34.2 Z" fill="#0A0C10" />
+    <path d="M26.8 35 C19.5 37.5, 17 43.5, 11.5 46 C17.5 41.5, 21.5 39, 28.8 37.2 Z" fill="#090B0F" />
+    <path d="M37 34.8 C44.5 37, 47.5 41.5, 53 42.5 C46.8 40.2, 42.5 38.2, 35.8 37.4 Z" fill="#0A0C10" />
+    <path d="M29.2 37.2 C24.5 44.5, 23 48, 19.5 53.5 C23.8 47.8, 27 44, 32 38.5 Z" fill="#090B0F" />
+    <path d="M33.8 37.5 C38.5 44, 42.5 46.2, 45.8 52 C41.5 45.5, 39.2 42, 36.2 36.8 Z" fill="#0A0C10" />
 
-    <path d="M28 31 C19 25, 16 30, 9 26" stroke="#0E131B" strokeWidth="2.9" strokeLinecap="round" />
-    <path d="M18 28 C14.5 29, 12 27.5, 9 26" stroke="#DC223A" strokeWidth="1.7" strokeLinecap="round" />
-    <path d="M36 31 C45 25, 48 30, 55 26" stroke="#0E131B" strokeWidth="2.9" strokeLinecap="round" />
-    <path d="M46 28 C49.5 29, 52 27.5, 55 26" stroke="#DC223A" strokeWidth="1.7" strokeLinecap="round" />
+    {/* Subtle internal crimson veins along proximal tentacle muscles */}
+    <path d="M29 29.5 C24 23.5, 19.5 21, 14.5 16.8" stroke="#A6182C" strokeWidth="0.9" strokeOpacity="0.65" strokeLinecap="round" />
+    <path d="M36 29.2 C41 24.2, 45.5 27, 50.8 25.4" stroke="#A6182C" strokeWidth="0.9" strokeOpacity="0.6" strokeLinecap="round" />
+    <path d="M27.8 35.8 C22.8 38.5, 18.8 41.8, 14.5 44.4" stroke="#A6182C" strokeWidth="0.85" strokeOpacity="0.58" strokeLinecap="round" />
+    <path d="M34.6 37.2 C38 42.2, 41 45, 43.5 49" stroke="#A6182C" strokeWidth="0.85" strokeOpacity="0.55" strokeLinecap="round" />
 
-    <path d="M28 34 C19 37, 17 42, 10 43" stroke="#0E131B" strokeWidth="2.8" strokeLinecap="round" />
-    <path d="M18 40 C15 41.5, 13 42.5, 10 43" stroke="#DC223A" strokeWidth="1.65" strokeLinecap="round" />
-    <path d="M36 34 C45 37, 47 42, 54 43" stroke="#0E131B" strokeWidth="2.8" strokeLinecap="round" />
-    <path d="M46 40 C49 41.5, 51 42.5, 54 43" stroke="#DC223A" strokeWidth="1.65" strokeLinecap="round" />
-
-    <path d="M30 35 C24 44, 21 46, 17 53" stroke="#0E131B" strokeWidth="2.6" strokeLinecap="round" />
-    <path d="M23 45.5 C20.5 48, 19 50.5, 17 53" stroke="#DC223A" strokeWidth="1.6" strokeLinecap="round" />
-    <path d="M34 35 C40 44, 43 46, 47 53" stroke="#0E131B" strokeWidth="2.6" strokeLinecap="round" />
-    <path d="M41 45.5 C43.5 48, 45 50.5, 47 53" stroke="#DC223A" strokeWidth="1.6" strokeLinecap="round" />
-
-    {/* Tiny compact wet parasite head with 3-eye cluster */}
-    <ellipse cx="32" cy="32" rx="4.9" ry="5.5" fill="#111620" stroke="#CBD5E1" strokeWidth="1.0" strokeOpacity="0.58" />
-    <ellipse cx="32" cy="30.2" rx="1.9" ry="1.4" fill="#FF334E" />
-    <circle cx="29.4" cy="28.8" r="0.8" fill="#FF334E" />
-    <circle cx="34.6" cy="28.8" r="0.8" fill="#FF334E" />
-    <path d="M29.4 29.8 C30.4 28.4, 32.0 28.0, 33.4 28.6" stroke="#F8FAFC" strokeWidth="1.1" strokeLinecap="round" strokeOpacity="0.72" />
+    {/* Asymmetrical, folded obsidian central tissue mass (no eyes, no mechanical ring) */}
+    <path
+      d="M25.2 31.8 C25.0 26.8, 30.8 24.4, 36.2 26.8 C40.4 28.6, 41.2 34.4, 37.8 38.0 C34.4 41.4, 27.6 40.6, 25.6 36.4 C24.8 34.8, 25.3 33.4, 25.2 31.8 Z"
+      fill="#0C0E13"
+      stroke="#050608"
+      strokeWidth="0.9"
+    />
+    <path
+      d="M27.4 30.6 C28.2 27.8, 32.8 26.8, 35.8 29.2 C38.2 31.2, 37.4 35.6, 33.8 36.8 C30.4 37.8, 26.6 34.4, 27.4 30.6 Z"
+      fill="#161920"
+    />
+    {/* Internal visceral crimson nexus & anterior slit cleft */}
+    <ellipse cx="31.4" cy="33.4" rx="2.7" ry="2.1" transform="rotate(-18 31.4 33.4)" fill="#A6182C" fillOpacity="0.62" />
+    <path d="M29.4 29.2 C31.2 28.4, 33.4 28.6, 35.0 29.8" stroke="#A6182C" strokeWidth="1.05" strokeLinecap="round" strokeOpacity="0.82" />
+    <path d="M27.2 31.8 C28.8 30.2, 30.4 29.8, 31.8 30.2" stroke="#C0C8D6" strokeWidth="0.85" strokeLinecap="round" strokeOpacity="0.28" />
   </svg>
 );
 
