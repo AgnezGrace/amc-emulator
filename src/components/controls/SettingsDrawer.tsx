@@ -14,6 +14,8 @@ export type LayoutToolsHandlers = {
   onScaleDown: () => void;
   onScaleUp: () => void;
   onReset: () => void;
+  audioLevel?: 'high' | 'low' | 'muted';
+  onCycleAudio?: () => void;
 };
 
 type SettingsDrawerProps = {
@@ -157,6 +159,45 @@ export const SettingsDrawer: FC<SettingsDrawerProps> = ({
               >
                 <ResetIcon className="text-[19px]" />
               </button>
+              {tools.onCycleAudio ? (
+                <button
+                  type="button"
+                  tabIndex={toolTabIndex}
+                  aria-label={
+                    tools.audioLevel === 'muted'
+                      ? 'Audio muted, activate to unmute'
+                      : tools.audioLevel === 'low'
+                        ? 'Audio volume low, activate to mute'
+                        : 'Audio volume high, activate to lower'
+                  }
+                  aria-pressed={tools.audioLevel === 'muted'}
+                  onClick={tools.onCycleAudio}
+                  className={`w-8 h-8 shrink-0 rounded-full flex items-center justify-center transition-colors duration-200 active:scale-90 cursor-pointer ${
+                    tools.audioLevel === 'muted'
+                      ? 'bg-[#FFE4E6] text-[#E11D48]'
+                      : tools.audioLevel === 'low'
+                        ? 'bg-[#EFF6FF] text-[#2563EB]'
+                        : 'hover:bg-[#EFF6FF] hover:text-[#2563EB]'
+                  }`}
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4 pointer-events-none" aria-hidden="true">
+                    <path d="M11 5L6 9H3v6h3l5 4V5z" />
+                    {tools.audioLevel === 'muted' ? (
+                      <>
+                        <path d="M16 9l5 6" />
+                        <path d="M21 9l-5 6" />
+                      </>
+                    ) : tools.audioLevel === 'low' ? (
+                      <path d="M15.5 8.5a5 5 0 0 1 0 7" />
+                    ) : (
+                      <>
+                        <path d="M15.5 8.5a5 5 0 0 1 0 7" />
+                        <path d="M18.5 5.5a9 9 0 0 1 0 13" />
+                      </>
+                    )}
+                  </svg>
+                </button>
+              ) : null}
             </div>
           </div>
         </div>

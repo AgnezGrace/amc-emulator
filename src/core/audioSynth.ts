@@ -1,9 +1,21 @@
 class AmcAudioSynth {
   private ctx: AudioContext | null = null;
   private muted = false;
+  private volume = 1;
+  private listeners = new Set<() => void>();
+
+  private notify(): void {
+    for (const listener of this.listeners) {
+      try {
+        listener();
+      } catch {
+        // Ignore subscriber errors during audio state notifications.
+      }
+    }
+  }
 
   private ensureContext(): AudioContext | null {
-    if (this.muted || typeof window === 'undefined') {
+    if (this.muted || this.volume <= 0 || typeof window === 'undefined') {
       return null;
     }
     const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
@@ -19,12 +31,40 @@ class AmcAudioSynth {
     return this.ctx;
   }
 
+  public getContext(): AudioContext | null {
+    return this.ensureContext();
+  }
+
   public setMuted(value: boolean): void {
+    if (this.muted === value) return;
     this.muted = value;
+    this.notify();
   }
 
   public isMuted(): boolean {
     return this.muted;
+  }
+
+  public setVolume(value: number): void {
+    const clamped = Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 1;
+    if (this.volume === clamped) return;
+    this.volume = clamped;
+    this.notify();
+  }
+
+  public getVolume(): number {
+    return this.volume;
+  }
+
+  public getEffectiveVolume(): number {
+    return this.muted ? 0 : this.volume;
+  }
+
+  public subscribe(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
   }
 
   public playTone(
@@ -38,6 +78,7 @@ class AmcAudioSynth {
     if (!ctx) {
       return;
     }
+    const scaledGain = Math.max(0.0001, gainLevel * this.volume);
     const now = ctx.currentTime;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
@@ -46,7 +87,7 @@ class AmcAudioSynth {
     if (endFreq !== undefined) {
       osc.frequency.exponentialRampToValueAtTime(Math.max(40, endFreq), now + durationMs / 1000);
     }
-    gain.gain.setValueAtTime(gainLevel, now);
+    gain.gain.setValueAtTime(scaledGain, now);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + durationMs / 1000);
     osc.connect(gain);
     gain.connect(ctx.destination);

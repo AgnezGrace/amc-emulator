@@ -49,6 +49,7 @@ export type AmcGameEngine = {
   serialize: () => Record<string, unknown>;
   deserialize: (state: Record<string, unknown>) => boolean;
   reset: () => void;
+  dispose?: () => void;
   getStatus: () => GameStatusSnapshot;
 };
 
@@ -95,7 +96,7 @@ export type AmcGameDefinition = {
   title: string;
   order?: number;
   consoleModel: ConsoleModelId;
-  actionIcon?: 'bolt';
+  actionIcon?: 'bolt' | 'brake';
   actionLabel?: string;
   playerModes: readonly number[];
   Icon: FC<{ className?: string }>;
