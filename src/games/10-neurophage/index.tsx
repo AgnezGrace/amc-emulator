@@ -16,35 +16,36 @@ import {
 
 const NeurophageIcon: FC<{ className?: string }> = ({ className = 'w-11 h-11' }) => (
   <svg viewBox="0 0 64 64" className={className} fill="none" aria-hidden="true">
-    <rect x="6" y="6" width="52" height="52" rx="14" fill="#181E2A" />
-    <circle cx="32" cy="32" r="20" stroke="#DC2638" strokeWidth="1.4" strokeOpacity="0.62" />
-    {/* Soft ground shadow */}
-    <ellipse cx="33.5" cy="35" rx="7.5" ry="6.2" fill="#06080D" fillOpacity="0.55" />
-    {/* 8 curved spider-symbiote tentacles with crimson tips */}
-    <path d="M29 29 Q20 20 14 14" stroke="#0E131B" strokeWidth="3.0" strokeLinecap="round" />
-    <path d="M21 21 Q17 17 14 14" stroke="#DC2638" strokeWidth="1.8" strokeLinecap="round" />
-    <path d="M35 29 Q44 20 50 14" stroke="#0E131B" strokeWidth="3.0" strokeLinecap="round" />
-    <path d="M43 21 Q47 17 50 14" stroke="#DC2638" strokeWidth="1.8" strokeLinecap="round" />
+    <rect x="6" y="6" width="52" height="52" rx="14" fill="#181E2B" />
+    <circle cx="32" cy="32" r="20" stroke="#DC223A" strokeWidth="1.3" strokeOpacity="0.58" />
+    <ellipse cx="33.2" cy="34.6" rx="5.5" ry="4.8" fill="#05070B" fillOpacity="0.58" />
+    {/* 8 supple S-curved slimy tentacles with crimson whip tips */}
+    <path d="M30 29 C23 22, 19 20, 13 13" stroke="#0E131B" strokeWidth="2.8" strokeLinecap="round" />
+    <path d="M21 20 C17.5 18, 15.5 15.5, 13 13" stroke="#DC223A" strokeWidth="1.7" strokeLinecap="round" />
+    <path d="M34 29 C41 22, 45 20, 51 13" stroke="#0E131B" strokeWidth="2.8" strokeLinecap="round" />
+    <path d="M43 20 C46.5 18, 48.5 15.5, 51 13" stroke="#DC223A" strokeWidth="1.7" strokeLinecap="round" />
 
-    <path d="M27 31 Q17 26 10 27" stroke="#0E131B" strokeWidth="3.1" strokeLinecap="round" />
-    <path d="M18 27 Q13.5 26.5 10 27" stroke="#DC2638" strokeWidth="1.8" strokeLinecap="round" />
-    <path d="M37 31 Q47 26 54 27" stroke="#0E131B" strokeWidth="3.1" strokeLinecap="round" />
-    <path d="M46 27 Q50.5 26.5 54 27" stroke="#DC2638" strokeWidth="1.8" strokeLinecap="round" />
+    <path d="M28 31 C19 25, 16 30, 9 26" stroke="#0E131B" strokeWidth="2.9" strokeLinecap="round" />
+    <path d="M18 28 C14.5 29, 12 27.5, 9 26" stroke="#DC223A" strokeWidth="1.7" strokeLinecap="round" />
+    <path d="M36 31 C45 25, 48 30, 55 26" stroke="#0E131B" strokeWidth="2.9" strokeLinecap="round" />
+    <path d="M46 28 C49.5 29, 52 27.5, 55 26" stroke="#DC223A" strokeWidth="1.7" strokeLinecap="round" />
 
-    <path d="M27 34 Q17 39 11 42" stroke="#0E131B" strokeWidth="3.0" strokeLinecap="round" />
-    <path d="M18 38.5 Q14 40.5 11 42" stroke="#DC2638" strokeWidth="1.8" strokeLinecap="round" />
-    <path d="M37 34 Q47 39 53 42" stroke="#0E131B" strokeWidth="3.0" strokeLinecap="round" />
-    <path d="M46 38.5 Q50 40.5 53 42" stroke="#DC2638" strokeWidth="1.8" strokeLinecap="round" />
+    <path d="M28 34 C19 37, 17 42, 10 43" stroke="#0E131B" strokeWidth="2.8" strokeLinecap="round" />
+    <path d="M18 40 C15 41.5, 13 42.5, 10 43" stroke="#DC223A" strokeWidth="1.65" strokeLinecap="round" />
+    <path d="M36 34 C45 37, 47 42, 54 43" stroke="#0E131B" strokeWidth="2.8" strokeLinecap="round" />
+    <path d="M46 40 C49 41.5, 51 42.5, 54 43" stroke="#DC223A" strokeWidth="1.65" strokeLinecap="round" />
 
-    <path d="M29 36 Q22 45 18 52" stroke="#0E131B" strokeWidth="2.8" strokeLinecap="round" />
-    <path d="M23.5 44 Q20.5 48.5 18 52" stroke="#DC2638" strokeWidth="1.7" strokeLinecap="round" />
-    <path d="M35 36 Q42 45 46 52" stroke="#0E131B" strokeWidth="2.8" strokeLinecap="round" />
-    <path d="M40.5 44 Q43.5 48.5 46 52" stroke="#DC2638" strokeWidth="1.7" strokeLinecap="round" />
+    <path d="M30 35 C24 44, 21 46, 17 53" stroke="#0E131B" strokeWidth="2.6" strokeLinecap="round" />
+    <path d="M23 45.5 C20.5 48, 19 50.5, 17 53" stroke="#DC223A" strokeWidth="1.6" strokeLinecap="round" />
+    <path d="M34 35 C40 44, 43 46, 47 53" stroke="#0E131B" strokeWidth="2.6" strokeLinecap="round" />
+    <path d="M41 45.5 C43.5 48, 45 50.5, 47 53" stroke="#DC223A" strokeWidth="1.6" strokeLinecap="round" />
 
-    {/* Compact glossy obsidian cephalothorax core */}
-    <ellipse cx="32" cy="32" rx="6.6" ry="7.4" fill="#131822" stroke="#CBD5E1" strokeWidth="1.1" strokeOpacity="0.65" />
-    <ellipse cx="32" cy="30" rx="2.6" ry="2.2" fill="#E6394B" />
-    <path d="M28.5 29 C29.5 27.2, 31.5 26.6, 33.5 27.2" stroke="#F8FAFC" strokeWidth="1.3" strokeLinecap="round" strokeOpacity="0.65" />
+    {/* Tiny compact wet parasite head with 3-eye cluster */}
+    <ellipse cx="32" cy="32" rx="4.9" ry="5.5" fill="#111620" stroke="#CBD5E1" strokeWidth="1.0" strokeOpacity="0.58" />
+    <ellipse cx="32" cy="30.2" rx="1.9" ry="1.4" fill="#FF334E" />
+    <circle cx="29.4" cy="28.8" r="0.8" fill="#FF334E" />
+    <circle cx="34.6" cy="28.8" r="0.8" fill="#FF334E" />
+    <path d="M29.4 29.8 C30.4 28.4, 32.0 28.0, 33.4 28.6" stroke="#F8FAFC" strokeWidth="1.1" strokeLinecap="round" strokeOpacity="0.72" />
   </svg>
 );
 

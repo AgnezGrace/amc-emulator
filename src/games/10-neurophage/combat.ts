@@ -87,9 +87,9 @@ export function estimateTimeUntilImpact(
   const closingVel = Math.max(0, dot2D(attacker.vx - target.vx, attacker.vy - target.vy, dirX, dirY));
   const balance = computeLimbBalance(attacker);
   const crawlSpeed =
-    (65 + 115 * clamp(balance.totalIntegrity / NEUROPHAGE_CONFIG.limbCount, 0, 1)) *
+    (92 + 158 * clamp(balance.totalIntegrity / NEUROPHAGE_CONFIG.limbCount, 0, 1)) *
     getVenomContractionScale(attacker);
-  const effectiveSpeed = Math.max(42, Math.max(crawlSpeed, closingVel));
+  const effectiveSpeed = Math.max(52, Math.max(crawlSpeed, closingVel));
 
   const remainingApproach = Math.max(0, dist - profile.reach * 0.86);
   const approachTime = remainingApproach / effectiveSpeed;
@@ -359,7 +359,7 @@ export function stepOrganismCombat(
     const desiredAngle = Math.atan2(dy, dx);
     const facingError = Math.abs(angleDiff(attacker.angle, desiredAngle));
 
-    if (dist <= profile.maxTriggerDistance && facingError <= 0.56) {
+    if (dist <= profile.maxTriggerDistance && facingError <= 0.66) {
       const balance = computeLimbBalance(attacker);
       const limbFactor = clamp(balance.totalIntegrity / NEUROPHAGE_CONFIG.limbCount, 0.25, 1);
       const poisonSlow = getVenomContractionScale(attacker);

@@ -41,6 +41,9 @@ export type Appendage = {
   stepProgress: number;
   stepDuration: number;
   liftHeight: number;
+  whipWorld: Vec2;
+  whipVel: Vec2;
+  phaseOffset: number;
 };
 
 export type AttackPhase =
@@ -213,6 +216,18 @@ export type DissolveDroplet = {
   tone: 'player' | 'enemy' | 'venom';
 };
 
+export type SlimeResidue = {
+  active: boolean;
+  x: number;
+  y: number;
+  radius: number;
+  angle: number;
+  stretch: number;
+  age: number;
+  maxAge: number;
+  side: OrganismSide;
+};
+
 export type NeurophageSoundEvent =
   | 'tapMove'
   | 'tapTarget'
@@ -266,6 +281,8 @@ export type NeurophageWorld = {
   intentEvents: TargetingIntentEvent[];
   ripples: SurfaceRipple[];
   droplets: DissolveDroplet[];
+  slimeTrail: SlimeResidue[];
+  slimeCursor: number;
   soundQueue: NeurophageSoundEvent[];
   stats: NeurophageStats;
   outcomeRecorded: boolean;
