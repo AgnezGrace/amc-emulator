@@ -54,6 +54,10 @@ function assertAllFinite(world: NeurophageWorld): void {
       assert.ok(Number.isFinite(limb.tipWorld.y));
       assert.ok(Number.isFinite(limb.midWorld.x));
       assert.ok(Number.isFinite(limb.midWorld.y));
+      assert.ok(Number.isFinite(limb.whipWorld.x));
+      assert.ok(Number.isFinite(limb.whipWorld.y));
+      assert.ok(Number.isFinite(limb.whipVel.x));
+      assert.ok(Number.isFinite(limb.whipVel.y));
     }
   }
 }
@@ -452,4 +456,57 @@ test('8-legged spider-symbiote uses alternating tetrapod gait with parabolic ste
   assert.ok(minAnchoredDuringCrawl >= 3);
   assertAllFinite(world);
 });
+
+test('predatory bot actively hunts and commits attacks without self-canceling windups, while tentacles flex with slime trail', () => {
+  const world = createNeurophageWorld(1313);
+  world.phase = 'playing';
+  world.openingTimer = 0;
+
+  let maxWhipCurve = 0;
+  let observedSlimeResidue = false;
+
+  for (let i = 0; i < 60 * 10; i += 1) {
+    if (i % 75 === 0) {
+      handleArenaTap(
+        world,
+        180 + Math.cos(i * 0.06) * 80,
+        360 + Math.sin(i * 0.06) * 80
+      );
+    }
+    stepNeurophageFixed(world, NEUROPHAGE_CONFIG.fixedDt);
+
+    for (const limb of world.enemy.limbs) {
+      if (limb.state === 'severed') continue;
+      const chordX = limb.tipWorld.x - limb.socketWorld.x;
+      const chordY = limb.tipWorld.y - limb.socketWorld.y;
+      const len = Math.hypot(chordX, chordY);
+      if (len > 10) {
+        const crossDist =
+          Math.abs(
+            (limb.whipWorld.x - limb.socketWorld.x) * chordY -
+              (limb.whipWorld.y - limb.socketWorld.y) * chordX
+          ) / len;
+        if (crossDist > maxWhipCurve) {
+          maxWhipCurve = crossDist;
+        }
+      }
+    }
+
+    if (!observedSlimeResidue && world.slimeTrail.some((s) => s.active)) {
+      observedSlimeResidue = true;
+    }
+
+    if (world.phase !== 'playing') {
+      break;
+    }
+  }
+
+  assert.ok(world.enemy.attacksCommitted >= 3);
+  assert.ok(world.enemy.hitsLanded >= 2);
+  assert.ok(world.player.vitality < world.player.maxVitality);
+  assert.ok(maxWhipCurve > 8);
+  assert.equal(observedSlimeResidue, true);
+  assertAllFinite(world);
+});
+
 

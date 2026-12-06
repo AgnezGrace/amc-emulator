@@ -49,7 +49,7 @@ function createInitialAppendages(
     const reachFactor = NEUROPHAGE_CONFIG.limbReachFactors[i];
     const thickness = NEUROPHAGE_CONFIG.limbThicknesses[i];
     const gaitGroup = NEUROPHAGE_CONFIG.limbGaitGroups[i] ?? (i % 2 === 0 ? 0 : 1);
-    const mountRadiusFactor = 0.72 + (i % 2 === 0 ? 0.04 : -0.02);
+    const mountRadiusFactor = 0.66 + (i % 2 === 0 ? 0.04 : -0.02);
     const maxReach = NEUROPHAGE_CONFIG.limbBaseReach * reachFactor;
     const socket = computeLimbSocketWorld(
       originX,
@@ -65,12 +65,14 @@ function createInitialAppendages(
     const tipX = socket.x + cosW * restDist;
     const tipY = socket.y + sinW * restDist;
 
-    // Anatomical spider-leg arch bias: left/right mirror cleanly, front bows forward-outward, rear bows backward-outward
+    // Anatomical spider-parasite S-curve arch bias
     const sideSign = Math.sin(mountAngle);
     const isFront = Math.cos(mountAngle) >= 0;
     const bendBias = (sideSign < 0 ? 1 : -1) * (isFront ? 1 : -1);
-    const midX = (socket.x + tipX) * 0.5 - sinW * 12 * bendBias;
-    const midY = (socket.y + tipY) * 0.5 + cosW * 12 * bendBias;
+    const midX = socket.x + (tipX - socket.x) * 0.36 - sinW * 16 * bendBias;
+    const midY = socket.y + (tipY - socket.y) * 0.36 + cosW * 16 * bendBias;
+    const whipX = socket.x + (tipX - socket.x) * 0.72 + sinW * 11 * bendBias;
+    const whipY = socket.y + (tipY - socket.y) * 0.72 - cosW * 11 * bendBias;
 
     limbs.push({
       id: i,
@@ -99,8 +101,11 @@ function createInitialAppendages(
       gaitGroup,
       stepStartWorld: { x: tipX, y: tipY },
       stepProgress: 1,
-      stepDuration: 0.11,
+      stepDuration: 0.085,
       liftHeight: 0,
+      whipWorld: { x: whipX, y: whipY },
+      whipVel: { x: 0, y: 0 },
+      phaseOffset: i * 1.18 + (i % 2 === 0 ? 0.4 : 2.1),
     });
   }
   return limbs;

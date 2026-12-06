@@ -130,7 +130,7 @@ export function resolveStrikeCollision(
   const tipX = attacker.attack.tipWorld.x;
   const tipY = attacker.attack.tipWorld.y;
 
-  const defRadius = computeEffectiveBodyRadius(defender) * 0.96;
+  const defRadius = Math.max(11.8, computeEffectiveBodyRadius(defender) * 1.32);
   const bodyClosest = closestPointOnSegment(startX, startY, tipX, tipY, defender.x, defender.y);
   const bodyHit = bodyClosest.dist <= defRadius + strikeRadius;
 
@@ -161,10 +161,23 @@ export function resolveStrikeCollision(
       tipY,
       limb.midWorld.x,
       limb.midWorld.y,
+      limb.whipWorld.x,
+      limb.whipWorld.y
+    );
+    const seg3 = segmentToSegmentDistance(
+      startX,
+      startY,
+      tipX,
+      tipY,
+      limb.whipWorld.x,
+      limb.whipWorld.y,
       limb.tipWorld.x,
       limb.tipWorld.y
     );
-    const hitSeg = seg1.dist <= seg2.dist ? seg1 : seg2;
+    let hitSeg = seg1.dist <= seg2.dist ? seg1 : seg2;
+    if (seg3.dist < hitSeg.dist) {
+      hitSeg = seg3;
+    }
     if (hitSeg.dist <= limbHitRadius && hitSeg.tA < bestLimbTA) {
       bestLimbTA = hitSeg.tA;
       bestLimbId = limb.id;

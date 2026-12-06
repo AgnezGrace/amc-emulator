@@ -18,6 +18,7 @@ import type {
   NeurophageStats,
   NeurophageWorld,
   OrganismState,
+  SlimeResidue,
   TargetingIntentEvent,
 } from './types';
 
@@ -34,6 +35,24 @@ function createDropletPool(): DissolveDroplet[] {
       age: 0,
       maxAge: 0.4,
       tone: 'player',
+    });
+  }
+  return pool;
+}
+
+function createSlimePool(): SlimeResidue[] {
+  const pool: SlimeResidue[] = [];
+  for (let i = 0; i < NEUROPHAGE_CONFIG.slimePoolSize; i += 1) {
+    pool.push({
+      active: false,
+      x: 0,
+      y: 0,
+      radius: 2.5,
+      angle: 0,
+      stretch: 1,
+      age: 0,
+      maxAge: 1.2,
+      side: 'player',
     });
   }
   return pool;
@@ -73,6 +92,8 @@ export function createNeurophageWorld(
     intentEvents: [],
     ripples: [],
     droplets: createDropletPool(),
+    slimeTrail: createSlimePool(),
+    slimeCursor: 0,
     soundQueue: [],
     stats,
     outcomeRecorded: false,
@@ -121,6 +142,17 @@ function stepEffects(world: NeurophageWorld, dt: number): void {
     d.vy *= drag;
     d.x += d.vx * dt;
     d.y += d.vy * dt;
+  }
+
+  for (let i = 0; i < world.slimeTrail.length; i += 1) {
+    const s = world.slimeTrail[i];
+    if (!s.active) {
+      continue;
+    }
+    s.age += dt;
+    if (s.age >= s.maxAge) {
+      s.active = false;
+    }
   }
 
   world.cameraShake = Math.max(0, world.cameraShake - dt * 18);

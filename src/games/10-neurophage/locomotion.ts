@@ -243,6 +243,33 @@ function beginLimbStep(
   );
 }
 
+function spawnSlimeResidue(
+  world: NeurophageWorld,
+  x: number,
+  y: number,
+  radius: number,
+  angle: number,
+  stretch: number,
+  side: OrganismState['side']
+): void {
+  const pool = world.slimeTrail;
+  const len = pool.length;
+  if (len === 0) {
+    return;
+  }
+  const slot = pool[world.slimeCursor % len];
+  world.slimeCursor = (world.slimeCursor + 1) % len;
+  slot.active = true;
+  slot.x = x;
+  slot.y = y;
+  slot.radius = radius;
+  slot.angle = angle;
+  slot.stretch = stretch;
+  slot.age = 0;
+  slot.maxAge = 1.05 + nextRandom(world) * 0.55;
+  slot.side = side;
+}
+
 function updateLimbRecovery(org: OrganismState, limb: Appendage, dt: number): void {
   const recoveryScale = getVenomRecoveryScale(org);
   if (limb.detachFade > 0) {
@@ -270,6 +297,10 @@ function updateLimbRecovery(org: OrganismState, limb: Appendage, dt: number): vo
       limb.anchorWorld.y = limb.socketWorld.y;
       limb.midWorld.x = limb.socketWorld.x;
       limb.midWorld.y = limb.socketWorld.y;
+      limb.whipWorld.x = limb.socketWorld.x;
+      limb.whipWorld.y = limb.socketWorld.y;
+      limb.whipVel.x = 0;
+      limb.whipVel.y = 0;
     }
   } else if (limb.integrity < 1) {
     limb.integrity = Math.min(
@@ -315,7 +346,7 @@ export function stepOrganismLocomotion(
   let forceY = 0;
   let limbTorque = 0;
   let totalTraction = 0;
-  const midSmooth = 1 - Math.exp(-26 * dt);
+  const midSmooth = 1 - Math.exp(-22 * dt);
 
   for (let i = 0; i < limbLen; i += 1) {
     const limb = limbs[i];
@@ -340,6 +371,10 @@ export function stepOrganismLocomotion(
       limb.tipWorld.y = socket.y;
       limb.midWorld.x = socket.x;
       limb.midWorld.y = socket.y;
+      limb.whipWorld.x = socket.x;
+      limb.whipWorld.y = socket.y;
+      limb.whipVel.x = 0;
+      limb.whipVel.y = 0;
       continue;
     }
 
@@ -376,13 +411,13 @@ export function stepOrganismLocomotion(
       );
 
       const overStretched = dist > limb.maxReach * NEUROPHAGE_CONFIG.limbMaxAnchorStretchRatio;
-      const tooCramped = dist < org.bodyRadius * 0.46 && drive.driveStrength > 0.12;
+      const tooCramped = dist < org.bodyRadius * 0.56 && drive.driveStrength > 0.12;
       const strideThreshold =
         limb.maxReach *
-        (drive.driveStrength > 0.1 ? NEUROPHAGE_CONFIG.limbStepTriggerRatio : 0.62);
+        (drive.driveStrength > 0.1 ? NEUROPHAGE_CONFIG.limbStepTriggerRatio : 0.58);
       const strideExceeded = footError > strideThreshold;
       const trailingBehind =
-        drive.driveStrength > 0.12 && alignment < -0.26 && dist > limb.maxReach * 0.42;
+        drive.driveStrength > 0.12 && alignment < -0.24 && dist > limb.maxReach * 0.4;
 
       const otherGroupSwinging = limb.gaitGroup === 0 ? swingingGroup1 : swingingGroup0;
       const gaitAllowed = otherGroupSwinging === 0 || balance.functionalCount <= 3;
@@ -414,10 +449,10 @@ export function stepOrganismLocomotion(
             grip *
             contractionScale *
             drive.driveStrength *
-            (0.32 + 0.68 * pullAlign);
+            (0.35 + 0.65 * pullAlign);
 
-          const blendPullX = dirToAnchorX * 0.52 + drive.dirX * 0.48;
-          const blendPullY = dirToAnchorY * 0.52 + drive.dirY * 0.48;
+          const blendPullX = dirToAnchorX * 0.48 + drive.dirX * 0.52;
+          const blendPullY = dirToAnchorY * 0.48 + drive.dirY * 0.52;
           const blendLen = Math.hypot(blendPullX, blendPullY);
           if (blendLen > 1e-4) {
             limbFx = (blendPullX / blendLen) * pullMag;
@@ -426,9 +461,9 @@ export function stepOrganismLocomotion(
           limb.tension = clamp(0.28 + pullAlign * 0.64 * drive.driveStrength, 0.16, 1);
         } else {
           if (currentSpeed > 4) {
-            const brakeScale = 2.6 * limb.integrity * grip * contractionScale;
-            limbFx = -org.vx * brakeScale * 0.34;
-            limbFy = -org.vy * brakeScale * 0.34;
+            const brakeScale = 2.8 * limb.integrity * grip * contractionScale;
+            limbFx = -org.vx * brakeScale * 0.35;
+            limbFy = -org.vy * brakeScale * 0.35;
             limb.tension = clamp(currentSpeed / 160, 0.12, 0.68);
           } else {
             const restDist = limb.maxReach * 0.68;
@@ -444,25 +479,25 @@ export function stepOrganismLocomotion(
 
         const offsetX = socket.x - org.x;
         const offsetY = socket.y - org.y;
-        limbTorque += cross2D(offsetX, offsetY, limbFx, limbFy) * 0.44;
+        limbTorque += cross2D(offsetX, offsetY, limbFx, limbFy) * 0.42;
       }
     } else if (limb.state === 'releasing') {
-      // Legacy compatibility transition straight into crisp parabolic swing
       beginLimbStep(world, org, limb, socket, drive, currentSpeed, contractionScale);
     } else if (limb.state === 'extending') {
-      limb.stepProgress = clamp(limb.stepProgress + dt / Math.max(0.05, limb.stepDuration), 0, 1);
+      limb.stepProgress = clamp(limb.stepProgress + dt / Math.max(0.045, limb.stepDuration), 0, 1);
       const u = limb.stepProgress;
+      // Snappy whip-ease: quick launch, supple snap into plant
       const ease = u * u * (3 - 2 * u);
       const lift = Math.sin(u * Math.PI);
       limb.liftHeight = lift;
 
-      // Subtle outward arachnid sweep during mid-swing
+      // Expressive outward whip-sweep during mid-swing
       const startToEndX = limb.targetAnchorWorld.x - limb.stepStartWorld.x;
       const startToEndY = limb.targetAnchorWorld.y - limb.stepStartWorld.y;
       const stepDist = Math.hypot(startToEndX, startToEndY);
       const sweepPerpX = stepDist > 1e-4 ? (-startToEndY / stepDist) * limb.bendBias : 0;
       const sweepPerpY = stepDist > 1e-4 ? (startToEndX / stepDist) * limb.bendBias : 0;
-      const sweepMag = Math.min(10, stepDist * 0.16) * lift;
+      const sweepMag = Math.min(14, stepDist * 0.24) * lift;
 
       limb.tipWorld.x = lerp(limb.stepStartWorld.x, limb.targetAnchorWorld.x, ease) + sweepPerpX * sweepMag;
       limb.tipWorld.y = lerp(limb.stepStartWorld.y, limb.targetAnchorWorld.y, ease) + sweepPerpY * sweepMag;
@@ -476,7 +511,7 @@ export function stepOrganismLocomotion(
         limb.tipWorld.y = socket.y + curDy * s;
       }
       limb.extension = clamp(curDist / Math.max(1, limb.maxReach), 0, 1);
-      limb.tension = 0.08 + lift * 0.14;
+      limb.tension = 0.06 + lift * 0.14;
 
       if (limb.stepProgress >= 1) {
         clampToArenaInto(world, limb.tipWorld.x, limb.tipWorld.y, 4, limb.anchorWorld);
@@ -486,28 +521,90 @@ export function stepOrganismLocomotion(
         limb.phaseTimer = 0;
         limb.liftHeight = 0;
         anchoredCount += 1;
+
+        // Leave tiny glistening mucoid foot-smear when skittering fast
+        if (currentSpeed > 32 && nextRandom(world) < 0.58) {
+          spawnSlimeResidue(
+            world,
+            limb.anchorWorld.x,
+            limb.anchorWorld.y,
+            1.7 + nextRandom(world) * 1.4,
+            Math.atan2(org.vy, org.vx),
+            1.2 + clamp(currentSpeed / 240, 0, 0.9),
+            org.side
+          );
+        }
       }
     } else {
       beginLimbStep(world, org, limb, socket, drive, currentSpeed, contractionScale);
     }
 
-    // Analytical 2-bone spider-leg knee joint (midWorld) — never flips, arches organically
+    // Supple 2-joint S-curve tentacle kinematics:
+    // 1) Proximal muscular arch (midWorld at 34% along chord)
+    // 2) Distal spring-damped whip joint (whipWorld at 70% along chord with phase-delayed wave & elastic inertia!)
     const chordX = limb.tipWorld.x - socket.x;
     const chordY = limb.tipWorld.y - socket.y;
     const chordLen = Math.hypot(chordX, chordY);
-    const perpX = chordLen > 1e-4 ? -chordY / chordLen : 0;
-    const perpY = chordLen > 1e-4 ? chordX / chordLen : 0;
-    const segLen = limb.maxReach * 0.56;
-    const halfChord = Math.min(chordLen * 0.5, segLen * 0.98);
-    const ikArch = Math.sqrt(Math.max(0, segLen * segLen - halfChord * halfChord)) * 0.48;
-    const idleWave = Math.sin(world.time * 4.8 + limb.id * 1.15) * (1.8 - limb.tension * 1.1);
-    const archOffset = (ikArch + limb.liftHeight * 7.5 + idleWave) * limb.bendBias;
+    const invChord = chordLen > 1e-4 ? 1 / chordLen : 0;
+    const perpX = -chordY * invChord;
+    const perpY = chordX * invChord;
 
-    // Slight proximal bias (0.44 from socket -> knee) gives authentic long-shin spider silhouette
-    const targetMidX = socket.x + chordX * 0.44 + perpX * archOffset;
-    const targetMidY = socket.y + chordY * 0.44 + perpY * archOffset;
+    const segLen = limb.maxReach * 0.62;
+    const halfChord = Math.min(chordLen * 0.5, segLen * 0.98);
+    const ikArch = Math.sqrt(Math.max(0, segLen * segLen - halfChord * halfChord)) * 0.68;
+    const waveFreq = 8.4 + clamp(currentSpeed / 120, 0, 3.2);
+    const wavePhase = world.time * waveFreq + limb.phaseOffset;
+    const slackFactor = 1.0 - limb.tension * 0.36;
+
+    // Velocity-coupled soft gelatinous inertia sway perpendicular to tentacle
+    const velPerpSway = clamp((-org.vx * perpX - org.vy * perpY) * 0.032, -9, 9);
+
+    const midWave = Math.sin(wavePhase) * (6.2 * slackFactor + limb.liftHeight * 4.8);
+    const midArchOffset = (ikArch + limb.liftHeight * 14.5) * limb.bendBias + midWave + velPerpSway * 0.45;
+    const targetMidX = socket.x + chordX * 0.34 + perpX * midArchOffset;
+    const targetMidY = socket.y + chordY * 0.34 + perpY * midArchOffset;
     limb.midWorld.x = lerp(limb.midWorld.x, targetMidX, midSmooth);
     limb.midWorld.y = lerp(limb.midWorld.y, targetMidY, midSmooth);
+
+    // Opposite counter-curl + phase-delayed peristaltic wave creates dramatic sinuous S-whip
+    const whipWave = Math.sin(wavePhase - 1.75) * (9.4 * slackFactor + limb.liftHeight * 8.2);
+    const whipCounterCurl = -(ikArch * 0.62 + limb.liftHeight * 11.5) * limb.bendBias;
+    const targetWhipX = socket.x + chordX * 0.7 + perpX * (whipCounterCurl + whipWave + velPerpSway);
+    const targetWhipY = socket.y + chordY * 0.7 + perpY * (whipCounterCurl + whipWave + velPerpSway);
+
+    // Elastic spring-damper on whipWorld: supple flex, whip lag during dashes & sharp turns
+    const springK = 165;
+    const springC = 13.5;
+    const whipAx = (targetWhipX - limb.whipWorld.x) * springK - limb.whipVel.x * springC;
+    const whipAy = (targetWhipY - limb.whipWorld.y) * springK - limb.whipVel.y * springC;
+    limb.whipVel.x = clamp(limb.whipVel.x + whipAx * dt, -1050, 1050);
+    limb.whipVel.y = clamp(limb.whipVel.y + whipAy * dt, -1050, 1050);
+    limb.whipWorld.x += limb.whipVel.x * dt;
+    limb.whipWorld.y += limb.whipVel.y * dt;
+
+    // Keep whip joint safely bounded near the tentacle span
+    const wdx = limb.whipWorld.x - targetWhipX;
+    const wdy = limb.whipWorld.y - targetWhipY;
+    const wErr = Math.hypot(wdx, wdy);
+    const maxWhipDeviation = limb.maxReach * 0.48;
+    if (wErr > maxWhipDeviation && wErr > 1e-4) {
+      const clampS = maxWhipDeviation / wErr;
+      limb.whipWorld.x = targetWhipX + wdx * clampS;
+      limb.whipWorld.y = targetWhipY + wdy * clampS;
+    }
+  }
+
+  // Occasional slimy core trail smear when darting fast
+  if (org.alive && currentSpeed > 115 && nextRandom(world) < dt * 7.5) {
+    spawnSlimeResidue(
+      world,
+      org.x + (nextRandom(world) - 0.5) * 6,
+      org.y + (nextRandom(world) - 0.5) * 6,
+      2.6 + nextRandom(world) * 1.8,
+      Math.atan2(org.vy, org.vx),
+      1.65 + clamp(currentSpeed / 220, 0, 1.1),
+      org.side
+    );
   }
 
   const functionalLimbs = countFunctionalLimbs(org);
@@ -526,10 +623,10 @@ export function stepOrganismLocomotion(
     if (Math.abs(balance.balanceSkew) > 0.06 && functionalLimbs > 0) {
       const driftPerpX = -drive.dirY;
       const driftPerpY = drive.dirX;
-      const driftMag = balance.balanceSkew * drive.driveStrength * 98 * contractionScale;
+      const driftMag = balance.balanceSkew * drive.driveStrength * 118 * contractionScale;
       forceX += driftPerpX * driftMag;
       forceY += driftPerpY * driftMag;
-      limbTorque += balance.balanceSkew * drive.driveStrength * 540 * contractionScale;
+      limbTorque += balance.balanceSkew * drive.driveStrength * 580 * contractionScale;
     }
   }
 
@@ -555,7 +652,7 @@ export function stepOrganismLocomotion(
   const nextSpeed = Math.hypot(org.vx, org.vy);
   const cap =
     org.attack.phase === 'active' && org.attack.expression === 'lunge'
-      ? Math.max(integritySpeedCap, 280)
+      ? Math.max(integritySpeedCap, 355)
       : integritySpeedCap;
   if (nextSpeed > cap && nextSpeed > 1e-4) {
     const s = cap / nextSpeed;
@@ -573,7 +670,7 @@ export function stepOrganismLocomotion(
     const turnAuthority =
       (0.24 + 0.76 * clamp(balance.totalIntegrity / NEUROPHAGE_CONFIG.limbCount, 0, 1)) *
       contractionScale;
-    steeringTorque = err * 1680 * turnAuthority;
+    steeringTorque = err * 2250 * turnAuthority;
   }
 
   const angularDrag = -org.angularVelocity * NEUROPHAGE_CONFIG.angularDamping * org.momentOfInertia;

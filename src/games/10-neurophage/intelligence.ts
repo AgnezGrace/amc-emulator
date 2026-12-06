@@ -1,5 +1,6 @@
 import { NEUROPHAGE_CONFIG } from './config';
 import {
+  angleDiff,
   clamp,
   clampToArena,
   distanceToNearestWall,
@@ -20,8 +21,8 @@ import type {
 
 export function createInitialBotBrain(spawnX: number, spawnY: number): BotBrainState {
   return {
-    currentTactic: 'circle',
-    decisionTimer: 0.12,
+    currentTactic: 'close_in',
+    decisionTimer: 0.08,
     commitmentTimer: 0,
     reactionDelayRemaining: 0,
     pendingThreat: null,
@@ -62,10 +63,16 @@ export function notifyBotTargetingIntent(
     NEUROPHAGE_CONFIG.botMinReactionDelay +
     nextRandom(world) *
       (NEUROPHAGE_CONFIG.botMaxReactionDelay - NEUROPHAGE_CONFIG.botMinReactionDelay);
-  const poisonPenalty = world.enemy.venom.poisonActive ? 0.055 * world.enemy.venom.poisonIntensity : 0;
-  const recoveryPenalty = world.enemy.attack.phase === 'recovering' ? 0.06 : 0;
-  const distanceLeadBonus = clamp((event.distance - 70) / 300, 0, 0.04);
-  bot.reactionDelayRemaining = clamp(baseDelay + poisonPenalty + recoveryPenalty - distanceLeadBonus, 0.08, 0.34);
+  const poisonPenalty = world.enemy.venom.poisonActive
+    ? 0.05 * world.enemy.venom.poisonIntensity
+    : 0;
+  const recoveryPenalty = world.enemy.attack.phase === 'recovering' ? 0.05 : 0;
+  const distanceLeadBonus = clamp((event.distance - 70) / 300, 0, 0.035);
+  bot.reactionDelayRemaining = clamp(
+    baseDelay + poisonPenalty + recoveryPenalty - distanceLeadBonus,
+    0.065,
+    0.26
+  );
 }
 
 function evaluateTacticalFactors(
@@ -88,26 +95,32 @@ function evaluateTacticalFactors(
 
   const venomAdvantage =
     (botOrg.venom.ready ? 0.55 : 0) -
-    (playerOrg.venom.ready ? 0.45 : 0) +
+    (playerOrg.venom.ready ? 0.42 : 0) +
     (playerOrg.venom.poisonActive ? 0.35 : 0) -
-    (botOrg.venom.poisonActive ? 0.4 : 0);
+    (botOrg.venom.poisonActive ? 0.35 : 0);
 
   const playerRecovering = playerOrg.attack.phase === 'recovering' ? 1 : 0;
   const playerCommitted =
     playerOrg.attack.phase === 'committed' || playerOrg.attack.phase === 'active' ? 1 : 0;
   const playerPreparing = playerOrg.attack.phase === 'preparing' ? 1 : 0;
+  const playerSpeed = Math.hypot(playerOrg.vx, playerOrg.vy);
+  const playerSlowOrIdle = playerSpeed < 55 ? 1 : 0;
 
   const idealDist = NEUROPHAGE_CONFIG.botIdealCombatDistance;
   const distanceAdvantage = clamp(1 - Math.abs(dist - idealDist) / 145, 0, 1);
 
   const wallClearance = distanceToNearestWall(world, botOrg.x, botOrg.y);
-  const boundaryRisk = clamp(1 - wallClearance / 86, 0, 1);
+  const boundaryRisk = clamp(1 - wallClearance / 78, 0, 1);
 
   const incomingSpeed = Math.max(0, dot2D(playerOrg.vx, playerOrg.vy, -dirX, -dirY));
+  const playerAimErr = Math.abs(angleDiff(playerOrg.angle, Math.atan2(-dy, -dx)));
+  const playerTelegraphThreat =
+    (playerPreparing || playerCommitted) && dist < 170 && playerAimErr < 0.72 ? 0.52 : 0;
+
   const predictedInterception = clamp(
-    (incomingSpeed / 170) * 0.55 +
-      (activeThreat ? clamp(1 - activeThreat.estimatedImpactTime / 0.85, 0, 1) * 0.65 : 0) +
-      (playerPreparing || playerCommitted ? 0.4 : 0),
+    (incomingSpeed / 220) * 0.45 +
+      (activeThreat ? clamp(1 - activeThreat.estimatedImpactTime / 0.8, 0, 1) * 0.65 : 0) +
+      playerTelegraphThreat,
     0,
     1
   );
@@ -115,42 +128,54 @@ function evaluateTacticalFactors(
   const escapeProbability = clamp(
     botLimbRatio * 0.62 +
       (1 - boundaryRisk) * 0.28 +
-      (activeThreat ? clamp(activeThreat.estimatedImpactTime / 0.9, 0, 1) * 0.35 : 0.25) -
-      (botOrg.venom.poisonActive ? 0.2 : 0),
+      (activeThreat ? clamp(activeThreat.estimatedImpactTime / 0.85, 0, 1) * 0.35 : 0.25) -
+      (botOrg.venom.poisonActive ? 0.18 : 0),
     0.05,
     1
   );
 
-  const inStrikeBand = dist <= NEUROPHAGE_CONFIG.attackProfiles.tendril.maxTriggerDistance * 0.96;
-  const botCanAttack = botOrg.attack.phase === 'idle' || botOrg.attack.phase === 'orienting';
+  const maxStrikeDist = NEUROPHAGE_CONFIG.attackProfiles.tendril.maxTriggerDistance;
+  const inStrikeBand = dist <= maxStrikeDist * 1.04;
+  const inSweetSpot = dist <= NEUROPHAGE_CONFIG.attackProfiles.pierce.maxTriggerDistance * 1.04;
+  // Include 'preparing' so bot never zeroes out attackOpportunity mid-windup
+  const botCanAttack =
+    botOrg.attack.phase === 'idle' ||
+    botOrg.attack.phase === 'orienting' ||
+    botOrg.attack.phase === 'preparing';
+
   const attackOpportunity = botCanAttack
     ? clamp(
-        (inStrikeBand ? 0.56 : clamp(1 - (dist - 140) / 140, 0, 0.36)) +
-          playerRecovering * 0.42 +
-          (1 - playerLimbRatio) * 0.28 +
-          (botOrg.venom.ready ? 0.22 : 0) +
-          (playerOrg.vitality < 40 ? 0.2 : 0) -
-          (botOrg.venom.poisonActive ? 0.16 : 0),
+        (inSweetSpot
+          ? 0.74
+          : inStrikeBand
+            ? 0.62
+            : clamp(1 - (dist - maxStrikeDist) / 110, 0, 0.38)) +
+          playerRecovering * 0.48 +
+          (1 - playerLimbRatio) * 0.3 +
+          (botOrg.venom.ready ? 0.24 : 0) +
+          (playerOrg.vitality < 48 ? 0.22 : 0) +
+          (playerSlowOrIdle && inStrikeBand ? 0.14 : 0) -
+          (botOrg.venom.poisonActive ? 0.12 : 0),
         0,
         1
       )
     : 0;
 
   const counterattackRisk = clamp(
-    (playerOrg.venom.ready ? 0.34 : 0.14) +
-      (dist < 95 ? 0.32 : 0.08) +
-      (playerLimbRatio > botLimbRatio ? 0.22 : 0) -
-      playerRecovering * 0.45,
+    (playerOrg.venom.ready ? 0.28 : 0.1) +
+      (dist < 90 ? 0.26 : 0.06) +
+      (playerLimbRatio > botLimbRatio ? 0.18 : 0) -
+      playerRecovering * 0.5,
     0,
     1
   );
 
   const botSeveredCount = NEUROPHAGE_CONFIG.limbCount - countFunctionalLimbs(botOrg);
   const recoveryOpportunity = clamp(
-    (botSeveredCount / NEUROPHAGE_CONFIG.limbCount) * 0.72 +
-      (botOrg.venom.poisonActive ? 0.38 : 0) +
-      (!botOrg.venom.ready && botOrg.venom.cooldownRemaining < 2.2 ? 0.25 : 0) -
-      (playerOrg.vitality < 28 ? 0.4 : 0),
+    (botSeveredCount / NEUROPHAGE_CONFIG.limbCount) * 0.68 +
+      (botOrg.venom.poisonActive ? 0.34 : 0) +
+      (!botOrg.venom.ready && botOrg.venom.cooldownRemaining < 1.8 ? 0.18 : 0) -
+      (playerOrg.vitality < 35 ? 0.45 : 0),
     0,
     1
   );
@@ -171,6 +196,7 @@ function evaluateTacticalFactors(
 function chooseBestLateralDirection(
   world: NeurophageWorld,
   botOrg: OrganismState,
+  playerOrg: OrganismState,
   incomingAngle: number
 ): Vec2 {
   const perpAX = -Math.sin(incomingAngle);
@@ -178,15 +204,40 @@ function chooseBestLateralDirection(
   const perpBX = -perpAX;
   const perpBY = -perpAY;
 
-  const step = 92;
-  const candA = clampToArena(world, botOrg.x + perpAX * step, botOrg.y + perpAY * step, botOrg.bodyRadius);
-  const candB = clampToArena(world, botOrg.x + perpBX * step, botOrg.y + perpBY * step, botOrg.bodyRadius);
+  // Blend lateral dodge slightly forward-flanking when healthy so bot stays in immediate riposte range
+  const toPlayerX = playerOrg.x - botOrg.x;
+  const toPlayerY = playerOrg.y - botOrg.y;
+  const toPlayerDist = Math.hypot(toPlayerX, toPlayerY);
+  const flankForward = botOrg.vitality > 42 && toPlayerDist > 76 ? 0.28 : -0.1;
+  const fwdX = toPlayerDist > 1e-4 ? (toPlayerX / toPlayerDist) * flankForward : 0;
+  const fwdY = toPlayerDist > 1e-4 ? (toPlayerY / toPlayerDist) * flankForward : 0;
+
+  const step = 96;
+  const dirAX = perpAX + fwdX;
+  const dirAY = perpAY + fwdY;
+  const lenA = Math.hypot(dirAX, dirAY) || 1;
+  const dirBX = perpBX + fwdX;
+  const dirBY = perpBY + fwdY;
+  const lenB = Math.hypot(dirBX, dirBY) || 1;
+
+  const candA = clampToArena(
+    world,
+    botOrg.x + (dirAX / lenA) * step,
+    botOrg.y + (dirAY / lenA) * step,
+    botOrg.bodyRadius * 1.3
+  );
+  const candB = clampToArena(
+    world,
+    botOrg.x + (dirBX / lenB) * step,
+    botOrg.y + (dirBY / lenB) * step,
+    botOrg.bodyRadius * 1.3
+  );
 
   const wallA = distanceToNearestWall(world, candA.x, candA.y);
   const wallB = distanceToNearestWall(world, candB.x, candB.y);
 
-  const velAlignA = dot2D(botOrg.vx, botOrg.vy, perpAX, perpAY) * 0.28;
-  const velAlignB = dot2D(botOrg.vx, botOrg.vy, perpBX, perpBY) * 0.28;
+  const velAlignA = dot2D(botOrg.vx, botOrg.vy, dirAX / lenA, dirAY / lenA) * 0.25;
+  const velAlignB = dot2D(botOrg.vx, botOrg.vy, dirBX / lenB, dirBY / lenB) * 0.25;
 
   const balance = computeLimbBalance(botOrg);
   const skewBias = balance.balanceSkew * 14;
@@ -194,20 +245,17 @@ function chooseBestLateralDirection(
   const scoreA = wallA + velAlignA + skewBias;
   const scoreB = wallB + velAlignB - skewBias;
 
-  if (scoreA >= scoreB) {
-    return candA;
-  }
-  return candB;
+  return scoreA >= scoreB ? candA : candB;
 }
 
-function repetitionPenalty(recent: readonly BotTactic[], candidate: BotTactic): number {
+function repetitionPenalty(recent: readonly BotTactic[], candidate: BotTactic, scale = 0.08): number {
   let count = 0;
   for (let i = 0; i < recent.length; i += 1) {
     if (recent[i] === candidate) {
       count += 1;
     }
   }
-  return count * 0.085;
+  return count * scale;
 }
 
 function chooseBotTactic(
@@ -221,96 +269,108 @@ function chooseBotTactic(
   const dy = playerOrg.y - botOrg.y;
   const dist = Math.hypot(dx, dy);
   const bot = world.bot;
-  const underThreat = threat !== null || factors.predictedInterception > 0.56;
   const playerRecovering = playerOrg.attack.phase === 'recovering';
-  const openingProbePhase = world.time < 2.6 && !underThreat;
+  const playerAttackingNow =
+    playerOrg.attack.phase === 'preparing' ||
+    playerOrg.attack.phase === 'committed' ||
+    playerOrg.attack.phase === 'active';
+  const underThreat = threat !== null || factors.predictedInterception > 0.52;
+  const openingProbePhase = world.time < 0.45 && !underThreat;
+  const alreadyOrientingStrike =
+    botOrg.attack.phase === 'orienting' && dist <= NEUROPHAGE_CONFIG.attackProfiles.tendril.maxTriggerDistance + 36;
+  const inStrikeBand = dist <= NEUROPHAGE_CONFIG.attackProfiles.tendril.maxTriggerDistance * 1.04;
 
   const noise = () => (nextRandom(world) - 0.5) * NEUROPHAGE_CONFIG.botImperfectionAmplitude;
 
   const scores: Record<BotTactic, number> = {
     evade_lateral:
-      (underThreat ? 0.58 + factors.escapeProbability * 0.45 : 0.14) +
-      (threat && threat.estimatedImpactTime < 0.72 ? 0.28 : 0) +
-      (threat && threat.attackerVenomReady ? 0.18 : 0) -
-      factors.boundaryRisk * 0.12 -
-      repetitionPenalty(bot.recentTactics, 'evade_lateral') +
+      (underThreat ? 0.62 + factors.escapeProbability * 0.42 : 0.08) +
+      (threat && threat.estimatedImpactTime < 0.65 ? 0.3 : 0) +
+      (playerAttackingNow && dist < 155 ? 0.28 : 0) +
+      (threat && threat.attackerVenomReady ? 0.16 : 0) -
+      factors.boundaryRisk * 0.14 -
+      repetitionPenalty(bot.recentTactics, 'evade_lateral', 0.07) +
       noise(),
 
     retreat:
-      factors.recoveryOpportunity * 0.62 +
-      (underThreat && dist > 92 ? 0.44 : 0.08) +
-      (botOrg.venom.poisonActive ? 0.26 : 0) -
-      factors.boundaryRisk * 0.42 -
-      repetitionPenalty(bot.recentTactics, 'retreat') +
+      factors.recoveryOpportunity * 0.58 +
+      (underThreat && dist > 105 ? 0.32 : 0.04) +
+      (botOrg.venom.poisonActive && !inStrikeBand ? 0.22 : 0) -
+      factors.boundaryRisk * 0.45 -
+      repetitionPenalty(bot.recentTactics, 'retreat', 0.09) +
       noise(),
 
     circle:
-      0.38 +
-      (openingProbePhase ? 0.24 : 0) +
-      factors.distanceAdvantage * 0.3 +
-      (1 - factors.boundaryRisk) * 0.14 +
-      (underThreat ? 0.1 : 0) -
-      repetitionPenalty(bot.recentTactics, 'circle') +
+      0.22 +
+      (openingProbePhase ? 0.2 : 0) +
+      factors.distanceAdvantage * 0.18 +
+      (botOrg.attack.phase === 'recovering' ? 0.38 : 0) +
+      (!botOrg.venom.ready && playerOrg.venom.ready ? 0.18 : 0) -
+      repetitionPenalty(bot.recentTactics, 'circle', 0.1) +
       noise(),
 
     close_in:
-      (dist > 130 ? 0.42 : 0.14) +
-      Math.max(0, factors.limbIntegrityAdvantage) * 0.34 +
-      Math.max(0, factors.venomAdvantage) * 0.24 +
+      (dist > 142 ? 0.68 : dist > 112 ? 0.42 : 0.16) +
+      Math.max(0, factors.limbIntegrityAdvantage) * 0.28 +
+      Math.max(0, factors.venomAdvantage) * 0.22 +
       (playerOrg.venom.poisonActive ? 0.22 : 0) +
-      (playerRecovering ? 0.25 : 0) -
-      (openingProbePhase ? 0.26 : 0) -
-      factors.counterattackRisk * 0.28 -
-      repetitionPenalty(bot.recentTactics, 'close_in') +
+      (playerRecovering && !inStrikeBand ? 0.36 : 0) -
+      (openingProbePhase ? 0.15 : 0) -
+      factors.counterattackRisk * 0.16 -
+      repetitionPenalty(bot.recentTactics, 'close_in', 0.06) +
       noise(),
 
     counterattack:
-      (openingProbePhase ? 0.05 : factors.attackOpportunity * 0.84) +
-      (playerRecovering ? 0.36 : 0) +
-      (underThreat && dist < 86 && botOrg.venom.ready ? 0.26 : 0) +
-      Math.max(0, factors.limbIntegrityAdvantage) * 0.2 -
-      factors.counterattackRisk * 0.28 -
-      repetitionPenalty(bot.recentTactics, 'counterattack') +
+      (openingProbePhase ? 0.12 : factors.attackOpportunity * 1.18) +
+      (playerRecovering ? 0.52 : 0) +
+      (alreadyOrientingStrike ? 0.36 : 0) +
+      (underThreat && dist < 88 && botOrg.venom.ready ? 0.34 : 0) +
+      Math.max(0, factors.limbIntegrityAdvantage) * 0.2 +
+      (playerOrg.venom.poisonActive && inStrikeBand ? 0.22 : 0) -
+      factors.counterattackRisk * 0.18 -
+      (botOrg.attack.phase === 'recovering' ? 0.9 : 0) -
+      repetitionPenalty(bot.recentTactics, 'counterattack', 0.035) +
       noise(),
 
     bait:
-      (dist >= 115 && dist <= 195 && !underThreat ? 0.5 + (openingProbePhase ? 0.18 : 0) : 0.12) +
-      (playerOrg.venom.ready && !botOrg.venom.ready ? 0.26 : 0) +
-      (1 - factors.boundaryRisk) * 0.16 -
-      repetitionPenalty(bot.recentTactics, 'bait') +
+      (dist >= 122 && dist <= 190 && !underThreat && !botOrg.venom.ready ? 0.32 : 0.08) +
+      (playerOrg.venom.ready && !botOrg.venom.ready ? 0.24 : 0) +
+      (1 - factors.boundaryRisk) * 0.12 -
+      repetitionPenalty(bot.recentTactics, 'bait', 0.1) +
       noise(),
 
     feint_shift:
-      (underThreat ? 0.34 : 0.24) +
-      factors.escapeProbability * 0.22 -
+      (underThreat ? 0.28 : 0.16) +
+      (botOrg.attack.phase === 'recovering' ? 0.26 : 0) +
+      factors.escapeProbability * 0.16 -
       factors.boundaryRisk * 0.18 -
-      repetitionPenalty(bot.recentTactics, 'feint_shift') +
+      repetitionPenalty(bot.recentTactics, 'feint_shift', 0.09) +
       noise(),
 
     trade_position:
-      (factors.boundaryRisk > 0.52 && botOrg.vitality > 42 ? 0.56 : 0.06) +
-      (underThreat && factors.escapeProbability < 0.35 && botOrg.vitality > 36 ? 0.38 : 0) -
-      repetitionPenalty(bot.recentTactics, 'trade_position') +
+      (factors.boundaryRisk > 0.58 && botOrg.vitality > 38 ? 0.62 : 0.04) +
+      (underThreat && factors.escapeProbability < 0.35 && botOrg.vitality > 34 ? 0.34 : 0) -
+      repetitionPenalty(bot.recentTactics, 'trade_position', 0.1) +
       noise(),
 
     hold:
-      (dist > 155 && factors.recoveryOpportunity > 0.4 ? 0.36 : 0.1) +
-      (countFunctionalLimbs(botOrg) <= 2 && !underThreat ? 0.28 : 0) -
-      (underThreat ? 0.4 : 0) -
-      repetitionPenalty(bot.recentTactics, 'hold') +
+      (dist > 170 && factors.recoveryOpportunity > 0.55 ? 0.28 : 0.04) +
+      (countFunctionalLimbs(botOrg) <= 2 && !underThreat ? 0.24 : 0) -
+      (underThreat ? 0.45 : 0) -
+      repetitionPenalty(bot.recentTactics, 'hold', 0.1) +
       noise(),
   };
 
-  let bestTactic: BotTactic = 'circle';
+  let bestTactic: BotTactic = 'close_in';
   let bestScore = -Infinity;
   const tacticKeys: readonly BotTactic[] = [
+    'counterattack',
     'evade_lateral',
+    'close_in',
     'retreat',
     'circle',
-    'close_in',
-    'counterattack',
-    'bait',
     'feint_shift',
+    'bait',
     'trade_position',
     'hold',
   ];
@@ -352,7 +412,7 @@ function executeBotTactic(
 
   if (tactic === 'evade_lateral') {
     const incomingAngle = threat ? threat.incomingAngle : Math.atan2(-dy, -dx);
-    const target = chooseBestLateralDirection(world, botOrg, incomingAngle);
+    const target = chooseBestLateralDirection(world, botOrg, playerOrg, incomingAngle);
     bot.preferredWaypoint = target;
     bot.evasionAttempts += 1;
     setMoveIntent(botOrg, target);
@@ -362,8 +422,8 @@ function executeBotTactic(
   if (tactic === 'retreat') {
     const awayX = -toPlayerX;
     const awayY = -toPlayerY;
-    const centerPullX = (centerX - botOrg.x) * 0.005;
-    const centerPullY = (centerY - botOrg.y) * 0.005;
+    const centerPullX = (centerX - botOrg.x) * 0.006;
+    const centerPullY = (centerY - botOrg.y) * 0.006;
     const blendX = awayX + centerPullX;
     const blendY = awayY + centerPullY;
     const blendLen = Math.hypot(blendX, blendY);
@@ -371,9 +431,9 @@ function executeBotTactic(
     const dirY = blendLen > 1e-4 ? blendY / blendLen : awayY;
     const target = clampToArena(
       world,
-      botOrg.x + dirX * 112,
-      botOrg.y + dirY * 112,
-      botOrg.bodyRadius * 1.1
+      botOrg.x + dirX * 116,
+      botOrg.y + dirY * 116,
+      botOrg.bodyRadius * 1.4
     );
     bot.preferredWaypoint = target;
     if (threat) {
@@ -384,23 +444,23 @@ function executeBotTactic(
   }
 
   if (tactic === 'circle' || tactic === 'feint_shift') {
-    if (tactic === 'feint_shift' || world.time - bot.lastOrbitFlipTime > 2.4) {
+    if (tactic === 'feint_shift' || world.time - bot.lastOrbitFlipTime > 1.8) {
       bot.orbitSign = bot.orbitSign === 1 ? -1 : 1;
       bot.lastOrbitFlipTime = world.time;
     }
     const desiredRadius = clamp(
-      NEUROPHAGE_CONFIG.botIdealCombatDistance + (botOrg.venom.ready ? -14 : 20),
-      84,
-      148
+      NEUROPHAGE_CONFIG.botIdealCombatDistance + (botOrg.venom.ready ? -16 : 14),
+      78,
+      136
     );
-    const tangentAngle = toPlayerAngle + Math.PI + bot.orbitSign * 0.72;
-    const predictedPlayerX = playerOrg.x + playerOrg.vx * 0.22;
-    const predictedPlayerY = playerOrg.y + playerOrg.vy * 0.22;
+    const tangentAngle = toPlayerAngle + Math.PI + bot.orbitSign * 0.78;
+    const predictedPlayerX = playerOrg.x + playerOrg.vx * 0.2;
+    const predictedPlayerY = playerOrg.y + playerOrg.vy * 0.2;
     const target = clampToArena(
       world,
       predictedPlayerX + Math.cos(tangentAngle) * desiredRadius,
       predictedPlayerY + Math.sin(tangentAngle) * desiredRadius,
-      botOrg.bodyRadius * 1.15
+      botOrg.bodyRadius * 1.4
     );
     bot.preferredWaypoint = target;
     setMoveIntent(botOrg, target);
@@ -409,12 +469,12 @@ function executeBotTactic(
 
   if (tactic === 'bait') {
     const baitDist = NEUROPHAGE_CONFIG.botBaitDistance;
-    const awayAngle = toPlayerAngle + Math.PI + bot.orbitSign * 0.26;
+    const awayAngle = toPlayerAngle + Math.PI + bot.orbitSign * 0.28;
     const target = clampToArena(
       world,
       playerOrg.x + Math.cos(awayAngle) * baitDist,
       playerOrg.y + Math.sin(awayAngle) * baitDist,
-      botOrg.bodyRadius * 1.2
+      botOrg.bodyRadius * 1.4
     );
     bot.preferredWaypoint = target;
     setMoveIntent(botOrg, target);
@@ -422,16 +482,18 @@ function executeBotTactic(
   }
 
   if (tactic === 'close_in') {
+    // Predictive velocity interception aimed at player's weaker/damaged flank
     const playerBalance = computeLimbBalance(playerOrg);
-    const flankBias = playerBalance.balanceSkew >= 0 ? -0.42 : 0.42;
+    const flankBias = playerBalance.balanceSkew >= 0 ? -0.36 : 0.36;
     const approachAngle = toPlayerAngle + Math.PI + flankBias;
-    const predictedX = playerOrg.x + playerOrg.vx * 0.24;
-    const predictedY = playerOrg.y + playerOrg.vy * 0.24;
+    const leadTime = clamp(dist / 320, 0.08, 0.34);
+    const predictedX = playerOrg.x + playerOrg.vx * leadTime;
+    const predictedY = playerOrg.y + playerOrg.vy * leadTime;
     const target = clampToArena(
       world,
-      predictedX + Math.cos(approachAngle) * 76,
-      predictedY + Math.sin(approachAngle) * 76,
-      botOrg.bodyRadius
+      predictedX + Math.cos(approachAngle) * 58,
+      predictedY + Math.sin(approachAngle) * 58,
+      botOrg.bodyRadius * 1.2
     );
     bot.preferredWaypoint = target;
     setMoveIntent(botOrg, target);
@@ -441,9 +503,9 @@ function executeBotTactic(
   if (tactic === 'trade_position') {
     const target = clampToArena(
       world,
-      centerX + (nextRandom(world) - 0.5) * 44,
-      centerY + (nextRandom(world) - 0.5) * 44,
-      botOrg.bodyRadius
+      centerX + (nextRandom(world) - 0.5) * 48,
+      centerY + (nextRandom(world) - 0.5) * 48,
+      botOrg.bodyRadius * 1.2
     );
     bot.preferredWaypoint = target;
     setMoveIntent(botOrg, target);
@@ -484,7 +546,24 @@ export function stepBotIntelligence(world: NeurophageWorld, dt: number): void {
     }
   }
 
-  if (!threatReadyToAct && (bot.decisionTimer > 0 || bot.commitmentTimer > 0)) {
+  // Never self-cancel a windup ('preparing') unless dodging an urgent faster incoming strike early
+  if (botOrg.attack.phase === 'preparing') {
+    const canReflexAbort =
+      threatReadyToAct &&
+      botOrg.attack.phaseTimer < botOrg.attack.prepDuration * 0.52 &&
+      (playerOrg.attack.phase === 'committed' || playerOrg.attack.phase === 'active');
+    if (!canReflexAbort) {
+      return;
+    }
+  }
+
+  // Instant riposte wake-up: if player whiffs/recovers and bot is ready to strike, react immediately
+  const instantPunishWindow =
+    playerOrg.attack.phase === 'recovering' &&
+    botOrg.attack.phase === 'idle' &&
+    bot.currentTactic !== 'counterattack';
+
+  if (!threatReadyToAct && !instantPunishWindow && (bot.decisionTimer > 0 || bot.commitmentTimer > 0)) {
     return;
   }
 
@@ -508,7 +587,9 @@ export function stepBotIntelligence(world: NeurophageWorld, dt: number): void {
 
   bot.decisionTimer = NEUROPHAGE_CONFIG.botDecisionInterval;
   bot.commitmentTimer =
-    NEUROPHAGE_CONFIG.botMinCommitment +
-    nextRandom(world) *
-      (NEUROPHAGE_CONFIG.botMaxCommitment - NEUROPHAGE_CONFIG.botMinCommitment);
+    chosen === 'counterattack'
+      ? NEUROPHAGE_CONFIG.botMaxCommitment * 1.15
+      : NEUROPHAGE_CONFIG.botMinCommitment +
+        nextRandom(world) *
+          (NEUROPHAGE_CONFIG.botMaxCommitment - NEUROPHAGE_CONFIG.botMinCommitment);
 }
