@@ -6,6 +6,43 @@ export type Vec2 = {
   y: number;
 };
 
+export type ArenaLayout = 'labyrinth' | 'open';
+
+export type WallRect = {
+  readonly x: number;
+  readonly y: number;
+  readonly w: number;
+  readonly h: number;
+};
+
+export type LabyrinthNavGrid = {
+  readonly cellSize: number;
+  readonly cols: number;
+  readonly rows: number;
+  readonly arenaWidth: number;
+  readonly arenaHeight: number;
+  readonly wallMargin: number;
+  readonly blocked: Uint8Array;
+  readonly openness: Float32Array;
+  readonly clearance: Float32Array;
+  readonly playerDist: Int16Array;
+  playerCell: number;
+  readonly botDist: Int16Array;
+  botCell: number;
+  readonly scratchDist: Int16Array;
+  scratchGoalCell: number;
+  readonly bfsQueue: Int16Array;
+};
+
+export type OrganismNavCache = {
+  goalX: number;
+  goalY: number;
+  waypointX: number;
+  waypointY: number;
+  repathTimer: number;
+  valid: boolean;
+};
+
 export type OrganismSide = 'player' | 'enemy';
 
 export type LimbAnchorState =
@@ -181,6 +218,7 @@ export type OrganismState = {
   attacksCommitted: number;
   attacksMissed: number;
   hitsLanded: number;
+  navCache: OrganismNavCache;
 };
 
 export type TargetingIntentEvent = {
@@ -220,6 +258,9 @@ export type BotTacticalFactors = {
   counterattackRisk: number;
   boundaryRisk: number;
   recoveryOpportunity: number;
+  hasLineOfSight: boolean;
+  openness: number;
+  playerTrapped: number;
 };
 
 export type BotBrainState = {
@@ -319,6 +360,9 @@ export type NeurophageWorld = {
   arenaWidth: number;
   arenaHeight: number;
   wallMargin: number;
+  layout: ArenaLayout;
+  walls: readonly WallRect[];
+  nav: LabyrinthNavGrid;
   time: number;
   openingTimer: number;
   phase: DuelPhase;

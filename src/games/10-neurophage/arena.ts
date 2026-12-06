@@ -1,4 +1,9 @@
 import { NEUROPHAGE_CONFIG } from './config';
+import {
+  distanceToNearestObstacle,
+  projectToFreePoint,
+  resolveCircleWallCollisions,
+} from './labyrinth';
 import type {
   ArenaViewportTransform,
   NeurophageWorld,
@@ -89,6 +94,10 @@ export function clampToArenaInto(
 }
 
 export function enforceArenaBoundaries(world: NeurophageWorld, org: OrganismState): void {
+  if (world.walls.length > 0) {
+    resolveCircleWallCollisions(world, org);
+  }
+
   const minX = world.wallMargin + org.bodyRadius;
   const maxX = world.arenaWidth - world.wallMargin - org.bodyRadius;
   const minY = world.wallMargin + org.bodyRadius;
@@ -166,16 +175,16 @@ export function classifyTapOnArena(
       return { kind: 'enemy' };
     }
   }
+  const pad = world.player.bodyRadius * 0.85;
   return {
     kind: 'surface',
-    point: clampToArena(world, tapX, tapY, world.player.bodyRadius * 0.65),
+    point:
+      world.walls.length > 0
+        ? projectToFreePoint(world, tapX, tapY, pad)
+        : clampToArena(world, tapX, tapY, pad),
   };
 }
 
 export function distanceToNearestWall(world: NeurophageWorld, x: number, y: number): number {
-  const left = x - world.wallMargin;
-  const right = world.arenaWidth - world.wallMargin - x;
-  const top = y - world.wallMargin;
-  const bottom = world.arenaHeight - world.wallMargin - y;
-  return Math.max(0, Math.min(left, right, top, bottom));
+  return distanceToNearestObstacle(world, x, y);
 }

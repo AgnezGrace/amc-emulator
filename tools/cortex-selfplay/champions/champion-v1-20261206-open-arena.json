@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "abiVersion": 1,
+  "arenaLayout": "open",
+  "archivedAt": "2026-12-06",
+  "notes": "Historical production champion trained for the original open-arena Neurophage (335 maxSpeed, 12 weights, ABI v1).",
+  "seed": 20261206,
+  "generations": 48,
+  "boutsEvaluated": 5805,
+  "baselineFitness": 1.387284,
+  "trainedFitness": 1.756768,
+  "weights": [
+    1.732745,
+    1.956769,
+    0.05,
+    0.05,
+    0.139858,
+    0.102943,
+    0.427895,
+    1.129501,
+    0.899483,
+    0.592483,
+    1.087807,
+    0.697842
+  ]
+}

@@ -2,26 +2,32 @@ import {
   DEFAULT_TRAINED_WEIGHTS,
   NEUROPHAGE_TACTICS,
   PLANNER_ABI_VERSION,
+  PLANNER_MAX_WALLS,
   PLANNER_PRIORS_LEN,
   PLANNER_SCORES_LEN,
   PLANNER_STATE_LEN,
   PLANNER_TACTIC_COUNT,
+  PLANNER_WALLS_LEN,
   PLANNER_WEIGHTS_LEN,
   PLAYER_MODES,
   evaluateNeurophageRolloutsTs,
+  packWallsBuffer,
 } from './cortexPlannerTs';
 
 export {
   DEFAULT_TRAINED_WEIGHTS,
   NEUROPHAGE_TACTICS,
   PLANNER_ABI_VERSION,
+  PLANNER_MAX_WALLS,
   PLANNER_PRIORS_LEN,
   PLANNER_SCORES_LEN,
   PLANNER_STATE_LEN,
   PLANNER_TACTIC_COUNT,
+  PLANNER_WALLS_LEN,
   PLANNER_WEIGHTS_LEN,
   PLAYER_MODES,
   evaluateNeurophageRolloutsTs,
+  packWallsBuffer,
 };
 
 export type PlannerRuntime = 'wasm' | 'js' | 'off';
@@ -32,6 +38,7 @@ type CortexWasmExports = {
   get_state_ptr: () => number;
   get_priors_ptr: () => number;
   get_weights_ptr: () => number;
+  get_walls_ptr: () => number;
   get_scores_ptr: () => number;
   evaluate_neurophage_rollouts: () => number;
 };
@@ -41,6 +48,7 @@ let wasmMemoryBuffer: ArrayBuffer | null = null;
 let stateView: Float32Array | null = null;
 let priorsView: Float32Array | null = null;
 let weightsView: Float32Array | null = null;
+let wallsView: Float32Array | null = null;
 let scoresView: Float32Array | null = null;
 let preloadPromise: Promise<boolean> | null = null;
 let wasmDiagnostic = 'uninitialized';
@@ -62,6 +70,7 @@ function isValidWasmExports(raw: unknown): raw is CortexWasmExports {
     typeof ex.get_state_ptr === 'function' &&
     typeof ex.get_priors_ptr === 'function' &&
     typeof ex.get_weights_ptr === 'function' &&
+    typeof ex.get_walls_ptr === 'function' &&
     typeof ex.get_scores_ptr === 'function' &&
     typeof ex.evaluate_neurophage_rollouts === 'function'
   );
@@ -72,12 +81,14 @@ function bindWasmViews(exportsObj: CortexWasmExports): void {
   const statePtr = exportsObj.get_state_ptr() >>> 0;
   const priorsPtr = exportsObj.get_priors_ptr() >>> 0;
   const weightsPtr = exportsObj.get_weights_ptr() >>> 0;
+  const wallsPtr = exportsObj.get_walls_ptr() >>> 0;
   const scoresPtr = exportsObj.get_scores_ptr() >>> 0;
 
   wasmMemoryBuffer = buf;
   stateView = new Float32Array(buf, statePtr, PLANNER_STATE_LEN);
   priorsView = new Float32Array(buf, priorsPtr, PLANNER_PRIORS_LEN);
   weightsView = new Float32Array(buf, weightsPtr, PLANNER_WEIGHTS_LEN);
+  wallsView = new Float32Array(buf, wallsPtr, PLANNER_WALLS_LEN);
   scoresView = new Float32Array(buf, scoresPtr, PLANNER_SCORES_LEN);
 }
 
@@ -161,6 +172,7 @@ export function resetCortexWasmForTests(): void {
   stateView = null;
   priorsView = null;
   weightsView = null;
+  wallsView = null;
   scoresView = null;
   preloadPromise = null;
   wasmDiagnostic = 'uninitialized';
@@ -175,7 +187,8 @@ export function evaluateNeurophageRollouts(
   state: Float32Array,
   priors: Float32Array,
   weights: Float32Array,
-  outScores: Float32Array
+  outScores: Float32Array,
+  walls?: Float32Array
 ): { bestIndex: number; runtime: 'wasm' | 'js' } {
   if (wasmExports !== null) {
     try {
@@ -184,6 +197,7 @@ export function evaluateNeurophageRollouts(
         stateView === null ||
         priorsView === null ||
         weightsView === null ||
+        wallsView === null ||
         scoresView === null
       ) {
         bindWasmViews(wasmExports);
@@ -191,6 +205,14 @@ export function evaluateNeurophageRollouts(
       stateView!.set(state);
       priorsView!.set(priors);
       weightsView!.set(weights);
+      if (walls && walls.length > 0) {
+        const len = Math.min(PLANNER_WALLS_LEN, walls.length);
+        for (let i = 0; i < len; i += 1) {
+          wallsView![i] = walls[i];
+        }
+      } else {
+        wallsView![0] = 0;
+      }
       const bestIndex = wasmExports.evaluate_neurophage_rollouts();
       outScores.set(scoresView!);
       return { bestIndex, runtime: 'wasm' };
@@ -199,6 +221,6 @@ export function evaluateNeurophageRollouts(
     }
   }
 
-  const bestIndex = evaluateNeurophageRolloutsTs(state, priors, weights, outScores);
+  const bestIndex = evaluateNeurophageRolloutsTs(state, priors, weights, outScores, walls);
   return { bestIndex, runtime: 'js' };
 }

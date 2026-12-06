@@ -11,11 +11,13 @@ import {
   stepOrganismCombat,
 } from './combat';
 import { createInitialBotBrain, notifyBotTargetingIntent, stepBotIntelligence } from './intelligence';
+import { buildLabyrinthNavGrid, getWallsForLayout } from './labyrinth';
 import { stepOrganismLocomotion } from './locomotion';
 import { createOrganism, triggerLethalFeeding } from './morphology';
 import { createDefaultStats } from './save';
 import { stepVenom } from './venom';
 import type {
+  ArenaLayout,
   DissolveDroplet,
   NeurophageStats,
   NeurophageWorld,
@@ -76,10 +78,14 @@ function createCortexPrng(seed: number): () => number {
 export function createNeurophageWorld(
   seed = 0x51f29a3b,
   initialStats?: NeurophageStats,
-  initialCortex?: CortexV2
+  initialCortex?: CortexV2,
+  layout: ArenaLayout = 'labyrinth'
 ): NeurophageWorld {
   const arenaWidth = NEUROPHAGE_CONFIG.arenaWidth;
   const arenaHeight = NEUROPHAGE_CONFIG.arenaHeight;
+  const wallMargin = NEUROPHAGE_CONFIG.wallMargin;
+  const walls = getWallsForLayout(layout);
+  const nav = buildLabyrinthNavGrid(arenaWidth, arenaHeight, wallMargin, walls);
   const playerX = arenaWidth * 0.5;
   const playerY = arenaHeight * 0.76;
   const enemyX = arenaWidth * 0.5;
@@ -96,7 +102,10 @@ export function createNeurophageWorld(
   return {
     arenaWidth,
     arenaHeight,
-    wallMargin: NEUROPHAGE_CONFIG.wallMargin,
+    wallMargin,
+    layout,
+    walls,
+    nav,
     time: 0,
     openingTimer: NEUROPHAGE_CONFIG.openingDuration,
     phase: 'opening',
@@ -125,8 +134,9 @@ export function createNeurophageWorld(
 export function resetNeurophageDuel(world: NeurophageWorld, nextSeed?: number): void {
   const preservedStats: NeurophageStats = { ...world.stats };
   const preservedCortex = world.cortex;
+  const preservedLayout = world.layout;
   const seed = nextSeed !== undefined ? nextSeed : ((world.rngState ^ 0x9e3779b9) + 0x7f4a7c15) >>> 0;
-  const fresh = createNeurophageWorld(seed, preservedStats, preservedCortex);
+  const fresh = createNeurophageWorld(seed, preservedStats, preservedCortex, preservedLayout);
   Object.assign(world, fresh);
 }
 

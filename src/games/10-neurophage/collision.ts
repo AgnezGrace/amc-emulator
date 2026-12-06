@@ -216,7 +216,7 @@ export function resolveOrganismBodySeparation(
   const dx = b.x - a.x;
   const dy = b.y - a.y;
   const dist = Math.hypot(dx, dy);
-  const minDist = computeEffectiveBodyRadius(a) + computeEffectiveBodyRadius(b) + 2;
+  const minDist = computeEffectiveBodyRadius(a) + computeEffectiveBodyRadius(b) + 7.5;
   if (dist >= minDist) {
     return;
   }
@@ -224,7 +224,7 @@ export function resolveOrganismBodySeparation(
   const nx = dist > 1e-4 ? dx / dist : 0;
   const ny = dist > 1e-4 ? dy / dist : 1;
   const overlap = minDist - dist;
-  const push = overlap * 0.5;
+  const push = overlap * 0.54;
 
   a.x -= nx * push;
   a.y -= ny * push;
@@ -235,11 +235,17 @@ export function resolveOrganismBodySeparation(
   const relVy = b.vy - a.vy;
   const closingSpeed = relVx * nx + relVy * ny;
   if (closingSpeed < 0) {
-    const impulse = -closingSpeed * 0.55;
+    const impulse = -closingSpeed * 1.12 + 28;
     a.vx -= nx * impulse;
     a.vy -= ny * impulse;
     b.vx += nx * impulse;
     b.vy += ny * impulse;
+  } else {
+    const repel = Math.min(36, overlap * 5.5);
+    a.vx -= nx * repel;
+    a.vy -= ny * repel;
+    b.vx += nx * repel;
+    b.vy += ny * repel;
   }
 
   enforceArenaBoundaries(world, a);

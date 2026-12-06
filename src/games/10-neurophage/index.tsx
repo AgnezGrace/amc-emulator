@@ -17,12 +17,20 @@ import {
 
 const NeurophageIcon: FC<{ className?: string }> = ({ className = 'w-11 h-11' }) => (
   <svg viewBox="0 0 64 64" className={className} fill="none" aria-hidden="true">
-    <rect x="6" y="6" width="52" height="52" rx="14" fill="#141922" />
+    <rect x="6" y="6" width="52" height="52" rx="14" fill="#F8FAFC" stroke="#CBD5E1" strokeWidth="1.5" />
+    {/* Subtle White Labyrinth corridor architecture */}
+    <path
+      d="M18 8 V20 H10 M46 8 V24 H56 M10 40 H20 V56 M54 44 H42 V56"
+      stroke="#CBD5E1"
+      strokeWidth="2.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
     {/* Soft ground shadow */}
     <path
       d="M25 32 C25 26, 33 25, 39 29 C43 32, 42 40, 35 42 C28 43, 24 38, 25 32 Z"
-      fill="#040508"
-      fillOpacity="0.52"
+      fill="#0F172A"
+      fillOpacity="0.22"
     />
     {/* 8 asymmetrical thick-rooted tapering tentacles (no glowing tip dots, no radial symmetry) */}
     <path d="M29.5 29 C24 21, 18 22, 11.5 14.5 C16.5 20.5, 22.5 23, 27.5 31 Z" fill="#090B0F" />
