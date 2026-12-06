@@ -12,6 +12,8 @@ export type LimbAnchorState =
   | 'releasing'
   | 'severed';
 
+export type TentacleGestureKind = 'none' | 'curl' | 'stretch' | 'twist';
+
 export type Appendage = {
   id: number;
   mountAngle: number;
@@ -44,6 +46,24 @@ export type Appendage = {
   whipWorld: Vec2;
   whipVel: Vec2;
   phaseOffset: number;
+  restDistFactor: number;
+  oscFreq: number;
+  subOscFreq: number;
+  peristalsisPhase: number;
+  peristalsisSpeed: number;
+  springK: number;
+  springC: number;
+  midVel: Vec2;
+  tipCurl: number;
+  tipCurlVel: number;
+  spontaneousTimer: number;
+  spontaneousDuration: number;
+  spontaneousElapsed: number;
+  spontaneousKind: TentacleGestureKind;
+  spontaneousAmp: number;
+  visualSeed: number;
+  coilWeight: number;
+  coilTarget: Vec2;
 };
 
 export type AttackPhase =
@@ -96,11 +116,29 @@ export type BodyDeformation = {
   velStretchY: number;
   lobePhases: number[];
   lobeAmps: number[];
+  lobeFreqs: number[];
+  staticLobeShape: number[];
   hitFlash: number;
   recoilX: number;
   recoilY: number;
   pulsePhase: number;
+  breathPhase: number;
+  trailingAngle: number;
+  headingLag: number;
+  lagVelX: number;
+  lagVelY: number;
   compression: number;
+};
+
+export type FeedingState = {
+  active: boolean;
+  isLethal: boolean;
+  intensity: number;
+  engorgement: number;
+  pullProgress: number;
+  phaseTimer: number;
+  preyPos: Vec2;
+  coilingLimbIds: number[];
 };
 
 export type OrganismIntent =
@@ -129,6 +167,7 @@ export type OrganismState = {
   attack: AttackState;
   venom: VenomState;
   deformation: BodyDeformation;
+  feeding: FeedingState;
   lastDamageTimer: number;
   lastTraction: number;
   lastTorque: number;

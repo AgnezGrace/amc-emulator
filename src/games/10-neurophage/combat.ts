@@ -1,7 +1,12 @@
 import { NEUROPHAGE_CONFIG } from './config';
 import { angleDiff, clamp, dot2D, nextRandom } from './arena';
 import { resolveStrikeCollision } from './collision';
-import { computeLimbBalance, countFunctionalLimbs } from './morphology';
+import {
+  computeLimbBalance,
+  countFunctionalLimbs,
+  triggerHitFeedingPulse,
+  triggerLethalFeeding,
+} from './morphology';
 import { applyVenomInjection, consumeVenomOnCommit, getVenomContractionScale } from './venom';
 import type {
   AttackExpression,
@@ -295,6 +300,22 @@ function applyStrikeImpact(
     attacker.attack.venomInfused ? 'venom' : 'hit'
   );
 
+  triggerHitFeedingPulse(attacker, hitPoint);
+  const slimePool = world.slimeTrail;
+  if (slimePool.length > 0) {
+    const slot = slimePool[world.slimeCursor % slimePool.length];
+    world.slimeCursor = (world.slimeCursor + 1) % slimePool.length;
+    slot.active = true;
+    slot.x = hitPoint.x;
+    slot.y = hitPoint.y;
+    slot.radius = kind === 'body' ? 3.2 : 2.3;
+    slot.angle = attacker.attack.lockedAngle;
+    slot.stretch = 1.55;
+    slot.age = 0;
+    slot.maxAge = 1.4;
+    slot.side = defender.side;
+  }
+
   if (attacker.attack.venomInfused) {
     applyVenomInjection(defender);
     spawnDissolveDroplets(world, hitPoint.x, hitPoint.y, 6, 'venom', 0.85);
@@ -307,6 +328,7 @@ function applyStrikeImpact(
     defender.intent = { kind: 'idle' };
     defender.attack.phase = 'idle';
     defender.attack.extension = 0;
+    triggerLethalFeeding(attacker, defender);
     world.hitstopTimer = 0.075;
     world.cameraShake = 6.2;
     spawnDissolveDroplets(world, defender.x, defender.y, 16, defender.side, 1.3);

@@ -12,6 +12,7 @@ import {
   wrapAngle,
 } from './arena';
 import {
+  computeEffectiveBodyRadius,
   computeLimbBalance,
   computeLimbSocketWorldInto,
   countFunctionalLimbs,
@@ -32,6 +33,11 @@ type DriveVector = {
 
 const DRIVE_SCRATCH: DriveVector = { dirX: 0, dirY: 0, driveStrength: 0, targetAngle: null };
 const IDEAL_FOOT_SCRATCH: Vec2 = { x: 0, y: 0 };
+
+function limbHash(seed: number, stepIndex: number): number {
+  const x = Math.sin(seed * 12.9898 + stepIndex * 78.233) * 43758.5453;
+  return x - Math.floor(x);
+}
 
 function computeDesiredDriveVector(
   org: OrganismState,
@@ -159,18 +165,17 @@ function computeIdealFootTargetInto(
   const natX = Math.cos(naturalAngle);
   const natY = Math.sin(naturalAngle);
 
-  // Rest stance radiates wide around the spider core
-  const restDist = limb.maxReach * (driveStrength > 0.08 ? 0.74 : 0.68);
+  const restFactor = driveStrength > 0.08 ? 0.74 : limb.restDistFactor;
+  const restDist = limb.maxReach * restFactor;
   let targetX = socket.x + natX * restDist;
   let targetY = socket.y + natY * restDist;
 
-  // Predictive velocity + drive lead so legs reach forward into motion & turns
+  // Predictive velocity + drive lead so tentacles reach forward into motion & turns
   const strideLead = driveStrength > 0.06 ? limb.maxReach * 0.34 * driveStrength : 0;
   const velLeadTime = 0.14;
   targetX += dirX * strideLead + org.vx * velLeadTime;
   targetY += dirY * strideLead + org.vy * velLeadTime;
 
-  // Rotational lead when pivoting rapidly
   if (Math.abs(org.angularVelocity) > 0.2) {
     const tangX = -natY;
     const tangY = natX;
@@ -189,7 +194,6 @@ function computeIdealFootTargetInto(
     targetY = socket.y + dx * sinJ + dy * cosJ;
   }
 
-  // Keep target inside reachable radius from socket
   const relX = targetX - socket.x;
   const relY = targetY - socket.y;
   const relDist = Math.hypot(relX, relY);
@@ -220,7 +224,6 @@ function beginLimbStep(
   limb.stepProgress = 0;
   limb.liftHeight = 0;
 
-  // Faster, snappier skitter steps at higher speed; slowed when poisoned or damaged
   const speedRatio = clamp(speed / NEUROPHAGE_CONFIG.maxSpeed, 0, 1);
   const baseDur = lerp(
     NEUROPHAGE_CONFIG.limbStepMaxDuration,
@@ -243,6 +246,39 @@ function beginLimbStep(
   );
 }
 
+function beginIdleProbeStep(
+  world: NeurophageWorld,
+  org: OrganismState,
+  limb: Appendage,
+  socket: Vec2,
+  hashStep: number
+): void {
+  limb.state = 'extending';
+  limb.phaseTimer = 0;
+  limb.tension = 0.09;
+  limb.stepStartWorld.x = limb.tipWorld.x;
+  limb.stepStartWorld.y = limb.tipWorld.y;
+  limb.stepProgress = 0;
+  limb.liftHeight = 0;
+  limb.stepDuration = 0.42 + limbHash(limb.visualSeed, hashStep) * 0.24;
+
+  const angleJitter = (limbHash(limb.visualSeed + 2.13, hashStep) - 0.5) * 0.42;
+  const probeAngle = org.angle + limb.mountAngle + angleJitter;
+  const targetFactor =
+    limb.spontaneousKind === 'stretch'
+      ? clamp(limb.restDistFactor + 0.16, 0.52, 0.88)
+      : clamp(limb.restDistFactor - 0.14, 0.42, 0.78);
+  const probeDist = limb.maxReach * targetFactor;
+
+  clampToArenaInto(
+    world,
+    socket.x + Math.cos(probeAngle) * probeDist,
+    socket.y + Math.sin(probeAngle) * probeDist,
+    4,
+    limb.targetAnchorWorld
+  );
+}
+
 function spawnSlimeResidue(
   world: NeurophageWorld,
   x: number,
@@ -250,7 +286,8 @@ function spawnSlimeResidue(
   radius: number,
   angle: number,
   stretch: number,
-  side: OrganismState['side']
+  side: OrganismState['side'],
+  duration = 1.25
 ): void {
   const pool = world.slimeTrail;
   const len = pool.length;
@@ -266,8 +303,196 @@ function spawnSlimeResidue(
   slot.angle = angle;
   slot.stretch = stretch;
   slot.age = 0;
-  slot.maxAge = 1.05 + nextRandom(world) * 0.55;
+  slot.maxAge = duration;
   slot.side = side;
+}
+
+function spawnFeedingDropletDeterministic(
+  world: NeurophageWorld,
+  x: number,
+  y: number,
+  tone: 'player' | 'enemy',
+  hashStep: number
+): void {
+  for (let i = 0; i < world.droplets.length; i += 1) {
+    const d = world.droplets[i];
+    if (d.active) {
+      continue;
+    }
+    const a = limbHash(hashStep + 0.7, i) * Math.PI * 2;
+    const spd = 18 + limbHash(hashStep + 1.9, i) * 34;
+    d.active = true;
+    d.x = x + (limbHash(hashStep + 2.3, i) - 0.5) * 8;
+    d.y = y + (limbHash(hashStep + 3.1, i) - 0.5) * 8;
+    d.vx = Math.cos(a) * spd;
+    d.vy = Math.sin(a) * spd;
+    d.radius = 1.6 + limbHash(hashStep + 4.7, i) * 2.1;
+    d.age = 0;
+    d.maxAge = 0.42 + limbHash(hashStep + 5.9, i) * 0.25;
+    d.tone = tone;
+    return;
+  }
+}
+
+function stepSpontaneousLimbGesture(
+  org: OrganismState,
+  limb: Appendage,
+  dt: number
+): { env: number; justStarted: boolean; hashIdx: number } {
+  const speedScale = 1 + org.feeding.intensity * 1.35 + (org.venom.poisonActive ? 0.85 : 0);
+  limb.peristalsisPhase = (limb.peristalsisPhase + dt * limb.peristalsisSpeed * speedScale) % 1;
+  limb.spontaneousElapsed += dt;
+  limb.spontaneousTimer -= dt;
+
+  const hashIdx = Math.floor(
+    org.deformation.breathPhase * 3.7 + limb.visualSeed * 13.1 + limb.peristalsisPhase * 7.0
+  );
+  let justStarted = false;
+
+  if (limb.spontaneousTimer <= 0) {
+    const rKind = limbHash(limb.visualSeed, hashIdx);
+    const rDur = limbHash(limb.visualSeed + 1.7, hashIdx);
+    const rCooldown = limbHash(limb.visualSeed + 3.9, hashIdx);
+    const rAmp = limbHash(limb.visualSeed + 5.3, hashIdx);
+
+    if (rKind < 0.34) limb.spontaneousKind = 'curl';
+    else if (rKind < 0.64) limb.spontaneousKind = 'stretch';
+    else if (rKind < 0.88) limb.spontaneousKind = 'twist';
+    else limb.spontaneousKind = 'none';
+
+    limb.spontaneousDuration = 0.65 + rDur * 1.0;
+    limb.spontaneousElapsed = 0;
+    limb.spontaneousAmp = 0.55 + rAmp * 0.45;
+    limb.spontaneousTimer = limb.spontaneousDuration + 0.45 + rCooldown * 1.4;
+    justStarted = limb.spontaneousKind !== 'none';
+  }
+
+  if (limb.spontaneousKind === 'none' || limb.spontaneousElapsed >= limb.spontaneousDuration) {
+    return { env: 0, justStarted: false, hashIdx };
+  }
+  const u = clamp(limb.spontaneousElapsed / Math.max(0.05, limb.spontaneousDuration), 0, 1);
+  return { env: Math.sin(u * Math.PI) * limb.spontaneousAmp, justStarted, hashIdx };
+}
+
+function stepFeedingDynamics(
+  world: NeurophageWorld,
+  org: OrganismState,
+  opponent: OrganismState,
+  dt: number
+): void {
+  const feed = org.feeding;
+  const limbs = org.limbs;
+
+  if (!org.alive) {
+    feed.active = false;
+    feed.intensity = Math.max(0, feed.intensity - dt * 2.0);
+    feed.engorgement = Math.max(0, feed.engorgement - dt * 1.4);
+    for (let i = 0; i < limbs.length; i += 1) {
+      limbs[i].coilWeight = Math.max(0, limbs[i].coilWeight - dt * 4.5);
+    }
+    return;
+  }
+
+  if (!feed.active) {
+    for (let i = 0; i < limbs.length; i += 1) {
+      if (limbs[i].coilWeight > 0) {
+        limbs[i].coilWeight = Math.max(0, limbs[i].coilWeight - dt * 4.5);
+      }
+    }
+    return;
+  }
+
+  feed.phaseTimer += dt;
+  let targetCoil = 0;
+
+  if (feed.isLethal) {
+    feed.pullProgress = clamp(feed.phaseTimer / 1.55, 0, 1);
+    const u = feed.pullProgress;
+
+    if (!opponent.alive) {
+      feed.preyPos.x = opponent.x;
+      feed.preyPos.y = opponent.y;
+
+      if (u < 0.24) {
+        feed.intensity = 1.0;
+      } else if (u < 0.88) {
+        const pullFactor = 1 - Math.exp(-3.2 * dt);
+        opponent.x = lerp(opponent.x, org.x, pullFactor);
+        opponent.y = lerp(opponent.y, org.y, pullFactor);
+        opponent.vx *= 0.82;
+        opponent.vy *= 0.82;
+        enforceArenaBoundaries(world, opponent);
+        feed.preyPos.x = opponent.x;
+        feed.preyPos.y = opponent.y;
+
+        feed.engorgement = Math.min(1, feed.engorgement + dt * 0.95);
+        feed.intensity = 0.88 + 0.12 * Math.sin(feed.phaseTimer * 9.0);
+
+        const dragDist = Math.hypot(opponent.x - org.x, opponent.y - org.y);
+        if (dragDist > 4 && Math.floor((feed.phaseTimer - dt) * 14) !== Math.floor(feed.phaseTimer * 14)) {
+          const hashStep = feed.phaseTimer * 17.3 + (org.side === 'player' ? 1.1 : 5.7);
+          const dragAngle = Math.atan2(org.y - opponent.y, org.x - opponent.x);
+          spawnSlimeResidue(
+            world,
+            opponent.x + (limbHash(hashStep, 1) - 0.5) * 8,
+            opponent.y + (limbHash(hashStep, 2) - 0.5) * 8,
+            2.2 + limbHash(hashStep, 3) * 1.6,
+            dragAngle,
+            1.45,
+            opponent.side,
+            1.35
+          );
+          spawnFeedingDropletDeterministic(world, opponent.x, opponent.y, opponent.side, hashStep);
+        }
+      } else {
+        feed.engorgement *= Math.exp(-0.85 * dt);
+        feed.intensity *= Math.exp(-1.1 * dt);
+      }
+    } else {
+      feed.engorgement *= Math.exp(-0.85 * dt);
+      feed.intensity *= Math.exp(-1.1 * dt);
+    }
+
+    targetCoil = u < 0.34 ? clamp(u / 0.28, 0, 1) : u < 0.85 ? 1 : clamp(1 - (u - 0.85) / 0.15, 0, 1);
+
+    if (feed.phaseTimer > 2.2 && feed.engorgement < 0.03 && feed.intensity < 0.03) {
+      feed.active = false;
+      feed.isLethal = false;
+      feed.engorgement = 0;
+      feed.intensity = 0;
+      feed.coilingLimbIds.length = 0;
+    }
+  } else {
+    feed.pullProgress = clamp(feed.phaseTimer / 0.42, 0, 1);
+    const u = feed.pullProgress;
+    targetCoil = u < 0.65 ? Math.sin((u / 0.65) * Math.PI) * 0.78 : 0;
+    feed.engorgement *= Math.exp(-1.15 * dt);
+    feed.intensity *= Math.exp(-1.35 * dt);
+
+    if (feed.phaseTimer > 0.42 && feed.engorgement < 0.02 && feed.intensity < 0.02) {
+      feed.active = false;
+      feed.engorgement = 0;
+      feed.intensity = 0;
+      feed.coilingLimbIds.length = 0;
+    }
+  }
+
+  const preyR = !opponent.alive ? computeEffectiveBodyRadius(opponent) * 0.95 : 7.5;
+  const toPreyAngle = Math.atan2(feed.preyPos.y - org.y, feed.preyPos.x - org.x);
+
+  for (let i = 0; i < limbs.length; i += 1) {
+    const limb = limbs[i];
+    const coilIndex = feed.coilingLimbIds.indexOf(limb.id);
+    if (coilIndex >= 0 && limb.state !== 'severed' && targetCoil > 0.01) {
+      const sideSign = coilIndex % 2 === 0 ? 1 : -1;
+      const wrapAngle = toPreyAngle + sideSign * (1.25 + feed.pullProgress * 0.85 + Math.floor(coilIndex / 2) * 0.45);
+      limb.coilTarget.x = feed.preyPos.x + Math.cos(wrapAngle) * preyR;
+      limb.coilTarget.y = feed.preyPos.y + Math.sin(wrapAngle) * preyR;
+      limb.coilWeight = lerp(limb.coilWeight, targetCoil, clamp(dt * (feed.isLethal ? 12 : 16), 0, 1));
+    } else {
+      limb.coilWeight = Math.max(0, limb.coilWeight - dt * 5.2);
+    }
+  }
 }
 
 function updateLimbRecovery(org: OrganismState, limb: Appendage, dt: number): void {
@@ -297,10 +522,15 @@ function updateLimbRecovery(org: OrganismState, limb: Appendage, dt: number): vo
       limb.anchorWorld.y = limb.socketWorld.y;
       limb.midWorld.x = limb.socketWorld.x;
       limb.midWorld.y = limb.socketWorld.y;
+      limb.midVel.x = 0;
+      limb.midVel.y = 0;
       limb.whipWorld.x = limb.socketWorld.x;
       limb.whipWorld.y = limb.socketWorld.y;
       limb.whipVel.x = 0;
       limb.whipVel.y = 0;
+      limb.tipCurl = 0;
+      limb.tipCurlVel = 0;
+      limb.coilWeight = 0;
     }
   } else if (limb.integrity < 1) {
     limb.integrity = Math.min(
@@ -320,6 +550,8 @@ export function stepOrganismLocomotion(
   org.prevY = org.y;
   org.prevAngle = org.angle;
   org.lastDamageTimer += dt;
+
+  stepFeedingDynamics(world, org, opponent, dt);
 
   const drive = computeDesiredDriveVector(org, opponent, DRIVE_SCRATCH);
   const balance = computeLimbBalance(org);
@@ -346,7 +578,9 @@ export function stepOrganismLocomotion(
   let forceY = 0;
   let limbTorque = 0;
   let totalTraction = 0;
-  const midSmooth = 1 - Math.exp(-22 * dt);
+  const isStationaryIdle =
+    org.alive && drive.driveStrength < 0.05 && currentSpeed < 16 && !org.feeding.active;
+  const animClock = world.time + org.deformation.breathPhase * 0.25;
 
   for (let i = 0; i < limbLen; i += 1) {
     const limb = limbs[i];
@@ -371,14 +605,20 @@ export function stepOrganismLocomotion(
       limb.tipWorld.y = socket.y;
       limb.midWorld.x = socket.x;
       limb.midWorld.y = socket.y;
+      limb.midVel.x = 0;
+      limb.midVel.y = 0;
       limb.whipWorld.x = socket.x;
       limb.whipWorld.y = socket.y;
       limb.whipVel.x = 0;
       limb.whipVel.y = 0;
+      limb.tipCurl = 0;
+      limb.tipCurlVel = 0;
+      limb.coilWeight = 0;
       continue;
     }
 
     limb.phaseTimer += dt;
+    const gesture = stepSpontaneousLimbGesture(org, limb, dt);
 
     if (limb.state === 'anchored') {
       limb.liftHeight = 0;
@@ -393,7 +633,6 @@ export function stepOrganismLocomotion(
           ? dot2D(dirToAnchorX, dirToAnchorY, drive.dirX, drive.dirY)
           : 0;
 
-      // Compute velocity-predicted ideal foot position to decide whether to step
       computeIdealFootTargetInto(
         world,
         org,
@@ -423,7 +662,19 @@ export function stepOrganismLocomotion(
       const gaitAllowed = otherGroupSwinging === 0 || balance.functionalCount <= 3;
       const canStep = overStretched || ((anchoredCount > 2 || balance.functionalCount <= 2) && gaitAllowed);
 
-      if ((overStretched || tooCramped || strideExceeded || trailingBehind) && canStep) {
+      const idleProbeTrigger =
+        isStationaryIdle &&
+        gesture.justStarted &&
+        (limb.spontaneousKind === 'stretch' || limb.spontaneousKind === 'curl') &&
+        anchoredCount >= 5 &&
+        otherGroupSwinging === 0;
+
+      if (idleProbeTrigger) {
+        anchoredCount = Math.max(0, anchoredCount - 1);
+        if (limb.gaitGroup === 0) swingingGroup0 += 1;
+        else swingingGroup1 += 1;
+        beginIdleProbeStep(world, org, limb, socket, gesture.hashIdx);
+      } else if ((overStretched || tooCramped || strideExceeded || trailingBehind) && canStep) {
         anchoredCount = Math.max(0, anchoredCount - 1);
         if (limb.gaitGroup === 0) swingingGroup0 += 1;
         else swingingGroup1 += 1;
@@ -466,7 +717,7 @@ export function stepOrganismLocomotion(
             limbFy = -org.vy * brakeScale * 0.35;
             limb.tension = clamp(currentSpeed / 160, 0.12, 0.68);
           } else {
-            const restDist = limb.maxReach * 0.68;
+            const restDist = limb.maxReach * limb.restDistFactor;
             const springErr = dist - restDist;
             limbFx = dirToAnchorX * springErr * 1.1 * limb.integrity;
             limbFy = dirToAnchorY * springErr * 1.1 * limb.integrity;
@@ -484,14 +735,17 @@ export function stepOrganismLocomotion(
     } else if (limb.state === 'releasing') {
       beginLimbStep(world, org, limb, socket, drive, currentSpeed, contractionScale);
     } else if (limb.state === 'extending') {
-      limb.stepProgress = clamp(limb.stepProgress + dt / Math.max(0.045, limb.stepDuration), 0, 1);
+      const stepRateScale = limb.stepDuration > 0.28 && drive.driveStrength > 0.2 ? 2.8 : 1;
+      limb.stepProgress = clamp(
+        limb.stepProgress + (dt * stepRateScale) / Math.max(0.045, limb.stepDuration),
+        0,
+        1
+      );
       const u = limb.stepProgress;
-      // Snappy whip-ease: quick launch, supple snap into plant
       const ease = u * u * (3 - 2 * u);
       const lift = Math.sin(u * Math.PI);
       limb.liftHeight = lift;
 
-      // Expressive outward whip-sweep during mid-swing
       const startToEndX = limb.targetAnchorWorld.x - limb.stepStartWorld.x;
       const startToEndY = limb.targetAnchorWorld.y - limb.stepStartWorld.y;
       const stepDist = Math.hypot(startToEndX, startToEndY);
@@ -522,7 +776,6 @@ export function stepOrganismLocomotion(
         limb.liftHeight = 0;
         anchoredCount += 1;
 
-        // Leave tiny glistening mucoid foot-smear when skittering fast
         if (currentSpeed > 32 && nextRandom(world) < 0.58) {
           spawnSlimeResidue(
             world,
@@ -531,7 +784,8 @@ export function stepOrganismLocomotion(
             1.7 + nextRandom(world) * 1.4,
             Math.atan2(org.vy, org.vx),
             1.2 + clamp(currentSpeed / 240, 0, 0.9),
-            org.side
+            org.side,
+            1.05 + nextRandom(world) * 0.55
           );
         }
       }
@@ -539,9 +793,26 @@ export function stepOrganismLocomotion(
       beginLimbStep(world, org, limb, socket, drive, currentSpeed, contractionScale);
     }
 
-    // Supple 2-joint S-curve tentacle kinematics:
-    // 1) Proximal muscular arch (midWorld at 34% along chord)
-    // 2) Distal spring-damped whip joint (whipWorld at 70% along chord with phase-delayed wave & elastic inertia!)
+    // Apply feeding coil pull toward prey target without perturbing anchorWorld
+    if (limb.coilWeight > 0.01) {
+      const blend = org.feeding.isLethal ? limb.coilWeight : limb.coilWeight * 0.72;
+      const tx = lerp(limb.tipWorld.x, limb.coilTarget.x, blend);
+      const ty = lerp(limb.tipWorld.y, limb.coilTarget.y, blend);
+      const cdx = tx - socket.x;
+      const cdy = ty - socket.y;
+      const cDist = Math.hypot(cdx, cdy);
+      const maxCoilReach = limb.maxReach * 1.15;
+      if (cDist > maxCoilReach && cDist > 1e-4) {
+        const scale = maxCoilReach / cDist;
+        limb.tipWorld.x = socket.x + cdx * scale;
+        limb.tipWorld.y = socket.y + cdy * scale;
+      } else {
+        limb.tipWorld.x = tx;
+        limb.tipWorld.y = ty;
+      }
+    }
+
+    // Independent multi-frequency tentacle waves, delayed directional inertia, spontaneous gestures, & 2nd-order springs
     const chordX = limb.tipWorld.x - socket.x;
     const chordY = limb.tipWorld.y - socket.y;
     const chordLen = Math.hypot(chordX, chordY);
@@ -552,46 +823,140 @@ export function stepOrganismLocomotion(
     const segLen = limb.maxReach * 0.62;
     const halfChord = Math.min(chordLen * 0.5, segLen * 0.98);
     const ikArch = Math.sqrt(Math.max(0, segLen * segLen - halfChord * halfChord)) * 0.68;
-    const waveFreq = 8.4 + clamp(currentSpeed / 120, 0, 3.2);
-    const wavePhase = world.time * waveFreq + limb.phaseOffset;
-    const slackFactor = 1.0 - limb.tension * 0.36;
 
-    // Velocity-coupled soft gelatinous inertia sway perpendicular to tentacle
-    const velPerpSway = clamp((-org.vx * perpX - org.vy * perpY) * 0.032, -9, 9);
+    const speedWaveBoost = 1 + clamp(currentSpeed / 190, 0, 0.85) + org.feeding.intensity * 0.75;
+    const primaryWave = Math.sin(animClock * limb.oscFreq * speedWaveBoost + limb.phaseOffset);
+    const secondaryWave = Math.sin(animClock * limb.subOscFreq + limb.visualSeed * 3.7);
+    const waveVal = primaryWave * 0.65 + secondaryWave * 0.45;
+    const whipWaveVal =
+      Math.sin(animClock * limb.oscFreq * speedWaveBoost + limb.phaseOffset - 1.65) * 0.7 +
+      Math.sin(animClock * limb.subOscFreq + limb.visualSeed * 3.7 - 1.1) * 0.42;
 
-    const midWave = Math.sin(wavePhase) * (6.2 * slackFactor + limb.liftHeight * 4.8);
-    const midArchOffset = (ikArch + limb.liftHeight * 14.5) * limb.bendBias + midWave + velPerpSway * 0.45;
+    const slackFactor = 1.0 - limb.tension * 0.34;
+    const def = org.deformation;
+    const spanLen = Math.min(chordLen, limb.maxReach);
+    const rotLagMid = -def.headingLag * spanLen * 0.34;
+    const rotLagWhip = -def.headingLag * spanLen * 0.56;
+    const inertiaX = -org.vx * 0.045 - (org.vx - def.lagVelX) * 0.14;
+    const inertiaY = -org.vy * 0.045 - (org.vy - def.lagVelY) * 0.14;
+    const velPerpSway = clamp(inertiaX * perpX + inertiaY * perpY, -14, 14);
+
+    let archScale = 1.0;
+    let gestureMidPerp = 0;
+    let gestureWhipPerp = 0;
+    let gestureWhipInward = 0;
+    let gestureTipCurl = 0;
+
+    if (gesture.env > 0.01) {
+      if (limb.spontaneousKind === 'curl') {
+        gestureWhipPerp = 9.5 * limb.bendBias * gesture.env;
+        gestureWhipInward = -chordLen * 0.12 * gesture.env;
+        gestureTipCurl = 1.05 * limb.bendBias * gesture.env;
+      } else if (limb.spontaneousKind === 'stretch') {
+        archScale = 1 - 0.35 * gesture.env;
+        gestureTipCurl = -0.32 * limb.bendBias * gesture.env;
+      } else if (limb.spontaneousKind === 'twist') {
+        gestureMidPerp = 8.5 * limb.bendBias * gesture.env;
+        gestureWhipPerp = -12.5 * limb.bendBias * gesture.env;
+        gestureTipCurl = -0.9 * limb.bendBias * gesture.env;
+      }
+    }
+
+    let coilBowMid = 0;
+    let coilBowWhip = 0;
+    let coilTipBias = 0;
+    if (limb.coilWeight > 0.02) {
+      const coilSign = limb.id % 2 === 0 ? 1 : -1;
+      coilBowMid = coilSign * 11 * limb.coilWeight;
+      coilBowWhip = -coilSign * 14 * limb.coilWeight;
+      coilTipBias = coilSign * 1.15 * limb.coilWeight;
+    }
+
+    let attackCurlBias = 0;
+    if (
+      (org.attack.phase === 'preparing' ||
+        org.attack.phase === 'committed' ||
+        org.attack.phase === 'active') &&
+      Math.cos(limb.mountAngle) > 0.2
+    ) {
+      attackCurlBias = limb.bendBias * (org.attack.phase === 'preparing' ? 0.55 : -0.45);
+    }
+
+    const midWave = waveVal * (6.8 * slackFactor + limb.liftHeight * 4.8);
+    const midArchOffset =
+      (ikArch * archScale + limb.liftHeight * 14.5) * limb.bendBias +
+      midWave +
+      velPerpSway * 0.45 +
+      rotLagMid +
+      gestureMidPerp +
+      coilBowMid;
     const targetMidX = socket.x + chordX * 0.34 + perpX * midArchOffset;
     const targetMidY = socket.y + chordY * 0.34 + perpY * midArchOffset;
-    limb.midWorld.x = lerp(limb.midWorld.x, targetMidX, midSmooth);
-    limb.midWorld.y = lerp(limb.midWorld.y, targetMidY, midSmooth);
 
-    // Opposite counter-curl + phase-delayed peristaltic wave creates dramatic sinuous S-whip
-    const whipWave = Math.sin(wavePhase - 1.75) * (9.4 * slackFactor + limb.liftHeight * 8.2);
-    const whipCounterCurl = -(ikArch * 0.62 + limb.liftHeight * 11.5) * limb.bendBias;
-    const targetWhipX = socket.x + chordX * 0.7 + perpX * (whipCounterCurl + whipWave + velPerpSway);
-    const targetWhipY = socket.y + chordY * 0.7 + perpY * (whipCounterCurl + whipWave + velPerpSway);
+    const midK = limb.springK * 1.35;
+    const midC = limb.springC * 1.22;
+    const midAx = (targetMidX - limb.midWorld.x) * midK - limb.midVel.x * midC;
+    const midAy = (targetMidY - limb.midWorld.y) * midK - limb.midVel.y * midC;
+    limb.midVel.x = clamp(limb.midVel.x + midAx * dt, -950, 950);
+    limb.midVel.y = clamp(limb.midVel.y + midAy * dt, -950, 950);
+    limb.midWorld.x += limb.midVel.x * dt;
+    limb.midWorld.y += limb.midVel.y * dt;
 
-    // Elastic spring-damper on whipWorld: supple flex, whip lag during dashes & sharp turns
-    const springK = 165;
-    const springC = 13.5;
-    const whipAx = (targetWhipX - limb.whipWorld.x) * springK - limb.whipVel.x * springC;
-    const whipAy = (targetWhipY - limb.whipWorld.y) * springK - limb.whipVel.y * springC;
+    const mdx = limb.midWorld.x - targetMidX;
+    const mdy = limb.midWorld.y - targetMidY;
+    const mErr = Math.hypot(mdx, mdy);
+    const maxMidDeviation = limb.maxReach * 0.44;
+    if (mErr > maxMidDeviation && mErr > 1e-4) {
+      const clampM = maxMidDeviation / mErr;
+      limb.midWorld.x = targetMidX + mdx * clampM;
+      limb.midWorld.y = targetMidY + mdy * clampM;
+    }
+
+    const whipWave = whipWaveVal * (9.8 * slackFactor + limb.liftHeight * 8.2);
+    const whipCounterCurl = -(ikArch * archScale * 0.62 + limb.liftHeight * 11.5) * limb.bendBias;
+    const alongDirX = chordLen > 1e-4 ? chordX * invChord : 0;
+    const alongDirY = chordLen > 1e-4 ? chordY * invChord : 0;
+    const targetWhipX =
+      socket.x +
+      chordX * 0.7 +
+      alongDirX * gestureWhipInward +
+      perpX * (whipCounterCurl + whipWave + velPerpSway + rotLagWhip + gestureWhipPerp + coilBowWhip);
+    const targetWhipY =
+      socket.y +
+      chordY * 0.7 +
+      alongDirY * gestureWhipInward +
+      perpY * (whipCounterCurl + whipWave + velPerpSway + rotLagWhip + gestureWhipPerp + coilBowWhip);
+
+    const whipAx = (targetWhipX - limb.whipWorld.x) * limb.springK - limb.whipVel.x * limb.springC;
+    const whipAy = (targetWhipY - limb.whipWorld.y) * limb.springK - limb.whipVel.y * limb.springC;
     limb.whipVel.x = clamp(limb.whipVel.x + whipAx * dt, -1050, 1050);
     limb.whipVel.y = clamp(limb.whipVel.y + whipAy * dt, -1050, 1050);
     limb.whipWorld.x += limb.whipVel.x * dt;
     limb.whipWorld.y += limb.whipVel.y * dt;
 
-    // Keep whip joint safely bounded near the tentacle span
     const wdx = limb.whipWorld.x - targetWhipX;
     const wdy = limb.whipWorld.y - targetWhipY;
     const wErr = Math.hypot(wdx, wdy);
-    const maxWhipDeviation = limb.maxReach * 0.48;
+    const maxWhipDeviation = limb.maxReach * 0.5;
     if (wErr > maxWhipDeviation && wErr > 1e-4) {
       const clampS = maxWhipDeviation / wErr;
       limb.whipWorld.x = targetWhipX + wdx * clampS;
       limb.whipWorld.y = targetWhipY + wdy * clampS;
     }
+
+    const targetTipCurl = clamp(
+      -def.headingLag * 0.95 +
+        clamp(velPerpSway * 0.045, -0.5, 0.5) +
+        Math.sin(limb.phaseOffset + animClock * limb.oscFreq * 0.85) * 0.35 +
+        gestureTipCurl +
+        coilTipBias +
+        attackCurlBias,
+      -1.65,
+      1.65
+    );
+    const curlAcc = (targetTipCurl - limb.tipCurl) * 72 - limb.tipCurlVel * 9.5;
+    limb.tipCurlVel = clamp(limb.tipCurlVel + curlAcc * dt, -16, 16);
+    limb.tipCurl = clamp(limb.tipCurl + limb.tipCurlVel * dt, -1.65, 1.65);
   }
 
   // Occasional slimy core trail smear when darting fast
@@ -603,7 +968,8 @@ export function stepOrganismLocomotion(
       2.6 + nextRandom(world) * 1.8,
       Math.atan2(org.vy, org.vx),
       1.65 + clamp(currentSpeed / 220, 0, 1.1),
-      org.side
+      org.side,
+      1.05 + nextRandom(world) * 0.55
     );
   }
 
@@ -702,8 +1068,22 @@ function updateBodyDeformation(
   const accelMag = Math.hypot(ax, ay);
 
   def.pulsePhase += dt * (2.6 + (org.venom.poisonActive ? 2.4 : 0) + (speed / 120));
+  def.breathPhase +=
+    dt *
+    (1.72 +
+      clamp(speed / 180, 0, 1.3) +
+      org.feeding.intensity * 2.9 +
+      (org.venom.poisonActive ? 1.85 : 0));
 
-  let targetStretchX = 1 + clamp(speed * 0.0014 + accelMag * 0.00018, 0, 0.24);
+  def.trailingAngle = lerpAngle(def.trailingAngle, org.angle, 1 - Math.exp(-4.6 * dt));
+  def.headingLag = clamp(angleDiff(def.trailingAngle, org.angle), -1.15, 1.15);
+
+  const velLagBlend = 1 - Math.exp(-5.4 * dt);
+  def.lagVelX = lerp(def.lagVelX, org.vx, velLagBlend);
+  def.lagVelY = lerp(def.lagVelY, org.vy, velLagBlend);
+
+  let targetStretchX =
+    1 + clamp(speed * 0.0014 + accelMag * 0.00018, 0, 0.24) + org.feeding.engorgement * 0.08;
   if (org.attack.phase === 'preparing') {
     targetStretchX = 0.86;
     def.compression = lerp(def.compression, 0.55, clamp(dt * 12, 0, 1));
