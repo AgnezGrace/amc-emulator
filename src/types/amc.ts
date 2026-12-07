@@ -27,7 +27,7 @@ export type AmcButtonId =
   | 'leftAction'
   | 'rightAction';
 
-export type AppPhase = 'splash' | 'catalog' | 'player-select' | 'playing';
+export type AppPhase = 'splash' | 'catalog' | 'player-select' | 'playing' | 'music';
 
 export type AmcInputState = {
   held: Readonly<Record<AmcButtonId, boolean>>;
