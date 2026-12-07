@@ -196,6 +196,7 @@ export function createFlyingToTheMoonEngine(
       const warningCue = world.warnings.pendingAudioCue;
       const atcCue = world.approach.pendingAtcCue;
       const raCue = world.approach.pendingRaCue;
+      const apDisconnectCue = world.autopilot.pendingDisconnectCue;
       world.lastAudioImpact = 0;
       world.lastAudioImpactSurface = null;
       world.lastAudioCreak = 0;
@@ -203,6 +204,7 @@ export function createFlyingToTheMoonEngine(
       world.warnings.pendingAudioCue = null;
       world.approach.pendingAtcCue = null;
       world.approach.pendingRaCue = null;
+      world.autopilot.pendingDisconnectCue = false;
 
       audio.update(
         {
@@ -212,6 +214,7 @@ export function createFlyingToTheMoonEngine(
           warningCue,
           atcCue,
           raCue,
+          apDisconnectCue,
           impactSpeed,
           impactSurface,
           tailStrike,
@@ -297,6 +300,7 @@ const flyingToTheMoonGame: AmcGameDefinition = {
       <LazyFlightDeckView {...props} />
     </Suspense>
   ),
+  customSettingsModal: true,
 };
 
 export default flyingToTheMoonGame;

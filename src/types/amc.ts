@@ -83,6 +83,9 @@ export type AmcDeckViewProps = {
   bridgeRef: MutableRefObject<AmcTouchBridge | null>;
   paused: boolean;
   mirrored: boolean;
+  settingsOpen?: boolean;
+  onCloseSettings?: () => void;
+  onToggleMirror?: () => void;
   renderModules: (modules: AmcDeckModules) => ReactNode;
 };
 
@@ -106,6 +109,7 @@ export type AmcGameDefinition = {
   createEngine: (config: AmcGameEngineConfig) => AmcGameEngine;
   TouchView?: FC<AmcTouchViewProps>;
   DeckView?: FC<AmcDeckViewProps>;
+  customSettingsModal?: boolean;
 };
 
 export type ControlClusterOffset = {

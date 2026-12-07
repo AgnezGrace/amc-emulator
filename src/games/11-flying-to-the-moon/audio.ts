@@ -16,6 +16,7 @@ export type FlightAudioUpdate = {
   warningCue: WarningId | null;
   atcCue?: AtcMessage | null;
   raCue?: RadioAltimeterCalloutId | null;
+  apDisconnectCue?: boolean;
   impactSpeed: number;
   impactSurface: SurfaceType | null;
   tailStrike: boolean;
@@ -513,6 +514,86 @@ export class FlightAudioSystem {
     gain.connect(this.masterGain);
     osc.start(now);
     osc.stop(now + 0.11);
+  }
+
+  /**
+   * Authentic commercial aviation Autopilot Disconnect alarm (Airbus Cavalry Charge / Boeing warble)
+   * paired with spoken "Autopilot disconnect!" voice alert.
+   */
+  public playAutopilotDisconnect(): void {
+    if (this.disposed || amcAudio.getEffectiveVolume() <= 0) return;
+    const ctx = this.ensureGraph();
+    if (!ctx || !this.masterGain) return;
+
+    this.stopActiveAtcRadio(false);
+    this.warningSpeechLockTimer = Math.max(this.warningSpeechLockTimer, 1.35);
+
+    const now = ctx.currentTime;
+    // Layer 1: Primary penetrating two-tone warble / cavalry-charge (3 rapid high-low cycles)
+    const primaryOsc = ctx.createOscillator();
+    const harmonicOsc = ctx.createOscillator();
+    const bp = ctx.createBiquadFilter();
+    const gain = ctx.createGain();
+
+    primaryOsc.type = 'triangle';
+    harmonicOsc.type = 'square';
+    bp.type = 'bandpass';
+    bp.frequency.value = 1150;
+    bp.Q.value = 1.2;
+
+    // 3 cycles alternating 960 Hz <-> 640 Hz (classic urgent AP disconnect cadence)
+    const stepDur = 0.095;
+    for (let i = 0; i < 6; i += 1) {
+      const t = now + i * stepDur;
+      const freq = i % 2 === 0 ? 960 : 640;
+      primaryOsc.frequency.setValueAtTime(freq, t);
+      harmonicOsc.frequency.setValueAtTime(freq * 1.5, t);
+    }
+
+    const totalDur = 6 * stepDur + 0.08;
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.145, now + 0.015);
+    gain.gain.setValueAtTime(0.145, now + 6 * stepDur - 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + totalDur);
+
+    const harmGain = ctx.createGain();
+    harmGain.gain.value = 0.24;
+
+    primaryOsc.connect(gain);
+    harmonicOsc.connect(bp);
+    bp.connect(harmGain);
+    harmGain.connect(gain);
+    gain.connect(this.masterGain);
+
+    primaryOsc.start(now);
+    harmonicOsc.start(now);
+    primaryOsc.stop(now + totalDur + 0.02);
+    harmonicOsc.stop(now + totalDur + 0.02);
+
+    this.activeWarningNodes.push(primaryOsc, harmonicOsc, bp, harmGain, gain);
+
+    // Layer 2: Clear local offline spoken voice callout "Autopilot disconnect!"
+    if (
+      typeof window !== 'undefined' &&
+      'speechSynthesis' in window &&
+      typeof SpeechSynthesisUtterance !== 'undefined'
+    ) {
+      try {
+        const synth = window.speechSynthesis;
+        synth.cancel();
+        const utterance = new SpeechSynthesisUtterance('Autopilot disconnect!');
+        utterance.lang = 'en-US';
+        utterance.rate = 1.12;
+        utterance.pitch = 0.90;
+        utterance.volume = clamp(amcAudio.getEffectiveVolume() * 0.96, 0, 1);
+        if (this.preferredVoice) {
+          utterance.voice = this.preferredVoice;
+        }
+        synth.speak(utterance);
+      } catch {
+        // Web Audio cavalry-charge alarm already played.
+      }
+    }
   }
 
   private stopActiveWarning(): void {
@@ -1176,11 +1257,16 @@ export class FlightAudioSystem {
       this.playCabinGasp(ctx, state.gaspImpulse);
       this.gaspCooldown = 0.9;
     }
+    if (state.apDisconnectCue) {
+      this.playAutopilotDisconnect();
+    }
     if (state.warningCue) {
-      this.playWarningCue(ctx, state.warningCue);
-    } else if (state.raCue) {
+      if (!state.apDisconnectCue) {
+        this.playWarningCue(ctx, state.warningCue);
+      }
+    } else if (state.raCue && !state.apDisconnectCue) {
       this.playRadioAltimeterCue(ctx, state.raCue);
-    } else if (state.atcCue) {
+    } else if (state.atcCue && !state.apDisconnectCue) {
       this.playAtcCue(ctx, state.atcCue);
     }
   }

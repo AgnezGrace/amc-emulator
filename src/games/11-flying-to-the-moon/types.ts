@@ -443,11 +443,89 @@ export type AchievementDef = {
   description: string;
 };
 
+export type AutopilotVerticalMode =
+  | 'ALT_HOLD'
+  | 'VS'
+  | 'FLCH'
+  | 'PITCH_HOLD'
+  | 'APP'
+  | 'AUTOLAND'
+  | 'TOGA';
+
+export type AutopilotEligibility = {
+  eligible: boolean;
+  reason: string | null;
+};
+
+export type AutopilotState = {
+  engaged: boolean;
+  flightDirector: boolean;
+  autoThrottle: boolean;
+  verticalMode: AutopilotVerticalMode;
+  targetAltitudeM: number;       // m MSL (50..1200)
+  targetSpeedKt: number;         // knots IAS (85..215)
+  targetVsMps: number;           // m/s (-10..+12)
+  targetPitchDeg: number;        // degrees (-12..+16)
+  glideslopeCaptured: boolean;
+  flareActive: boolean;
+  rolloutActive: boolean;
+  fdPitchRad: number;            // Flight Director commanded pitch attitude
+  statusText: string;            // Concise FMA readout (no dots)
+  disconnectReason: string | null;
+  pendingDisconnectCue: boolean;
+  speedIntegral: number;
+  pitchIntegral: number;
+  lastCommandPitch: number;
+  lastCommandThrottle: number;
+};
+
+export type MiltronMode =
+  | 'OFF'
+  | 'TAKEOFF'
+  | 'CLIMB'
+  | 'CRUISE'
+  | 'DESCENT'
+  | 'APPROACH'
+  | 'FLARE'
+  | 'ROLLOUT'
+  | 'UPSET_RECOVERY'
+  | 'GO_AROUND'
+  | 'UNRECOVERABLE';
+
+export type MiltronState = {
+  enabled: boolean;
+  mode: MiltronMode;
+  recoverable: boolean;
+  statusLabel: string;
+  targetAltM: number;
+  targetSpeedMps: number;
+  targetPitchRad: number;
+  speedIntegral: number;
+  pitchIntegral: number;
+  trimAccumulator: number;
+  lastThrottle: number;
+  lastPitch: number;
+  lastBrake: number;
+  recoveryTimer: number;
+  unrecoverableAnnounced: boolean;
+};
+
+export type HudNoticeSeverity = 'info' | 'cleared' | 'caution' | 'critical';
+
+export type HudNotice = {
+  title: string;
+  detail: string;
+  severity: HudNoticeSeverity;
+  timer: number;
+  duration: number;
+};
+
 export type FlightEvaluationReport = {
   overallRating: number;       // 0..100 (2 decimal places)
   grade: PerformanceGrade;
   outcome: FlightOutcome;
   safetyFailed: boolean;
+  miltronAssisted: boolean;
   categories: CategoryScores;
   passengersAlive: number;
   passengersTotal: number;
@@ -525,6 +603,10 @@ export type FlightWorld = {
   passengerSummary: PassengerSummary;
   warnings: WarningSystemState;
   approach: ApproachGuidanceState;
+  autopilot: AutopilotState;
+  miltron: MiltronState;
+  miltronAssisted: boolean;
+  hudNotice: HudNotice | null;
   telemetry: FlightTelemetry;
   phase: FlightPhase;
   simTime: number;

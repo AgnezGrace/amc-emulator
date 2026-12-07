@@ -990,6 +990,31 @@ function drawAircraft(
   }
 
   ctx.restore();
+
+  // 9. Subtle Flight Director (FD) pitch command caret ahead of aircraft nose when FD is active
+  if (
+    world.autopilot.flightDirector &&
+    (world.autopilot.engaged || world.autopilot.autoThrottle) &&
+    !world.miltron.enabled &&
+    !ac.onGround &&
+    !ac.crashed
+  ) {
+    ctx.save();
+    ctx.translate(sx, sy + buffetY - groundLiftPx);
+    ctx.rotate(-world.autopilot.fdPitchRad);
+    const fdDist = Math.max(26, 10.5 * s);
+    ctx.strokeStyle = PALETTE.accent;
+    ctx.globalAlpha = 0.72;
+    ctx.lineWidth = 1.5;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(fdDist - 4, -3.5);
+    ctx.lineTo(fdDist + 2, 0);
+    ctx.lineTo(fdDist - 4, 3.5);
+    ctx.stroke();
+    ctx.restore();
+  }
 }
 
 function drawDebugOverlay(
@@ -1106,6 +1131,41 @@ function drawDebugOverlay(
   ctx.restore();
 }
 
+function drawWhiteModalCard(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  accentColor: string,
+  borderColor: string = PALETTE.border
+): void {
+  ctx.save();
+  ctx.shadowColor = 'rgba(15, 23, 42, 0.12)';
+  ctx.shadowBlur = 14;
+  ctx.shadowOffsetX = 0;
+  ctx.shadowOffsetY = 4;
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.98)';
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, 10);
+  ctx.fill();
+  ctx.restore();
+
+  ctx.save();
+  ctx.strokeStyle = borderColor;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, 10);
+  ctx.stroke();
+
+  // Crisp left priority bar (no circular dots)
+  ctx.fillStyle = accentColor;
+  ctx.beginPath();
+  ctx.roundRect(x + 4, y + 6, 3, h - 12, 1.5);
+  ctx.fill();
+  ctx.restore();
+}
+
 function drawInstrumentationHud(
   ctx: CanvasRenderingContext2D,
   world: FlightWorld,
@@ -1115,7 +1175,7 @@ function drawInstrumentationHud(
   const ac = world.aircraft;
   const t = world.terrain;
   const pax = world.passengerSummary;
-  const edge = 14; // Equal left/right content edges (Taste Skill rule 4)
+  const edge = 12;
 
   const iasKnots = Math.round(ac.airspeed * MPS_TO_KNOTS);
   const aglMeters = Math.max(0, Math.round(ac.agl));
@@ -1130,8 +1190,8 @@ function drawInstrumentationHud(
 
   ctx.save();
 
-  // 1. Slim Pure-White Top Telemetry Strip (numeric values + minimal unit suffix, zero redundant text labels)
-  const topH = 30;
+  // 1. Clean-White Top Telemetry Strip with concise abbreviated instrument labels
+  const topH = 38;
   ctx.fillStyle = PALETTE.white;
   ctx.fillRect(0, 0, width, topH);
   ctx.fillStyle = PALETTE.hairline;
@@ -1140,14 +1200,18 @@ function drawInstrumentationHud(
   const innerW = width - edge * 2;
   const colW = innerW / 4;
   const items = [
-    { value: `${iasKnots}`, unit: 'KT', alert: world.warnings.active.OVERSPEED },
-    { value: `${aglMeters}`, unit: 'M', alert: world.warnings.active.TERRAIN || world.warnings.active.PULL_UP },
+    { label: 'SPD', value: `${iasKnots} KT`, alert: world.warnings.active.OVERSPEED },
     {
+      label: 'ALT',
+      value: `${aglMeters} M`,
+      alert: world.warnings.active.TERRAIN || world.warnings.active.PULL_UP,
+    },
+    {
+      label: 'V/S',
       value: `${vsiMps >= 0 ? '+' : ''}${vsiMps.toFixed(1)}`,
-      unit: 'm/s',
       alert: world.warnings.active.SINK_RATE || world.warnings.active.DONT_SINK,
     },
-    { value: distText, unit: '', alert: false },
+    { label: 'DIST', value: distText, alert: false },
   ];
 
   for (let i = 0; i < items.length; i += 1) {
@@ -1156,133 +1220,148 @@ function drawInstrumentationHud(
 
     if (i > 0) {
       ctx.fillStyle = PALETTE.hairline;
-      ctx.fillRect(edge + colW * i, 7, 1, 16);
+      ctx.fillRect(edge + colW * i, 7, 1, topH - 14);
     }
 
     ctx.textAlign = 'center';
+    ctx.fillStyle = it.alert ? PALETTE.alert : PALETTE.muted;
+    ctx.font = `700 7px ${FONT_MONO}`;
+    ctx.fillText(it.label, cx, 12.5);
+
     ctx.fillStyle = it.alert ? PALETTE.alert : PALETTE.ink;
-    ctx.font = `700 11.5px ${FONT_MONO}`;
-    const fullStr = it.unit ? `${it.value} ${it.unit}` : it.value;
-    ctx.fillText(fullStr, cx, 19.5);
+    ctx.font = `700 11px ${FONT_MONO}`;
+    ctx.fillText(it.value, cx, 27.5, colW - 6);
   }
 
-  // Subtle route progress hairline along bottom of top HUD
+  // Subtle route progress bar along bottom edge of top strip
   const routeSpan = Math.max(1, t.arrivalEnd - t.departureStart);
   const progress = clamp((ac.x - t.departureStart) / routeSpan, 0, 1);
   ctx.fillStyle = PALETTE.accent;
   ctx.fillRect(0, topH - 1.5, width * progress, 1.5);
 
-  // 2. Single-Slot Upper Annunciator (Strict Hierarchy: WARNING > Route Pill > ATC Radio)
+  // 2. Single-Slot Upper White Modal Card (Strict Hierarchy: WARNING > NOTICE > ROUTE > ATC)
   const activeWarnings = getActiveWarningsSorted(world.warnings);
   if (activeWarnings.length > 0) {
     const topId: WarningId = activeWarnings[0];
     const def = WARNING_DEFINITIONS[topId];
-    const blink = Math.floor(world.simTime * 4.5) % 2 === 0;
     const isCritical = def.severity === 'critical';
+    const pulse = 0.72 + 0.28 * Math.sin(world.simTime * 11);
 
-    const bannerW = Math.min(innerW, 224);
-    const bannerX = (width - bannerW) * 0.5;
-    const bannerY = topH + 8;
-
-    ctx.fillStyle = isCritical
-      ? blink
-        ? PALETTE.alert
-        : PALETTE.white
-      : PALETTE.cautionBg;
-    ctx.strokeStyle = isCritical ? PALETTE.alert : PALETTE.caution;
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.roundRect(bannerX, bannerY, bannerW, 24, 4);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.fillStyle = isCritical
-      ? blink
-        ? PALETTE.white
-        : PALETTE.alert
-      : '#92400E';
-    ctx.font = `700 10.5px ${FONT_MONO}`;
-    ctx.textAlign = 'center';
-    ctx.fillText(def.text, width * 0.5, bannerY + 15.5);
-  } else if (world.phase === 'ground-prep') {
-    // Minimal single-line route switcher pill (no tutorial prose)
-    const cardW = Math.min(innerW, 214);
+    const cardW = Math.min(innerW, 256);
+    const cardH = 38;
     const cardX = (width - cardW) * 0.5;
-    const cardY = topH + 10;
+    const cardY = topH + 9;
+    const textColor = isCritical ? PALETTE.alert : '#B45309';
+    const borderColor = isCritical ? 'rgba(220, 38, 38, 0.34)' : 'rgba(217, 119, 6, 0.32)';
 
-    ctx.fillStyle = PALETTE.white;
-    ctx.strokeStyle = PALETTE.border;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.roundRect(cardX, cardY, cardW, 26, 4);
-    ctx.fill();
-    ctx.stroke();
+    drawWhiteModalCard(ctx, cardX, cardY, cardW, cardH, textColor, borderColor);
 
-    ctx.fillStyle = PALETTE.accent;
-    ctx.fillRect(cardX, cardY + 5, 2.5, 16);
+    ctx.save();
+    ctx.globalAlpha = isCritical ? pulse : 1;
+    ctx.textAlign = 'center';
+    ctx.fillStyle = textColor;
+    ctx.font = `700 7.5px ${FONT_MONO}`;
+    ctx.fillText(isCritical ? 'MASTER WARNING' : 'CAUTION ADVISORY', width * 0.5, cardY + 13);
+    ctx.restore();
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = textColor;
+    ctx.font = `800 11.5px ${FONT_MONO}`;
+    ctx.fillText(def.text, width * 0.5, cardY + 29, cardW - 22);
+  } else if (world.hudNotice) {
+    const notice = world.hudNotice;
+    const fadeAlpha = clamp(notice.timer / 0.35, 0, 1);
+    const cardW = Math.min(innerW, 268);
+    const cardH = 38;
+    const cardX = (width - cardW) * 0.5;
+    const cardY = topH + 9;
+
+    const priorityColor =
+      notice.severity === 'critical'
+        ? PALETTE.alert
+        : notice.severity === 'caution'
+          ? '#B45309'
+          : notice.severity === 'cleared'
+            ? PALETTE.cleared
+            : PALETTE.accent;
+
+    ctx.save();
+    ctx.globalAlpha = fadeAlpha;
+    drawWhiteModalCard(ctx, cardX, cardY, cardW, cardH, priorityColor, PALETTE.border);
 
     ctx.textAlign = 'left';
+    ctx.fillStyle = priorityColor;
+    ctx.font = `800 9px ${FONT_MONO}`;
+    ctx.fillText(notice.title, cardX + 14, cardY + 15, cardW - 22);
+
+    ctx.fillStyle = PALETTE.graphite;
+    ctx.font = `600 8px ${FONT_MONO}`;
+    ctx.fillText(notice.detail, cardX + 14, cardY + 28.5, cardW - 22);
+    ctx.restore();
+  } else if (world.phase === 'ground-prep') {
+    const cardW = Math.min(innerW, 248);
+    const cardH = 36;
+    const cardX = (width - cardW) * 0.5;
+    const cardY = topH + 9;
+
+    drawWhiteModalCard(ctx, cardX, cardY, cardW, cardH, PALETTE.accent, PALETTE.border);
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = PALETTE.muted;
+    ctx.font = `700 7px ${FONT_MONO}`;
+    ctx.fillText('ROUTE', cardX + 14, cardY + 12.5);
+
     ctx.fillStyle = PALETTE.ink;
     ctx.font = `700 9.5px ${FONT_MONO}`;
-    ctx.fillText(world.scenario.name, cardX + 10, cardY + 16.5);
+    ctx.fillText(world.scenario.name, cardX + 14, cardY + 26.5, cardW - 92);
 
     ctx.textAlign = 'right';
     ctx.fillStyle = PALETTE.accent;
-    ctx.font = `700 9px ${FONT_MONO}`;
-    ctx.fillText(`${(world.scenario.routeDistance / 1000).toFixed(1)}KM ▸`, cardX + cardW - 9, cardY + 16.5);
+    ctx.font = `700 8.5px ${FONT_MONO}`;
+    ctx.fillText(
+      `${(world.scenario.routeDistance / 1000).toFixed(1)}KM | NEXT`,
+      cardX + cardW - 10,
+      cardY + 21.5
+    );
   } else if (world.approach.activeAtcMessage) {
-    // Compact ATC Tower VHF Telemetry Strip (concise frequency + clearance code)
+    // Clean White Floating ATC Tower Radio Card (no circular TX dot!)
     const msg = world.approach.activeAtcMessage;
     const fadeAlpha = clamp(world.approach.activeAtcTimer / 0.45, 0, 1);
-    const stripW = Math.min(innerW, 276);
-    const stripX = (width - stripW) * 0.5;
-    const stripY = topH + 8;
-    const stripH = 24;
+    const cardW = Math.min(innerW, 286);
+    const cardH = 38;
+    const cardX = (width - cardW) * 0.5;
+    const cardY = topH + 9;
     const isTx = world.approach.atcTransmittingTimer > 0;
-    const txDotOn = isTx && Math.floor(world.simTime * 7) % 2 === 0;
 
     const accentColor =
       msg.severity === 'cleared'
         ? PALETTE.cleared
         : msg.severity === 'advisory'
-          ? PALETTE.caution
+          ? '#B45309'
           : PALETTE.accent;
 
     ctx.save();
     ctx.globalAlpha = fadeAlpha;
-    ctx.fillStyle = msg.severity === 'cleared' ? PALETTE.clearedBg : PALETTE.white;
-    ctx.strokeStyle = msg.severity === 'cleared' ? '#A7F3D0' : PALETTE.border;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.roundRect(stripX, stripY, stripW, stripH, 4);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.fillStyle = accentColor;
-    ctx.fillRect(stripX, stripY + 4, 2.5, stripH - 8);
-
-    ctx.fillStyle = isTx ? (txDotOn ? accentColor : PALETTE.border) : accentColor;
-    ctx.beginPath();
-    ctx.arc(stripX + 10, stripY + stripH * 0.5, 2.1, 0, Math.PI * 2);
-    ctx.fill();
+    drawWhiteModalCard(ctx, cardX, cardY, cardW, cardH, accentColor, PALETTE.border);
 
     ctx.textAlign = 'left';
-    ctx.fillStyle = PALETTE.graphite;
+    ctx.fillStyle = accentColor;
     ctx.font = `700 7.5px ${FONT_MONO}`;
-    ctx.fillText(msg.frequency, stripX + 16, stripY + 15);
+    ctx.fillText(
+      `${msg.station} | VHF ${msg.frequency}${isTx ? ' | TX' : ''}`,
+      cardX + 14,
+      cardY + 13.5,
+      cardW - 22
+    );
 
-    const sepX = stripX + 46;
-    ctx.fillStyle = PALETTE.hairline;
-    ctx.fillRect(sepX, stripY + 5, 1, stripH - 10);
-
-    ctx.fillStyle = PALETTE.ink;
-    ctx.font = `600 8.5px ${FONT_SANS}`;
-    ctx.fillText(msg.bannerText, sepX + 7, stripY + 15, stripW - 58);
+    ctx.fillStyle = msg.severity === 'cleared' ? '#065F46' : msg.severity === 'advisory' ? '#92400E' : PALETTE.ink;
+    ctx.font = `600 8.8px ${FONT_SANS}`;
+    ctx.fillText(msg.bannerText, cardX + 14, cardY + 28, cardW - 22);
     ctx.restore();
   }
 
-  // 4. Ultra-Slim Iconic Bottom Telemetry Bar (zero text labels — pure visual gauges & status pips)
-  const barH = 24;
+  // 3. Clean-White Bottom Telemetry Strip with concise abbreviated labels (ZERO circular dots!)
+  const barH = 30;
   const barY = height - barH;
   ctx.fillStyle = PALETTE.white;
   ctx.fillRect(0, barY, width, barH);
@@ -1292,61 +1371,89 @@ function drawInstrumentationHud(
   const fuelPct = ac.initialFuelMass > 0 ? clamp(ac.fuelMass / ac.initialFuelMass, 0, 1) : 0;
   const intPct = clamp(ac.structuralIntegrity, 0, 1);
 
-  // Left-to-right compact iconic bars: [Thrust/RPM] [Fuel] [Integrity] [Cabin Dot]
-  const iconGaugeGap = 12;
-  const statusDotW = 14;
-  const availW = innerW - statusDotW - iconGaugeGap * 3;
-  const segW = availW / 3;
+  const gaugeGap = 10;
+  const cabColW = 48;
+  const availW = innerW - cabColW - gaugeGap * 3;
+  const segW = Math.max(40, availW / 3);
 
-  // 4a. Engine Thrust / RPM bar (flame/chevron glyph)
-  drawIconMicroGauge(
+  // 3a. Thrust / Reverse bar
+  drawLabeledMicroGauge(
     ctx,
     edge,
-    barY + 6,
+    barY + 5,
     segW,
-    'thrust',
+    ac.reverseThrust ? 'REV' : 'THR',
     ac.reverseThrust ? ac.rpm : ac.throttle,
-    ac.reverseThrust ? PALETTE.caution : PALETTE.ink,
+    ac.reverseThrust ? '#B45309' : PALETTE.ink,
     ac.rpm
   );
 
-  // 4b. Fuel bar (droplet glyph)
-  drawIconMicroGauge(
+  // 3b. Fuel bar
+  drawLabeledMicroGauge(
     ctx,
-    edge + segW + iconGaugeGap,
-    barY + 6,
+    edge + segW + gaugeGap,
+    barY + 5,
     segW,
-    'fuel',
+    'FUEL',
     fuelPct,
     fuelPct < 0.2 ? PALETTE.alert : PALETTE.graphite
   );
 
-  // 4c. Structural integrity bar (shield glyph)
-  drawIconMicroGauge(
+  // 3c. Structural integrity bar
+  drawLabeledMicroGauge(
     ctx,
-    edge + (segW + iconGaugeGap) * 2,
-    barY + 6,
+    edge + (segW + gaugeGap) * 2,
+    barY + 5,
     segW,
-    'integrity',
+    'STR',
     intPct,
     intPct < 0.5 ? PALETTE.alert : PALETTE.graphite
   );
 
-  // 4d. Minimal cabin condition dot (no text label)
+  // 3d. Cabin text status (NO circular status dot!)
   const cabSevere =
     pax.deceased > 0 ||
     pax.injured > 0 ||
     pax.cabinAudioState === 'screaming' ||
     pax.cabinAudioState === 'panic';
   const cabTense = pax.cabinAudioState === 'nervous' || pax.cabinAudioState === 'gasps';
-  const dotX = width - edge - 5;
-  const dotY = barY + barH * 0.5 + 0.5;
-  ctx.fillStyle = cabSevere ? PALETTE.alert : cabTense ? PALETTE.caution : PALETTE.cleared;
-  ctx.beginPath();
-  ctx.arc(dotX, dotY, 3.2, 0, Math.PI * 2);
-  ctx.fill();
+  const cabX = width - edge - cabColW * 0.5;
+  ctx.textAlign = 'center';
+  ctx.fillStyle = PALETTE.muted;
+  ctx.font = `700 6.5px ${FONT_MONO}`;
+  ctx.fillText('CAB', cabX, barY + 11.5);
 
-  // Crisp GPWS Radio Altimeter Callout Stamp above bottom strip (numbers/MINIMUMS/RETARD only)
+  ctx.fillStyle = cabSevere ? PALETTE.alert : cabTense ? '#B45309' : PALETTE.cleared;
+  ctx.font = `800 8.5px ${FONT_MONO}`;
+  ctx.fillText(cabSevere ? 'ALT' : cabTense ? 'TNS' : 'OK', cabX, barY + 23.5);
+
+  // 4. Lower-Left Clean White FMA Status Chip (MILTRON or AP / A/THR active — never overlaps center RA pill)
+  const showMiltronChip = world.miltron.enabled;
+  const showApChip = !showMiltronChip && (world.autopilot.engaged || world.autopilot.autoThrottle);
+  if (showMiltronChip || showApChip) {
+    const chipText = showMiltronChip ? world.miltron.statusLabel : world.autopilot.statusText;
+    const chipColor = showMiltronChip
+      ? world.miltron.recoverable
+        ? PALETTE.cleared
+        : PALETTE.alert
+      : PALETTE.accent;
+
+    ctx.save();
+    ctx.font = `700 7.8px ${FONT_MONO}`;
+    const maxChipW = Math.min(168, width * 0.52);
+    const chipW = Math.min(maxChipW, ctx.measureText(chipText).width + 20);
+    const chipH = 22;
+    const chipX = edge;
+    const chipY = barY - chipH - 7;
+
+    drawWhiteModalCard(ctx, chipX, chipY, chipW, chipH, chipColor, PALETTE.border);
+    ctx.fillStyle = chipColor;
+    ctx.textAlign = 'left';
+    ctx.fillText(chipText, chipX + 11, chipY + 14, chipW - 16);
+    ctx.restore();
+  }
+
+  // 5. Clean White Floating GPWS Radio Altimeter Callout Card (right-aligned when FMA chip is present, else centered)
   if (world.approach.activeRaCallout && !ac.onGround && !ac.crashed) {
     const calloutId = world.approach.activeRaCallout;
     const isAdvisory = calloutId === 'RETARD' || calloutId === '200';
@@ -1355,93 +1462,67 @@ function drawInstrumentationHud(
 
     ctx.save();
     ctx.globalAlpha = raAlpha;
-    ctx.font = `700 9px ${FONT_MONO}`;
+    ctx.font = `800 9px ${FONT_MONO}`;
     const textW = ctx.measureText(labelText).width;
-    const pillW = Math.max(46, textW + 14);
-    const pillH = 18;
-    const pillX = (width - pillW) * 0.5;
-    const pillY = barY - pillH - 6;
+    const pillW = Math.max(54, textW + 20);
+    const pillH = 22;
+    const pillX =
+      showMiltronChip || showApChip
+        ? width - edge - pillW
+        : (width - pillW) * 0.5;
+    const pillY = barY - pillH - 7;
+    const accentColor = isAdvisory ? '#B45309' : PALETTE.ink;
 
-    ctx.fillStyle = isAdvisory ? PALETTE.cautionBg : PALETTE.white;
-    ctx.strokeStyle = isAdvisory ? PALETTE.caution : PALETTE.ink;
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.roundRect(pillX, pillY, pillW, pillH, 3);
-    ctx.fill();
-    ctx.stroke();
+    drawWhiteModalCard(ctx, pillX, pillY, pillW, pillH, accentColor, PALETTE.border);
 
-    ctx.fillStyle = isAdvisory ? '#92400E' : PALETTE.ink;
+    ctx.fillStyle = accentColor;
     ctx.textAlign = 'center';
-    ctx.fillText(labelText, width * 0.5, pillY + 12.2);
+    ctx.fillText(labelText, pillX + pillW * 0.5 + 2, pillY + 14.2);
     ctx.restore();
   }
 
   ctx.restore();
 }
 
-function drawIconMicroGauge(
+function drawLabeledMicroGauge(
   ctx: CanvasRenderingContext2D,
   x: number,
   y: number,
   w: number,
-  kind: 'thrust' | 'fuel' | 'integrity',
+  label: string,
   ratio: number,
   color: string,
   markerRatio?: number
 ): void {
-  const iconW = 11;
-  const cx = x + 4.5;
-  const cy = y + 6;
-
+  const clamped = clamp(ratio, 0, 1);
   ctx.save();
-  ctx.strokeStyle = color;
-  ctx.fillStyle = color;
-  ctx.lineWidth = 1.2;
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
+  ctx.font = `700 6.8px ${FONT_MONO}`;
+  ctx.fillStyle = PALETTE.muted;
+  ctx.textAlign = 'left';
+  ctx.fillText(label, x, y + 6.5);
 
-  if (kind === 'thrust') {
-    // Minimal turbine / forward chevron glyph
+  ctx.fillStyle = color;
+  ctx.textAlign = 'right';
+  ctx.fillText(`${Math.round(clamped * 100)}%`, x + w, y + 6.5);
+
+  const trackY = y + 12.5;
+  const trackH = 4;
+  ctx.fillStyle = PALETTE.hairline;
+  ctx.beginPath();
+  ctx.roundRect(x, trackY, w, trackH, 2);
+  ctx.fill();
+
+  if (clamped > 0.005) {
+    ctx.fillStyle = color;
     ctx.beginPath();
-    ctx.moveTo(cx - 2.5, cy - 3.2);
-    ctx.lineTo(cx + 2.5, cy);
-    ctx.lineTo(cx - 2.5, cy + 3.2);
-    ctx.stroke();
-  } else if (kind === 'fuel') {
-    // Minimal fuel drop glyph
-    ctx.beginPath();
-    ctx.moveTo(cx, cy - 3.6);
-    ctx.quadraticCurveTo(cx + 3.2, cy + 0.6, cx, cy + 3.4);
-    ctx.quadraticCurveTo(cx - 3.2, cy + 0.6, cx, cy - 3.6);
-    ctx.stroke();
-  } else {
-    // Minimal airframe shield glyph
-    ctx.beginPath();
-    ctx.moveTo(cx, cy - 3.6);
-    ctx.lineTo(cx + 3.1, cy - 1.8);
-    ctx.lineTo(cx + 2.4, cy + 1.8);
-    ctx.lineTo(cx, cy + 3.6);
-    ctx.lineTo(cx - 2.4, cy + 1.8);
-    ctx.lineTo(cx - 3.1, cy - 1.8);
-    ctx.closePath();
-    ctx.stroke();
+    ctx.roundRect(x, trackY, Math.max(3, w * clamped), trackH, 2);
+    ctx.fill();
   }
 
-  const barX = x + iconW;
-  const barW = Math.max(16, w - iconW);
-  const trackY = cy - 2;
-  const trackH = 4;
-
-  ctx.fillStyle = PALETTE.hairline;
-  ctx.fillRect(barX, trackY, barW, trackH);
-
-  ctx.fillStyle = color;
-  ctx.fillRect(barX, trackY, barW * clamp(ratio, 0, 1), trackH);
-
   if (markerRatio !== undefined) {
-    const mx = barX + barW * clamp(markerRatio, 0, 1);
+    const mx = x + w * clamp(markerRatio, 0, 1);
     ctx.fillStyle = PALETTE.accent;
-    ctx.fillRect(mx - 1, trackY - 2, 2, trackH + 4);
+    ctx.fillRect(mx - 1, trackY - 1.5, 2, trackH + 3);
   }
   ctx.restore();
 }
@@ -1489,11 +1570,10 @@ function drawPostFlightReport(
   if (!report) return;
 
   ctx.save();
-  // Pure clean-white Swiss editorial aviation sheet
   ctx.fillStyle = PALETTE.white;
   ctx.fillRect(0, 0, width, height);
 
-  const pad = 16; // Equal left/right content edges
+  const pad = 16;
   const innerW = width - pad * 2;
 
   const outcomeLabel =
@@ -1503,7 +1583,6 @@ function drawPostFlightReport(
         ? 'EMERGENCY LANDING'
         : 'CATASTROPHIC CRASH';
 
-  // Top hairline header
   ctx.fillStyle = report.safetyFailed ? PALETTE.alert : PALETTE.ink;
   ctx.font = `700 9px ${FONT_MONO}`;
   ctx.textAlign = 'left';
@@ -1517,14 +1596,12 @@ function drawPostFlightReport(
   ctx.fillRect(pad, 27, innerW, 1);
 
   if (world.reportPage === 0) {
-    // Dominant Rating Percentage (Primary Hierarchy #1)
     const ratingStr = `${report.overallRating.toFixed(1)}%`;
     ctx.fillStyle = PALETTE.ink;
     ctx.font = `800 ${Math.min(42, Math.max(30, width * 0.11))}px ${FONT_MONO}`;
     ctx.textAlign = 'left';
     ctx.fillText(ratingStr, pad, 72);
 
-    // Architectural framed Grade stamp on right
     const badgeSize = 44;
     const badgeX = width - pad - badgeSize;
     const badgeY = 36;
@@ -1541,14 +1618,19 @@ function drawPostFlightReport(
     ctx.textAlign = 'center';
     ctx.fillText(report.grade, badgeX + badgeSize * 0.5, badgeY + 30);
 
-    // Best rating & route subline
     const bestPct = (world.saveData.bestRating / 100).toFixed(1);
-    ctx.fillStyle = PALETTE.muted;
-    ctx.font = `500 8.5px ${FONT_MONO}`;
+    ctx.fillStyle = report.miltronAssisted ? PALETTE.cleared : PALETTE.muted;
+    ctx.font = `600 8.2px ${FONT_MONO}`;
     ctx.textAlign = 'left';
-    ctx.fillText(`BEST ${bestPct}%  ·  ${world.scenario.name}`, pad, 88);
+    ctx.fillText(
+      report.miltronAssisted
+        ? `MILTRON ASSISTED | NO ACHIEVEMENTS`
+        : `BEST ${bestPct}% | ${world.scenario.name}`,
+      pad,
+      88,
+      innerW
+    );
 
-    // 5 Precision Category Bars (Secondary Hierarchy #2)
     const cats = [
       { label: 'TAKEOFF', val: report.categories.takeoff },
       { label: 'STABILITY', val: report.categories.stability },
@@ -1578,13 +1660,11 @@ function drawPostFlightReport(
       curY += rowH;
     }
 
-    // Hairline divider
     curY += 6;
     ctx.fillStyle = PALETTE.hairline;
     ctx.fillRect(pad, curY, innerW, 1);
     curY += 13;
 
-    // 2-column Flight Telemetry Ledger (Tertiary Hierarchy #3)
     const halfW = (innerW - 14) * 0.5;
     const metrics: [string, string][] = [
       ['PAX SURV', `${report.passengersAlive}/${report.passengersTotal}`],
@@ -1617,7 +1697,6 @@ function drawPostFlightReport(
 
     curY += 5 * 13.5 + 8;
 
-    // Editorial left-accented passenger feedback (or neutral incident report)
     const quoteBoxH = Math.min(46, Math.max(32, height - curY - 36));
     ctx.fillStyle = report.safetyFailed ? '#FEF2F2' : PALETTE.alabaster;
     ctx.fillRect(pad, curY, innerW, quoteBoxH);
@@ -1647,11 +1726,10 @@ function drawPostFlightReport(
       }
     }
   } else {
-    // Page 2: Route Selector & Achievements Logbook on pure white
     ctx.fillStyle = PALETTE.muted;
     ctx.font = `600 8px ${FONT_MONO}`;
     ctx.textAlign = 'left';
-    ctx.fillText('NEXT ROUTE (↑ / ↓)', pad, 42);
+    ctx.fillText('NEXT ROUTE (UP / DOWN)', pad, 42);
 
     const preset = SCENARIO_PRESETS[world.saveData.selectedScenario] ?? SCENARIO_PRESETS[0];
     ctx.fillStyle = PALETTE.alabaster;
@@ -1669,7 +1747,7 @@ function drawPostFlightReport(
     ctx.font = `500 8px ${FONT_MONO}`;
     ctx.textAlign = 'right';
     ctx.fillText(
-      `${preset.passengerCount} PAX · WIND ${preset.baseWindX > 0 ? '+' : ''}${preset.baseWindX}m/s`,
+      `${preset.passengerCount} PAX | WIND ${preset.baseWindX > 0 ? '+' : ''}${preset.baseWindX}m/s`,
       width - pad - 8,
       63
     );
@@ -1699,13 +1777,12 @@ function drawPostFlightReport(
     }
   }
 
-  // Clean hairline footer bar
   ctx.fillStyle = PALETTE.hairline;
   ctx.fillRect(pad, height - 24, innerW, 1);
   ctx.fillStyle = PALETTE.graphite;
   ctx.font = `600 8px ${FONT_MONO}`;
   ctx.textAlign = 'center';
-  ctx.fillText('TAP OR ACTION: FLY AGAIN   ·   ◄ / ► PAGE', width * 0.5, height - 9);
+  ctx.fillText('TAP: FLY AGAIN  |  < / > PAGE', width * 0.5, height - 9);
 
   ctx.restore();
 }
