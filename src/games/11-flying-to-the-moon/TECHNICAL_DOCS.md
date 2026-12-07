@@ -64,9 +64,9 @@ All visual, audio, and data assets in `src/games/11-flying-to-the-moon/` are **1
 
 | Asset Category | Origin | License | External Files |
 |---|---|---|---|
-| Aircraft, terrain, runway, moon, HUD, and report graphics | Original procedural Canvas 2D / inline SVG geometry | Project native (original work) | None |
-| Engine, wind, stall buffet, creaking, gear rolling, impact, and cabin ambience audio | Original Web Audio API procedural synthesis (`audio.ts`) | Project native (original work) | None |
-| Cockpit warning callouts (`PULL UP!`, `STALL!`, `TERRAIN!`, `SINK RATE!`, `OVERSPEED!`, `LOW FUEL!`, `ENGINE FAILURE!`, `DON'T SINK!`, `TOO LOW, GEAR!`) | Original Web Audio API synthetic aviation-inspired annunciator cadences + visual Canvas HUD banners | Project native (original work) | None |
+| Aircraft, terrain, runway, moon, vernier altimeter, HUD, and report graphics | Original procedural Canvas 2D / inline SVG geometry (clean-white architectural AMC theme) | Project native (original work) | None |
+| Engine turbine core, N1 spool whine, jet exhaust rush, dual-band aerodynamic wind, stall buffet/shaker, creaking, tire chirp, runway joints, and cabin ambience | Original Web Audio API procedural synthesis (`audio.ts`) | Project native (original work) | None |
+| Cockpit warning callouts (`PULL UP!`, `STALL!`, `TERRAIN!`, `SINK RATE!`, `OVERSPEED!`, `LOW FUEL!`, `ENGINE FAILURE!`, `DON'T SINK!`, `TOO LOW, GEAR!`) | Original Web Audio API aviation alert cadences (GPWS whoop-whoop, stall cricket, overspeed clacker, cavalry chime) + local browser Web Speech API spoken voice callouts + visual Canvas HUD banners | Project native / local OS speech engine (100% offline, zero external files) | None |
 | Passenger feedback lines & achievement copy | Original authored text (`evaluation.ts`, `config.ts`) | Project native (original work) | None |
 
 No third-party audio samples, flight simulator recordings, copyrighted textures, or external network assets are bundled or fetched. The cartridge operates 100% offline.

@@ -110,9 +110,9 @@ export function createFlightWorld(options: CreateFlightWorldOptions = {}): Fligh
     reportSettleTimer: 0,
     reportPage: 0,
     camera: {
-      x: aircraft.x + 28,
-      y: aircraft.y + 10,
-      zoom: 5.2,
+      x: aircraft.x,
+      y: aircraft.y + 4,
+      zoom: 3.45,
     },
     debugEnabled: Boolean(options.debugEnabled),
     saveData,
@@ -127,6 +127,7 @@ export function createFlightWorld(options: CreateFlightWorldOptions = {}): Fligh
     wasAirborne: false,
     wasStalled: false,
     lastAudioImpact: 0,
+    lastAudioImpactSurface: null,
     lastAudioCreak: 0,
     lastAudioTailStrike: false,
   };
@@ -305,6 +306,7 @@ export function stepFlightFixed(
   // Track discrete audio spikes for the frame renderer/audio bridge
   if (events.touchdownImpactSpeed > world.lastAudioImpact) {
     world.lastAudioImpact = events.touchdownImpactSpeed;
+    world.lastAudioImpactSurface = events.touchdownSurface;
   }
   if (events.structuralCreak > world.lastAudioCreak) {
     world.lastAudioCreak = events.structuralCreak;
@@ -420,21 +422,32 @@ export function stepFlightFixed(
 
 function updateCamera(world: FlightWorld, dt: number): void {
   const ac = world.aircraft;
-  const speedNorm = clamp(ac.groundSpeed / 95, 0, 1.2);
-  const aglNorm = clamp(ac.agl / 240, 0, 1);
+  const speedNorm = clamp(ac.groundSpeed / 95, 0, 1.15);
+  const aglNorm = clamp(ac.agl / 260, 0, 1);
 
-  // Zoom out smoothly with speed & altitude for generous forward visibility
-  const targetZoom = clamp(5.4 - speedNorm * 1.9 - aglNorm * 1.3, 2.1, 5.4);
-  const lookAheadX = 16 + ac.vx * 0.72;
-  const lookAheadY = 6 + clamp(ac.vy * 0.35, -18, 22);
+  // Smooth zoom: crisp close view on runway (3.4 px/m), wider horizon at cruise (1.85 px/m)
+  const targetZoom = clamp(3.45 - speedNorm * 0.95 - aglNorm * 0.65, 1.85, 3.45);
 
-  const targetX = ac.x + lookAheadX;
-  const targetY = Math.max(ac.y + lookAheadY, ac.y - ac.agl * 0.45 + 14);
+  // Keep camera centered tightly on the aircraft's reference point;
+  // horizontal framing (28% from left edge) is handled in screen space by renderer.ts,
+  // so high forward airspeed can NEVER push the aircraft off the left edge!
+  const gentleLeadX = clamp(ac.ax * 0.35, -3.5, 4.5);
+  const targetX = ac.x + gentleLeadX;
 
-  const alpha = 1 - Math.exp(-5.5 * dt);
-  world.camera.x += (targetX - world.camera.x) * alpha;
-  world.camera.y += (targetY - world.camera.y) * alpha;
-  world.camera.zoom += (targetZoom - world.camera.zoom) * alpha;
+  // Vertical framing: show runway/ground cleanly when low, follow aircraft smoothly aloft
+  const groundBias = ac.agl < 30 ? (30 - ac.agl) * 0.14 : 0;
+  const targetY = ac.y + groundBias + clamp(ac.vy * 0.14, -4.5, 4.5);
+
+  const posAlpha = 1 - Math.exp(-9.5 * dt);
+  const zoomAlpha = 1 - Math.exp(-4.2 * dt);
+
+  world.camera.x += (targetX - world.camera.x) * posAlpha;
+  world.camera.y += (targetY - world.camera.y) * posAlpha;
+  world.camera.zoom += (targetZoom - world.camera.zoom) * zoomAlpha;
+
+  // Hard safety tether: camera may never lag more than 6m horizontally or 8m vertically behind aircraft
+  world.camera.x = clamp(world.camera.x, ac.x - 6, ac.x + 8);
+  world.camera.y = clamp(world.camera.y, ac.y - 8, ac.y + 10);
 }
 
 /**

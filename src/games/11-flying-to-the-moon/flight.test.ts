@@ -18,6 +18,8 @@ import { createInitialPassengerSummary, createPassengers, stepPassengers } from 
 import { WARNING_DEFINITIONS, createWarningSystemState, updateWarningSystem } from './warnings';
 import { evaluateFlightPerformance } from './evaluation';
 import { createFixedFlightRunner, createFlightWorld, stepFlightFixed } from './engine';
+import { getAircraftScreenPosition } from './renderer';
+import { FlightAudioSystem } from './audio';
 import { acceptsFlightSave, deserializeFlightSave, serializeFlightSave } from './save';
 import flyingToTheMoonGame from './index';
 import type { FlightControlInputs, FlightWorld } from './types';
@@ -807,4 +809,54 @@ test('25. Emergency landing after engine failure and failed takeoff outcomes pro
   assert.ok(loserReport.newlyUnlockedAchievements.includes('the-loser'));
   assert.ok(loserReport.feedbackComment.startsWith('INCIDENT REPORT:'));
 });
+
+test('26. Aircraft remains strictly inside visible mobile viewport across takeoff, climb, high-speed flight, dive, and landing', () => {
+  const world = createFlightWorld({ scenarioIndex: 0 });
+  const mobileW = 340;
+  const mobileH = 440;
+
+  for (let i = 0; i < 120 * 150 && world.phase !== 'complete'; i += 1) {
+    const input = computeAutopilotInput(world);
+    stepFlightFixed(world, input, FIXED_DT);
+
+    // Check every 10th step (12 Hz) across the entire flight
+    if (i % 10 === 0) {
+      const { sx, sy } = getAircraftScreenPosition(world, mobileW, mobileH);
+      assert.ok(
+        sx >= mobileW * 0.18 && sx <= mobileW * 0.40,
+        `Aircraft sx=${sx.toFixed(1)} escaped safe X frame on ${mobileW}px viewport at vx=${world.aircraft.vx.toFixed(1)}`
+      );
+      assert.ok(
+        sy >= mobileH * 0.25 && sy <= mobileH * 0.76,
+        `Aircraft sy=${sy.toFixed(1)} escaped safe Y frame on ${mobileH}px viewport at vy=${world.aircraft.vy.toFixed(1)}`
+      );
+    }
+  }
+
+  // Also test extreme 135 m/s overspeed dive on narrow 320px screen
+  world.aircraft.vx = 135;
+  world.aircraft.vy = -28;
+  const extreme = getAircraftScreenPosition(world, 320, 400);
+  assert.ok(extreme.sx >= 320 * 0.18 && extreme.sx <= 320 * 0.42);
+  assert.ok(extreme.sy >= 400 * 0.25 && extreme.sy <= 400 * 0.76);
+
+  // Verify FlightAudioSystem cleans up safely when warnings are triggered and disposed
+  const audio = new FlightAudioSystem();
+  audio.update(
+    {
+      aircraft: world.aircraft,
+      cabinState: 'calm',
+      gaspImpulse: 0,
+      warningCue: 'STALL',
+      impactSpeed: 0,
+      impactSurface: null,
+      tailStrike: false,
+      structuralCreak: 0,
+      paused: false,
+    },
+    0.016
+  );
+  audio.dispose();
+});
+
 
