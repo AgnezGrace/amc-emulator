@@ -169,6 +169,7 @@ export function createFlyingToTheMoonEngine(
             gaspImpulse: 0,
             warningCue: null,
             impactSpeed: 0,
+            impactSurface: null,
             tailStrike: false,
             structuralCreak: 0,
             paused: true,
@@ -187,10 +188,12 @@ export function createFlyingToTheMoonEngine(
       runner.step(world, dt, controlInputs);
 
       const impactSpeed = world.lastAudioImpact;
+      const impactSurface = world.lastAudioImpactSurface;
       const structuralCreak = world.lastAudioCreak;
       const tailStrike = world.lastAudioTailStrike;
       const warningCue = world.warnings.pendingAudioCue;
       world.lastAudioImpact = 0;
+      world.lastAudioImpactSurface = null;
       world.lastAudioCreak = 0;
       world.lastAudioTailStrike = false;
       world.warnings.pendingAudioCue = null;
@@ -202,6 +205,7 @@ export function createFlyingToTheMoonEngine(
           gaspImpulse: world.passengerSummary.gaspImpulse,
           warningCue,
           impactSpeed,
+          impactSurface,
           tailStrike,
           structuralCreak,
           paused: false,

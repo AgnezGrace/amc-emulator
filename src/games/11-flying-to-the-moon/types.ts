@@ -476,6 +476,7 @@ export type FlightWorld = {
   wasAirborne: boolean;
   wasStalled: boolean;
   lastAudioImpact: number;
+  lastAudioImpactSurface: SurfaceType | null;
   lastAudioCreak: number;
   lastAudioTailStrike: boolean;
 };
