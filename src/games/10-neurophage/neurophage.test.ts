@@ -1083,8 +1083,8 @@ test('19. White Labyrinth layout matches JSON source, preserves 180-deg symmetry
   const world = createNeurophageWorld(2020);
   assert.equal(world.layout, 'labyrinth');
   assert.equal(world.walls.length, WHITE_LABYRINTH_WALLS.length);
-  assert.ok(distanceToNearestObstacle(world, world.player.x, world.player.y) > 40);
-  assert.ok(distanceToNearestObstacle(world, world.enemy.x, world.enemy.y) > 40);
+  assert.ok(distanceToNearestObstacle(world, world.player.x, world.player.y) >= world.player.bodyRadius * 3);
+  assert.ok(distanceToNearestObstacle(world, world.enemy.x, world.enemy.y) >= world.enemy.bodyRadius * 3);
   assert.equal(
     hasLineOfSight(world, world.player.x, world.player.y, world.enemy.x, world.enemy.y),
     false,
@@ -1101,17 +1101,17 @@ test('19. White Labyrinth layout matches JSON source, preserves 180-deg symmetry
       if (field[i] >= 0) reachableCells += 1;
     }
   }
-  assert.ok(freeCells > 300);
+  assert.ok(freeCells > 350);
   assert.equal(reachableCells, freeCells, 'All free labyrinth cells must be connected');
-  assert.ok(field[nearestFreeCell(world.nav, world.enemy.x, world.enemy.y)] > 15);
+  assert.ok(field[nearestFreeCell(world.nav, world.enemy.x, world.enemy.y)] > 20);
 });
 
-test('20. White Labyrinth walls block movement & strikes through cover, project taps cleanly, and support full-maze pathing', () => {
+test('20. White Labyrinth walls block movement, strikes & limbs through cover, project taps cleanly, and support full-maze pathing', () => {
   const world = createNeurophageWorld(2121);
   world.phase = 'playing';
   world.openingTimer = 0;
 
-  // Tapping directly inside the central pillar projects to a free navigable point
+  // Tapping directly inside the central monolith projects to a free navigable point
   const tapInWall = handleArenaTap(world, 180, 320);
   assert.equal(tapInWall.kind, 'move');
   assert.equal(world.player.intent.kind, 'move');
@@ -1122,13 +1122,13 @@ test('20. White Labyrinth walls block movement & strikes through cover, project 
     );
   }
 
-  // Place player and enemy on opposite sides of the central pillar (144..216, 304..336):
-  // Strikes must NOT trigger or land through the solid wall!
+  // Place player and enemy on opposite sides of the central barrier (116..244, 312..328):
+  // Strikes must NOT trigger or land through the solid thick wall!
   world.player.x = 180;
-  world.player.y = 365;
+  world.player.y = 350;
   world.player.angle = -Math.PI * 0.5;
   world.enemy.x = 180;
-  world.enemy.y = 275;
+  world.enemy.y = 290;
   world.enemy.angle = Math.PI * 0.5;
   world.bot.decisionTimer = 999;
   world.bot.commitmentTimer = 999;
@@ -1140,27 +1140,46 @@ test('20. White Labyrinth walls block movement & strikes through cover, project 
   }
   assert.equal(world.player.hitsLanded, 0, 'Cannot hit through central labyrinth wall');
 
-  // Full maze traversal from bottom spawn (180, 486) around baffles & central pillar to top chamber (180, 154)
+  // Full maze traversal from bottom chamber (180, 530) through intricate corridors to top chamber (180, 110)
   const navWorld = createNeurophageWorld(2222);
   navWorld.phase = 'playing';
   navWorld.openingTimer = 0;
-  navWorld.enemy.x = 46;
-  navWorld.enemy.y = 46;
+  navWorld.enemy.x = 36;
+  navWorld.enemy.y = 42;
   navWorld.bot.decisionTimer = 999;
   navWorld.bot.commitmentTimer = 999;
 
-  handleArenaTap(navWorld, 180, 154);
-  for (let i = 0; i < 180; i += 1) {
+  handleArenaTap(navWorld, 180, 110);
+  for (let i = 0; i < 360; i += 1) {
     stepNeurophageFixed(navWorld, NEUROPHAGE_CONFIG.fixedDt);
     // Organism center must never penetrate inside any labyrinth wall
     assert.ok(
       distanceToNearestObstacle(navWorld, navWorld.player.x, navWorld.player.y) >=
         navWorld.player.bodyRadius - 1.5
     );
+    // Every limb tip, mid, and whip control point must remain on the near side of walls (never step over walls)
+    for (const limb of navWorld.player.limbs) {
+      if (limb.state === 'severed') continue;
+      assert.equal(
+        hasLineOfSight(navWorld, navWorld.player.x, navWorld.player.y, limb.tipWorld.x, limb.tipWorld.y, 0.25),
+        true,
+        `Limb ${limb.id} tip crossed a labyrinth wall at step ${i}`
+      );
+      assert.equal(
+        hasLineOfSight(navWorld, navWorld.player.x, navWorld.player.y, limb.midWorld.x, limb.midWorld.y, 0.25),
+        true,
+        `Limb ${limb.id} mid crossed a labyrinth wall at step ${i}`
+      );
+      assert.equal(
+        hasLineOfSight(navWorld, navWorld.player.x, navWorld.player.y, limb.whipWorld.x, limb.whipWorld.y, 0.25),
+        true,
+        `Limb ${limb.id} whip crossed a labyrinth wall at step ${i}`
+      );
+    }
   }
   assert.ok(
-    distanceBetween(navWorld.player, { x: 180, y: 154 }) < 28,
-    `Expected player to navigate around labyrinth walls to (180, 154), ended at (${navWorld.player.x.toFixed(1)}, ${navWorld.player.y.toFixed(1)})`
+    distanceBetween(navWorld.player, { x: 180, y: 110 }) < 28,
+    `Expected player to navigate around intricate labyrinth walls to (180, 110), ended at (${navWorld.player.x.toFixed(1)}, ${navWorld.player.y.toFixed(1)})`
   );
   assertAllFinite(navWorld);
 });

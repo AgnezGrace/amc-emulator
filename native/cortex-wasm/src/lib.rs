@@ -10,11 +10,11 @@ const TACTIC_COUNT: usize = 9;
 const MAX_WALLS: usize = 32;
 const WALLS_LEN: usize = 1 + MAX_WALLS * 4;
 
-const GRID_CELL: f64 = 20.0;
+const GRID_CELL: f64 = 16.0;
 const MAX_GRID_COLS: usize = 32;
 const MAX_GRID_ROWS: usize = 48;
 const MAX_GRID_CELLS: usize = MAX_GRID_COLS * MAX_GRID_ROWS;
-const BODY_RADIUS: f64 = 9.8;
+const BODY_RADIUS: f64 = 6.8;
 
 static mut STATE: [f32; STATE_LEN] = [0.0; STATE_LEN];
 static mut PRIORS: [f32; PRIORS_LEN] = [0.0; PRIORS_LEN];
@@ -470,8 +470,8 @@ fn ensure_static_grid(
     *cached_cols = cols;
     *cached_rows = rows;
 
-    const NEAR_R2: f64 = 24.5 * 24.5;
-    const CAP54_R2: f64 = 68.5 * 68.5;
+    const NEAR_R2: f64 = 18.5 * 18.5;
+    const CAP54_R2: f64 = 66.0 * 66.0;
 
     for r in 0..rows {
         let cy = (r as f64 + 0.5) * GRID_CELL;
@@ -480,7 +480,7 @@ fn ensure_static_grid(
             let d = obstacle_clearance(cx, cy, arena_w, arena_h, margin, wall_rects, wall_count);
             let idx = r * cols + c;
             grid_clearance[idx] = d;
-            grid_blocked[idx] = if d < 9.0 { 1 } else { 0 };
+            grid_blocked[idx] = if d < 6.2 { 1 } else { 0 };
 
             let mut near_mask = 0u32;
             let mut cap54_mask = 0u32;
@@ -950,9 +950,9 @@ pub extern "C" fn evaluate_neurophage_rollouts() -> i32 {
 
     let shift_signal = clamp(priors[15] as f64, 0.0, 1.0);
     let dt = 0.065_f64;
-    let drag = 2.35_f64;
-    let bot_cap = 420.0 * (0.22 + 0.78 * bot_limb) * (1.0 - 0.38 * bot_poison);
-    let pl_cap = 420.0 * (0.22 + 0.78 * pl_limb) * (1.0 - 0.38 * pl_poison);
+    let drag = 2.38_f64;
+    let bot_cap = 410.0 * (0.22 + 0.78 * bot_limb) * (1.0 - 0.38 * bot_poison);
+    let pl_cap = 410.0 * (0.22 + 0.78 * pl_limb) * (1.0 - 0.38 * pl_poison);
     let bot_accel = 430.0 * (0.35 + 0.65 * bot_limb) * (1.0 - 0.35 * bot_poison);
     let pl_accel = 430.0 * (0.35 + 0.65 * pl_limb) * (1.0 - 0.35 * pl_poison);
     let center_x = arena_w * 0.5;
@@ -1033,17 +1033,17 @@ pub extern "C" fn evaluate_neurophage_rollouts() -> i32 {
                             let ty = py + pvy * lead * 0.68 - by;
                             let tl = len2(tx, ty);
                             if tl > 1e-4 {
-                                (tx / tl, ty / tl, if dist > 78.0 { 1.0 } else { 0.68 })
+                                (tx / tl, ty / tl, if dist > 62.0 { 1.0 } else { 0.68 })
                             } else {
                                 (dir_x, dir_y, 0.72)
                             }
                         }
                     }
                     1 => {
-                        let c1x = bx + (perp_x + dir_x * 0.2) * 84.0;
-                        let c1y = by + (perp_y + dir_y * 0.2) * 84.0;
-                        let c2x = bx + (-perp_x + dir_x * 0.2) * 84.0;
-                        let c2y = by + (-perp_y + dir_y * 0.2) * 84.0;
+                        let c1x = bx + (perp_x + dir_x * 0.2) * 64.0;
+                        let c1y = by + (perp_y + dir_y * 0.2) * 64.0;
+                        let c2x = bx + (-perp_x + dir_x * 0.2) * 64.0;
+                        let c2y = by + (-perp_y + dir_y * 0.2) * 64.0;
                         let w1 = obstacle_clearance(c1x, c1y, arena_w, arena_h, wall_margin, wall_rects, wall_count)
                             + sample_grid_openness(c1x, c1y, wall_count, cols, rows, grid_blocked, grid_openness) * 32.0
                             + if !has_los_walls(c1x, c1y, px, py, wall_rects, wall_count, 2.0) { 16.0 } else { 0.0 };
@@ -1069,8 +1069,8 @@ pub extern "C" fn evaluate_neurophage_rollouts() -> i32 {
                         } else {
                             let rot_x = -dir_x * cos_flank + dir_y * sin_flank;
                             let rot_y = -dir_y * cos_flank - dir_x * sin_flank;
-                            let tx = px + pvx * 0.16 + rot_x * 72.0 - bx;
-                            let ty = py + pvy * 0.16 + rot_y * 72.0 - by;
+                            let tx = px + pvx * 0.16 + rot_x * 56.0 - bx;
+                            let ty = py + pvy * 0.16 + rot_y * 56.0 - by;
                             let tl = len2(tx, ty);
                             if tl > 1e-4 {
                                 (tx / tl, ty / tl, 1.0)
@@ -1103,7 +1103,7 @@ pub extern "C" fn evaluate_neurophage_rollouts() -> i32 {
                         }
                     }
                     4 => {
-                        let desired_r = if bot_venom { 96.0 } else { 120.0 };
+                        let desired_r = if bot_venom { 78.0 } else { 96.0 };
                         let radial_err = clamp((dist - desired_r) / 60.0, -0.7, 0.7);
                         let vx = perp_x * orbit_sign + dir_x * radial_err;
                         let vy = perp_y * orbit_sign + dir_y * radial_err;
@@ -1118,7 +1118,7 @@ pub extern "C" fn evaluate_neurophage_rollouts() -> i32 {
                         (vx / vl, vy / vl, 0.94)
                     }
                     6 => {
-                        let radial_err = clamp((dist - 146.0) / 55.0, -0.75, 0.75);
+                        let radial_err = clamp((dist - 116.0) / 55.0, -0.75, 0.75);
                         let vx = dir_x * radial_err + perp_x * orbit_sign * 0.38;
                         let vy = dir_y * radial_err + perp_y * orbit_sign * 0.38;
                         let vl = len2(vx, vy);
@@ -1157,10 +1157,10 @@ pub extern "C" fn evaluate_neurophage_rollouts() -> i32 {
                             ) {
                                 (gx, gy, 0.96)
                             } else {
-                                (-dir_x + perp_x * jitter_a * 0.25, -dir_y + perp_y * jitter_a * 0.25, if dist > 68.0 { 0.96 } else { 0.65 })
+                                (-dir_x + perp_x * jitter_a * 0.25, -dir_y + perp_y * jitter_a * 0.25, if dist > 54.0 { 0.96 } else { 0.65 })
                             }
                         } else {
-                            (-dir_x + perp_x * jitter_a * 0.25, -dir_y + perp_y * jitter_a * 0.25, if dist > 68.0 { 0.96 } else { 0.65 })
+                            (-dir_x + perp_x * jitter_a * 0.25, -dir_y + perp_y * jitter_a * 0.25, if dist > 54.0 { 0.96 } else { 0.65 })
                         }
                     }
                     1 => {
@@ -1195,7 +1195,7 @@ pub extern "C" fn evaluate_neurophage_rollouts() -> i32 {
                         }
                     }
                     _ => {
-                        let radial_err = clamp((dist - 146.0) / 60.0, -0.6, 0.6);
+                        let radial_err = clamp((dist - 116.0) / 60.0, -0.6, 0.6);
                         let vx = -dir_x * radial_err + perp_x * 0.3;
                         let vy = -dir_y * radial_err + perp_y * 0.3;
                         let vl = len2(vx, vy);
@@ -1242,10 +1242,10 @@ pub extern "C" fn evaluate_neurophage_rollouts() -> i32 {
                 let sdx = px - bx;
                 let sdy = py - by;
                 let sdist = len2(sdx, sdy);
-                if sdist < 27.0 && sdist > 1e-4 {
+                if sdist < 20.5 && sdist > 1e-4 {
                     let snx = sdx / sdist;
                     let sny = sdy / sdist;
-                    let push = (27.0 - sdist) * 0.5;
+                    let push = (20.5 - sdist) * 0.5;
                     bx -= snx * push;
                     by -= sny * push;
                     px += snx * push;
@@ -1261,10 +1261,10 @@ pub extern "C" fn evaluate_neurophage_rollouts() -> i32 {
                 let post_los = has_los_walls(bx, by, px, py, wall_rects, wall_count, 2.0);
                 step_los = post_los;
 
-                if post_los && (tactic == 0 || tactic == 2) && b_cd <= 0.0 && ndist <= 136.0 {
+                if post_los && (tactic == 0 || tactic == 2) && b_cd <= 0.0 && ndist <= 110.0 {
                     let p_lat = (pvx * (-dy * inv_d) + pvy * (dx * inv_d)).abs();
                     let hit_prob = clamp(
-                        0.82 - (ndist / 270.0) - (p_lat / 460.0) + (if pl_phase == 4 { 0.25 } else { 0.0 }),
+                        0.82 - (ndist / 240.0) - (p_lat / 460.0) + (if pl_phase == 4 { 0.25 } else { 0.0 }),
                         0.15,
                         0.96,
                     );
@@ -1277,10 +1277,10 @@ pub extern "C" fn evaluate_neurophage_rollouts() -> i32 {
                 if post_los
                     && (p_mode == 0 || p_mode == 5 || pl_phase == 2 || pl_phase == 3)
                     && p_cd <= 0.0
-                    && ndist <= 132.0
+                    && ndist <= 106.0
                 {
                     let b_lat = (bvx * perp_x + bvy * perp_y).abs();
-                    let p_hit_prob = clamp(0.76 - (ndist / 270.0) - (b_lat / 400.0), 0.12, 0.92);
+                    let p_hit_prob = clamp(0.76 - (ndist / 240.0) - (b_lat / 400.0), 0.12, 0.92);
                     let p_dmg = (0.13 + if pl_venom { 0.05 } else { 0.0 }) * p_hit_prob;
                     pl_hits += p_dmg;
                     bv = clamp(bv - p_dmg, 0.0, 1.0);
@@ -1299,9 +1299,9 @@ pub extern "C" fn evaluate_neurophage_rollouts() -> i32 {
                 let flank_align = (sin_rel * flank_sign).max(0.0);
                 flank_acc += flank_align * pl_skew.abs();
 
-                let ideal_d = if bot_venom { 98.0 } else { 114.0 };
-                let sticky_pen = if ndist < 44.0 { (44.0 - ndist) / 44.0 * 0.45 } else { 0.0 };
-                spacing_acc += clamp(1.0 - (ndist - ideal_d).abs() / 132.0 - sticky_pen, -0.4, 1.0);
+                let ideal_d = if bot_venom { 78.0 } else { 92.0 };
+                let sticky_pen = if ndist < 34.0 { (34.0 - ndist) / 34.0 * 0.45 } else { 0.0 };
+                spacing_acc += clamp(1.0 - (ndist - ideal_d).abs() / 118.0 - sticky_pen, -0.4, 1.0);
 
                 if post_los && pl_phase == 4 && (tactic == 0 || tactic == 2) {
                     rec_punish_acc += 1.0;

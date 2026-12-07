@@ -11,7 +11,7 @@ import {
   stepOrganismCombat,
 } from './combat';
 import { createInitialBotBrain, notifyBotTargetingIntent, stepBotIntelligence } from './intelligence';
-import { buildLabyrinthNavGrid, getWallsForLayout } from './labyrinth';
+import { buildLabyrinthNavGrid, clampPointAlongWallRayInto, getWallsForLayout } from './labyrinth';
 import { stepOrganismLocomotion } from './locomotion';
 import { createOrganism, triggerLethalFeeding } from './morphology';
 import { createDefaultStats } from './save';
@@ -87,9 +87,9 @@ export function createNeurophageWorld(
   const walls = getWallsForLayout(layout);
   const nav = buildLabyrinthNavGrid(arenaWidth, arenaHeight, wallMargin, walls);
   const playerX = arenaWidth * 0.5;
-  const playerY = arenaHeight * 0.76;
+  const playerY = layout === 'labyrinth' ? 530 : arenaHeight * 0.76;
   const enemyX = arenaWidth * 0.5;
-  const enemyY = arenaHeight * 0.24;
+  const enemyY = layout === 'labyrinth' ? 110 : arenaHeight * 0.24;
 
   const stats: NeurophageStats = initialStats
     ? { ...initialStats }
@@ -99,7 +99,10 @@ export function createNeurophageWorld(
   bot.lastThreatLevel = cortex.isEnabled() ? cortex.getThreatLevel() : 0;
   bot.lastPlannerRuntime = getCortexPlannerRuntime(cortex.isEnabled());
 
-  return {
+  const player = createOrganism('player', playerX, playerY, -Math.PI * 0.5);
+  const enemy = createOrganism('enemy', enemyX, enemyY, Math.PI * 0.5);
+
+  const world: NeurophageWorld = {
     arenaWidth,
     arenaHeight,
     wallMargin,
@@ -115,8 +118,8 @@ export function createNeurophageWorld(
     restartLockTimer: 0,
     rngState: seed >>> 0,
     nextEventId: 1,
-    player: createOrganism('player', playerX, playerY, -Math.PI * 0.5),
-    enemy: createOrganism('enemy', enemyX, enemyY, Math.PI * 0.5),
+    player,
+    enemy,
     bot,
     cortex,
     intentEvents: [],
@@ -129,6 +132,27 @@ export function createNeurophageWorld(
     outcomeRecorded: false,
     interpolationAlpha: 1,
   };
+
+  if (walls.length > 0) {
+    const clampSpawnLimbs = (org: OrganismState): void => {
+      for (let i = 0; i < org.limbs.length; i += 1) {
+        const limb = org.limbs[i];
+        clampPointAlongWallRayInto(world, org.x, org.y, limb.anchorWorld.x, limb.anchorWorld.y, 2.0, limb.anchorWorld);
+        limb.targetAnchorWorld.x = limb.anchorWorld.x;
+        limb.targetAnchorWorld.y = limb.anchorWorld.y;
+        limb.stepStartWorld.x = limb.anchorWorld.x;
+        limb.stepStartWorld.y = limb.anchorWorld.y;
+        limb.tipWorld.x = limb.anchorWorld.x;
+        limb.tipWorld.y = limb.anchorWorld.y;
+        clampPointAlongWallRayInto(world, org.x, org.y, limb.midWorld.x, limb.midWorld.y, 1.6, limb.midWorld);
+        clampPointAlongWallRayInto(world, org.x, org.y, limb.whipWorld.x, limb.whipWorld.y, 1.6, limb.whipWorld);
+      }
+    };
+    clampSpawnLimbs(player);
+    clampSpawnLimbs(enemy);
+  }
+
+  return world;
 }
 
 export function resetNeurophageDuel(world: NeurophageWorld, nextSeed?: number): void {

@@ -95,6 +95,8 @@ export type NeurophageRendererCache = {
   innerFoldB: Vec2[];
   arenaCanvas: HTMLCanvasElement | null;
   arenaKey: string;
+  wallsCanvas: HTMLCanvasElement | null;
+  wallsKey: string;
   gradientCtx: CanvasRenderingContext2D | null;
   playerBodyGrad: CanvasGradient | null;
   enemyBodyGrad: CanvasGradient | null;
@@ -124,6 +126,8 @@ export function createRendererCache(): NeurophageRendererCache {
     innerFoldB: [],
     arenaCanvas: null,
     arenaKey: '',
+    wallsCanvas: null,
+    wallsKey: '',
     gradientCtx: null,
     playerBodyGrad: null,
     enemyBodyGrad: null,
@@ -155,22 +159,22 @@ function ensureBodyGradients(
     return;
   }
 
-  const pGrad = ctx.createRadialGradient(-2.8, -2.8, 1.4, 0, 0, 16.0);
+  const pGrad = ctx.createRadialGradient(-2.0, -2.0, 1.0, 0, 0, 11.4);
   pGrad.addColorStop(0, PLAYER_PALETTE.bodyHighlight);
   pGrad.addColorStop(0.62, PLAYER_PALETTE.bodyBase);
   pGrad.addColorStop(1, PLAYER_PALETTE.bodyRim);
 
-  const eGrad = ctx.createRadialGradient(-2.8, -2.8, 1.4, 0, 0, 16.0);
+  const eGrad = ctx.createRadialGradient(-2.0, -2.0, 1.0, 0, 0, 11.4);
   eGrad.addColorStop(0, ENEMY_PALETTE.bodyHighlight);
   eGrad.addColorStop(0.58, ENEMY_PALETTE.bodyBase);
   eGrad.addColorStop(1, ENEMY_PALETTE.bodyRim);
 
-  const pOrgGrad = ctx.createRadialGradient(0, 0, 0.6, 0, 0, 9.5);
+  const pOrgGrad = ctx.createRadialGradient(0, 0, 0.45, 0, 0, 6.8);
   pOrgGrad.addColorStop(0, PLAYER_PALETTE.organCore);
   pOrgGrad.addColorStop(0.55, PLAYER_PALETTE.organMid);
   pOrgGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
 
-  const eOrgGrad = ctx.createRadialGradient(0, 0, 0.6, 0, 0, 9.5);
+  const eOrgGrad = ctx.createRadialGradient(0, 0, 0.45, 0, 0, 6.8);
   eOrgGrad.addColorStop(0, ENEMY_PALETTE.organCore);
   eOrgGrad.addColorStop(0.55, ENEMY_PALETTE.organMid);
   eOrgGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
@@ -199,6 +203,9 @@ function traceSmoothClosedLoop(ctx: CanvasRenderingContext2D, points: readonly V
   ctx.closePath();
 }
 
+// Vertical 2.5D architectural extrusion height (arena units) for tall thick White Labyrinth walls.
+const WALL_ELEVATION = 9;
+
 function paintArenaSurfaceDirect(
   ctx: CanvasRenderingContext2D,
   world: NeurophageWorld
@@ -212,7 +219,7 @@ function paintArenaSurfaceDirect(
   ctx.fillStyle = '#E6EBF2';
   ctx.fillRect(0, 0, w, h);
 
-  // Bright pure-white tactical floor with subtle studio depth
+  // Bright pure-white tactical corridor floor with subtle studio depth
   const grad = ctx.createRadialGradient(
     w * 0.5,
     h * 0.5,
@@ -222,8 +229,8 @@ function paintArenaSurfaceDirect(
     Math.max(w, h) * 0.68
   );
   grad.addColorStop(0, '#FFFFFF');
-  grad.addColorStop(0.68, '#F7F9FC');
-  grad.addColorStop(1, '#EDF1F6');
+  grad.addColorStop(0.68, '#F6F8FB');
+  grad.addColorStop(1, '#EBEEF4');
 
   ctx.fillStyle = grad;
   ctx.beginPath();
@@ -235,56 +242,96 @@ function paintArenaSurfaceDirect(
   ctx.roundRect(m, m, w - m * 2, h - m * 2, 16);
   ctx.clip();
 
-  // Faint architectural floor reference lines (non-noisy, guides spacing judgment)
-  ctx.strokeStyle = 'rgba(15, 23, 42, 0.045)';
+  // Faint architectural floor reference lines aligned to labyrinth module pitch
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.04)';
   ctx.lineWidth = 1;
   ctx.beginPath();
-  for (let x = m + 84; x < w - m - 10; x += 84) {
+  for (let x = 68; x < w - m - 10; x += 56) {
     ctx.moveTo(x, m);
     ctx.lineTo(x, h - m);
   }
-  for (let y = m + 77; y < h - m - 10; y += 77) {
+  for (let y = 80; y < h - m - 10; y += 60) {
     ctx.moveTo(m, y);
     ctx.lineTo(w - m, y);
   }
   ctx.stroke();
 
-  // Batched labyrinth monolith walls (3 lightweight draw calls total)
+  // Elongated directional floor cast-shadows beneath tall labyrinth walls (rendered BELOW organisms)
   if (walls.length > 0) {
-    // 1. Directional grounded drop-shadow beneath raised white walls
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.11)';
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.135)';
     ctx.beginPath();
     for (let i = 0; i < walls.length; i += 1) {
       const r = walls[i];
-      ctx.roundRect(r.x + 2.5, r.y + 3.5, r.w, r.h, 3);
+      ctx.roundRect(r.x + 4.5, r.y + 7.5, r.w, r.h, 3);
+    }
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
+
+function paintLabyrinthWallsDirect(
+  ctx: CanvasRenderingContext2D,
+  world: NeurophageWorld
+): void {
+  const w = world.arenaWidth;
+  const h = world.arenaHeight;
+  const m = world.wallMargin;
+  const walls = world.walls;
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(m, m, w - m * 2, h - m * 2, 16);
+  ctx.clip();
+
+  // Elevated 2.5D thick tall White Labyrinth monolith walls (rendered OVER organisms so limbs never step over walls)
+  if (walls.length > 0) {
+    // 1. Tall vertical south/front wall facades & base footprints (matte architectural light-slate shadow)
+    ctx.fillStyle = '#D9E1EC';
+    ctx.beginPath();
+    for (let i = 0; i < walls.length; i += 1) {
+      const r = walls[i];
+      ctx.roundRect(r.x, r.y - WALL_ELEVATION, r.w, r.h + WALL_ELEVATION, 2.5);
     }
     ctx.fill();
 
-    // 2. Clean matte-white raised wall bodies (slightly brighter/crisper than recessed corridors)
+    // 2. Crisp base-contact vertical rim along wall bottoms for tangible height & grounding
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.22)';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    for (let i = 0; i < walls.length; i += 1) {
+      const r = walls[i];
+      const by = r.y + r.h - 0.5;
+      ctx.moveTo(r.x + 1, by);
+      ctx.lineTo(r.x + r.w - 1, by);
+    }
+    ctx.stroke();
+
+    // 3. Architectural perimeter outline around elevated top slabs (stroked before fill so T/L corners fuse seamlessly)
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.24)';
+    ctx.lineWidth = 2.1;
+    ctx.beginPath();
+    for (let i = 0; i < walls.length; i += 1) {
+      const r = walls[i];
+      ctx.roundRect(r.x, r.y - WALL_ELEVATION, r.w, r.h, 2.5);
+    }
+    ctx.stroke();
+
+    // 4. Elevated pure-white top slabs shifted upward by WALL_ELEVATION (seamless across junctions, 1 draw call)
     ctx.fillStyle = '#FFFFFF';
     ctx.beginPath();
     for (let i = 0; i < walls.length; i += 1) {
       const r = walls[i];
-      ctx.roundRect(r.x, r.y, r.w, r.h, 3);
+      ctx.roundRect(r.x, r.y - WALL_ELEVATION, r.w, r.h, 2.5);
     }
     ctx.fill();
-
-    // 3. Subtle cool-slate architectural edge stroke for instant corridor readability
-    ctx.strokeStyle = 'rgba(15, 23, 42, 0.24)';
-    ctx.lineWidth = 1.15;
-    ctx.beginPath();
-    for (let i = 0; i < walls.length; i += 1) {
-      const r = walls[i];
-      ctx.roundRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1, 2.5);
-    }
-    ctx.stroke();
   }
 
   ctx.restore();
 
   // Crisp outer labyrinth containment wall rim
   ctx.strokeStyle = 'rgba(15, 23, 42, 0.30)';
-  ctx.lineWidth = 1.6;
+  ctx.lineWidth = 1.8;
   ctx.beginPath();
   ctx.roundRect(m, m, w - m * 2, h - m * 2, 16);
   ctx.stroke();
@@ -298,7 +345,7 @@ function drawArenaSurface(
   const w = world.arenaWidth;
   const h = world.arenaHeight;
   const m = world.wallMargin;
-  const key = `${w}x${h}:${m}:${world.layout}:${world.walls.length}`;
+  const key = `${w}x${h}:${m}:${world.layout}:${world.walls.length}:v2`;
 
   if (typeof document !== 'undefined') {
     if (!cache.arenaCanvas || cache.arenaKey !== key) {
@@ -321,6 +368,40 @@ function drawArenaSurface(
   }
 
   paintArenaSurfaceDirect(ctx, world);
+}
+
+function drawLabyrinthWallsOverlay(
+  ctx: CanvasRenderingContext2D,
+  world: NeurophageWorld,
+  cache: NeurophageRendererCache
+): void {
+  const w = world.arenaWidth;
+  const h = world.arenaHeight;
+  const m = world.wallMargin;
+  const key = `${w}x${h}:${m}:${world.layout}:${world.walls.length}:walls-v2`;
+
+  if (typeof document !== 'undefined') {
+    if (!cache.wallsCanvas || cache.wallsKey !== key) {
+      const offscreen = cache.wallsCanvas ?? document.createElement('canvas');
+      const scale = 2;
+      offscreen.width = Math.round(w * scale);
+      offscreen.height = Math.round(h * scale);
+      const offCtx = offscreen.getContext('2d');
+      if (offCtx) {
+        offCtx.clearRect(0, 0, offscreen.width, offscreen.height);
+        offCtx.setTransform(scale, 0, 0, scale, 0, 0);
+        paintLabyrinthWallsDirect(offCtx, world);
+        cache.wallsCanvas = offscreen;
+        cache.wallsKey = key;
+      }
+    }
+    if (cache.wallsCanvas) {
+      ctx.drawImage(cache.wallsCanvas, 0, 0, w, h);
+      return;
+    }
+  }
+
+  paintLabyrinthWallsDirect(ctx, world);
 }
 
 function drawSlimeResidues(ctx: CanvasRenderingContext2D, world: NeurophageWorld): void {
@@ -1417,12 +1498,14 @@ export function renderNeurophageWorld(
 
   drawArenaSurface(ctx, world, cache);
   drawSlimeResidues(ctx, world);
-  drawSurfaceRipples(ctx, world);
   drawDroplets(ctx, world);
 
   const alpha = world.interpolationAlpha;
   drawOrganism(ctx, world, world.enemy, cache.enemyContour, cache, alpha);
   drawOrganism(ctx, world, world.player, cache.playerContour, cache, alpha);
+
+  drawLabyrinthWallsOverlay(ctx, world, cache);
+  drawSurfaceRipples(ctx, world);
 
   if (world.phase === 'opening') {
     const u = clamp(world.openingTimer / 0.65, 0, 1);

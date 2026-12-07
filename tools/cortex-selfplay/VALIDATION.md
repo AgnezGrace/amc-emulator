@@ -121,3 +121,22 @@ Report: `tools/cortex-selfplay/candidates/tournament-v2-20261206-hybrid-report.j
 - **Decision**: **Do NOT auto-promote** `candidate-v2-20261206-hybrid.json` to production yet, because it did not beat `champion_v1_padded` on both combined fitness and direct head-to-head (`8–12`).
 - **Active production weights**: `src/core/cortexTrainedWeights.json` and `DEFAULT_TRAINED_WEIGHTS` in `src/core/cortexPlannerTs.ts` retain the validated `champion_v1_padded` vector (ABI v2 schema, `16` weights, held-out fitness `+1.5546` vs baseline `+0.8637`), while running on the upgraded maze-aware ABI v2 WASM/TS kernel.
 - **Staged candidates**: Both retrained candidates and their full held-out tournament JSON reports are preserved under `tools/cortex-selfplay/candidates/` for inspection or optional manual promotion if higher unfamiliar-opponent win rate (`96.7%` vs `86.7%`) is prioritized over vitality-margin fitness and H2H dominance.
+
+---
+
+## 6. White Labyrinth v2 Update — Intricate Thick/Tall Walls, Compact Organisms & Pure White AMC UI
+
+- **Intricate Thick-Walled Labyrinth (`white-labyrinth-v2`)**:
+  - Expanded from 13 walls (`12u` thick) to **31 merged monolith segments (`16u` thick)** on a `6 × 10` corridor grid (`40u` clear corridor width, `16u` nav cell size), featuring **12 tactical junctions**, **10 dead-end alcoves**, exact 180° rotational symmetry around `(180, 320)`, and **100% reachability** across all 60 maze cells and 456 free nav cells.
+  - Symmetric spawns moved to `(180, 530)` (player) and `(180, 110)` (enemy), each with `22.0u` wall clearance.
+- **Taller 2.5D Wall Elevation & Layering (`src/games/10-neurophage/renderer.ts`)**:
+  - Split labyrinth rendering into two cached offscreen passes: floor + elongated cast drop-shadows (`+4.5, +7.5`) drawn below organisms, and elevated `9u`-tall monoliths (matte `#D9E1EC` south facades + fused seamless `#FFFFFF` top slabs) drawn above organisms.
+- **Smaller Organisms & Zero Leg-Over-Wall Clipping**:
+  - Scaled `bodyRadius` from `9.8` → **`6.8`**, `limbBaseReach` from `78` → **`44`**, proportional attack triggers/reaches (`lunge 58/62`, `pierce 98/102`, `tendril 126/130`), and corridor-calibrated tactical distances in `intelligence.ts`, `lib.rs`, `cortexPlannerTs.ts`, and `train_weights.py`.
+  - Added `clampPointAlongWallRayInto()` in `labyrinth.ts` and enforced it across spawn limb placement, foot targets, idle probes, stepping arcs, anchored feet, coiling tips, `midWorld`, and `whipWorld`. Verified across 360 full-traversal ticks in `neurophage.test.ts` Test 20 that no limb segment crosses any wall.
+- **WASM/TS Performance on 31-Wall Labyrinth v2** (Threat 1.0 = `24 × 16 × 9`):
+  - Rust/WASM mean latency: **`1.545 ms`** (`< 2.0 ms` budget); TypeScript fallback: **`2.937 ms`** (`< 4.0 ms` budget); bit-exact parity **`maxDiff = 0`**.
+- **Pure White Apple-Clean AMC Settings UI & Secret CORTEX**:
+  - Replaced the dark slate overlay in `NeurophageTouchView.tsx` with a native pure-white `<dialog closedby="any">` using Apple inset grouped rows (`Sound` + `Restart Duel`) and crisp high-contrast `Resume` button, audited to `0` issues with `@gessobuild/anti-slop`.
+  - Removed the visible CORTEX status pill, Adaptive AI toggle, and Reset AI Memory button so CORTEX runs silently in the background with persistent IndexedDB learning.
+
