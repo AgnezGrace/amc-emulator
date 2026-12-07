@@ -11,7 +11,21 @@ import type {
 const AIRLINE_PREFIXES = ['Skyline', 'Nordic', 'Pacific', 'Aurora', 'Meridian', 'Coastal', 'Horizon'];
 const DIGIT_WORDS = ['Zero', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine'];
 
-const MAX_ACTIVE_TRAFFIC = 7;
+// Peer autonomous flight bots (cousins of MILTRON, each with distinct name & zero-yellow livery)
+export const PEER_BOT_PROFILES: ReadonlyArray<{
+  botName: string;
+  liveryPrimary: string;
+  liveryAccent: string;
+}> = [
+  { botName: 'ASTRON', liveryPrimary: '#2563EB', liveryAccent: '#38BDF8' },
+  { botName: 'VELOX', liveryPrimary: '#059669', liveryAccent: '#34D399' },
+  { botName: 'ORION', liveryPrimary: '#4F46E5', liveryAccent: '#818CF8' },
+  { botName: 'SOLARIS', liveryPrimary: '#DC2626', liveryAccent: '#FB7185' },
+  { botName: 'ZENITH', liveryPrimary: '#0D9488', liveryAccent: '#2DD4BF' },
+  { botName: 'KESTREL', liveryPrimary: '#334155', liveryAccent: '#94A3B8' },
+];
+
+const MAX_ACTIVE_TRAFFIC = 8;
 const TRAFFIC_DESPAWN_BEHIND_M = 6500;
 const TRAFFIC_DESPAWN_AHEAD_M = 13500;
 
@@ -23,6 +37,30 @@ function formatIcaoCallsign(airlineIdx: number, d1: number, d2: number): { short
     short: `${airline.toUpperCase().slice(0, 3)}${a}${b}`,
     spoken: `${airline} ${DIGIT_WORDS[a]} ${DIGIT_WORDS[b]}`,
   };
+}
+
+function pickTrafficAircraftType(rng: () => number): TrafficAircraft['aircraftType'] {
+  const roll = rng();
+  if (roll < 0.16) return 'prop';
+  if (roll < 0.34) return 'bizjet';
+  if (roll < 0.56) return 'commuter';
+  if (roll < 0.82) return 'jetliner';
+  return 'heavy';
+}
+
+function pickCruiseSpeedForType(type: TrafficAircraft['aircraftType'], rng: () => number): number {
+  switch (type) {
+    case 'prop':
+      return 52 + rng() * 9;
+    case 'commuter':
+      return 62 + rng() * 10;
+    case 'jetliner':
+      return 74 + rng() * 11;
+    case 'bizjet':
+      return 80 + rng() * 14;
+    case 'heavy':
+      return 78 + rng() * 12;
+  }
 }
 
 /**
@@ -78,20 +116,18 @@ function findNearbyAirportAhead(world: FlightWorld, minAheadM: number, maxAheadM
   return best;
 }
 
-function spawnTrafficAircraft(world: FlightWorld): TrafficAircraft | null {
+function spawnTrafficBatch(world: FlightWorld): TrafficAircraft[] {
   const inf = world.infinity;
-  if (!inf) return null;
+  if (!inf) return [];
   const ac = world.aircraft;
   const rng = createSeededRng(
     (inf.seed ^ Math.floor(world.simTime * 97) ^ (inf.nextEntityId * 2654435761)) >>> 0
   );
 
-  const roll = rng();
-  const aircraftType: TrafficAircraft['aircraftType'] =
-    roll < 0.34 ? 'commuter' : roll < 0.78 ? 'jetliner' : 'heavy';
-
-  const typeSpeed =
-    aircraftType === 'commuter' ? 58 + rng() * 14 : aircraftType === 'jetliner' ? 76 + rng() * 18 : 88 + rng() * 16;
+  const aircraftType = pickTrafficAircraftType(rng);
+  const typeSpeed = pickCruiseSpeedForType(aircraftType, rng);
+  const botProfile =
+    PEER_BOT_PROFILES[Math.floor(rng() * PEER_BOT_PROFILES.length) % PEER_BOT_PROFILES.length];
 
   // Choose realistic operational profile (never spawns directly into unavoidable collision!)
   const profileRoll = rng();
@@ -105,6 +141,7 @@ function spawnTrafficAircraft(world: FlightWorld): TrafficAircraft | null {
   let phase: TrafficAircraft['phase'] = 'cruise';
   let assignedAirportId: string | null = null;
   let isPriorityEmergency = false;
+  let spawnFormation = false;
 
   if (nearbyApt && profileRoll < 0.24) {
     // Airport approach or departing traffic synced to a procedural airport ahead
@@ -125,17 +162,31 @@ function spawnTrafficAircraft(world: FlightWorld): TrafficAircraft | null {
       targetSpeed = 58 + rng() * 10;
       phase = 'approach';
     }
-  } else if (profileRoll < 0.56) {
+  } else if (profileRoll < 0.44 && inf.traffic.length <= MAX_ACTIVE_TRAFFIC - 2) {
+    // Coordinated 2- or 3-aircraft balanced peer-bot airway formation!
+    spawnFormation = true;
+    direction = rng() < 0.58 ? 1 : -1;
+    spawnX =
+      direction === -1
+        ? ac.x + 5800 + rng() * 4200
+        : ac.x + 2800 + rng() * 3400;
+    const groundAtSpawn = sampleInfinityHeightLocal(inf, spawnX);
+    // Keep formation cleanly separated vertically from player altitude so they are scenic & calm
+    const altSide = ac.y > 420 ? -95 : 105;
+    spawnY = clamp(Math.max(groundAtSpawn + 135, ac.y + altSide + (rng() - 0.5) * 45), 220, 640);
+    targetAlt = spawnY;
+    targetSpeed = clamp(typeSpeed, 64, 86);
+    phase = 'cruise';
+  } else if (profileRoll < 0.66) {
     // Opposing traffic approaching from well ahead (minimum >= 4800m horizontal buffer -> >30s TTC!)
     direction = -1;
     spawnX = ac.x + 5400 + rng() * 4800;
     const altOffset = (rng() - 0.5) * 190;
-    // Avoid spawning dead-on same altitude when close; keep realistic vertical bands
     const groundAtSpawn = sampleInfinityHeightLocal(inf, spawnX);
     spawnY = clamp(Math.max(groundAtSpawn + 125, ac.y + altOffset), 190, 680);
     targetAlt = spawnY;
     phase = 'cruise';
-  } else if (profileRoll < 0.74) {
+  } else if (profileRoll < 0.80) {
     // Slower same-direction traffic well ahead
     direction = 1;
     spawnX = ac.x + 2800 + rng() * 3400;
@@ -144,7 +195,7 @@ function spawnTrafficAircraft(world: FlightWorld): TrafficAircraft | null {
     spawnY = clamp(Math.max(groundAtSpawn + 125, ac.y + (rng() - 0.5) * 110), 190, 640);
     targetAlt = spawnY;
     phase = 'cruise';
-  } else if (profileRoll < 0.88) {
+  } else if (profileRoll < 0.90) {
     // Faster same-direction jet overtaking from behind
     direction = 1;
     spawnX = ac.x - (2600 + rng() * 2400);
@@ -178,17 +229,23 @@ function spawnTrafficAircraft(world: FlightWorld): TrafficAircraft | null {
     phase = 'emergency';
   }
 
-  // Final strict safety guard: never spawn within < 22s CPA or < 2200m of player
-  if (Math.abs(spawnX - ac.x) < 2200) return null;
+  // Final strict safety guard: never spawn within < 2200m of player
+  if (Math.abs(spawnX - ac.x) < 2200) return [];
   const cs = formatIcaoCallsign(
     Math.floor(rng() * AIRLINE_PREFIXES.length),
     1 + Math.floor(rng() * 8),
     Math.floor(rng() * 9)
   );
 
-  const candidate: TrafficAircraft = {
+  const formationGroupId = spawnFormation ? inf.nextEntityId : null;
+
+  const leader: TrafficAircraft = {
     id: inf.nextEntityId++,
     callsign: cs.spoken,
+    botName: botProfile.botName,
+    liveryPrimary: isPriorityEmergency ? '#DC2626' : botProfile.liveryPrimary,
+    liveryAccent: isPriorityEmergency ? '#FB7185' : botProfile.liveryAccent,
+    formationGroupId,
     aircraftType,
     direction,
     x: spawnX,
@@ -204,26 +261,69 @@ function spawnTrafficAircraft(world: FlightWorld): TrafficAircraft | null {
     announced: false,
   };
 
-  const cpa = predictTrafficCpa(ac.x, ac.y, ac.vx, ac.vy, candidate, 25);
+  const cpa = predictTrafficCpa(ac.x, ac.y, ac.vx, ac.vy, leader, 25);
   if (cpa.timeToCpa > 0 && cpa.timeToCpa < 20 && cpa.minHorizontalM < 320 && cpa.minVerticalM < 55) {
-    // Shift initial vertical level safely so spawn is never an instant unavoidable collision
-    candidate.y += 95;
-    candidate.targetAlt += 95;
+    leader.y += 95;
+    leader.targetAlt += 95;
   }
 
   // Avoid spawning on top of another existing traffic aircraft
   for (let i = 0; i < inf.traffic.length; i += 1) {
     const other = inf.traffic[i];
-    if (Math.abs(other.x - candidate.x) < 900 && Math.abs(other.y - candidate.y) < 60) {
-      return null;
+    if (Math.abs(other.x - leader.x) < 900 && Math.abs(other.y - leader.y) < 60) {
+      return [];
     }
   }
 
-  return candidate;
+  const batch: TrafficAircraft[] = [leader];
+
+  // Add 1 or 2 wingmen flying in balanced echelon/trail behind the formation leader
+  if (spawnFormation && formationGroupId !== null) {
+    const wingCount = rng() < 0.42 && inf.traffic.length <= MAX_ACTIVE_TRAFFIC - 3 ? 2 : 1;
+    const altDir = leader.y > 540 ? -1 : 1;
+    for (let w = 1; w <= wingCount; w += 1) {
+      const wingProfile =
+        PEER_BOT_PROFILES[(Math.floor(rng() * PEER_BOT_PROFILES.length) + w) % PEER_BOT_PROFILES.length];
+      const wingCs = formatIcaoCallsign(
+        Math.floor(rng() * AIRLINE_PREFIXES.length),
+        1 + Math.floor(rng() * 8),
+        Math.floor(rng() * 9)
+      );
+      const trailX = leader.x - direction * (w * (320 + rng() * 90));
+      const trailY = clamp(leader.y + altDir * w * (44 + rng() * 14), 195, 690);
+      const wingType: TrafficAircraft['aircraftType'] =
+        rng() < 0.6 ? aircraftType : pickTrafficAircraftType(rng);
+
+      batch.push({
+        id: inf.nextEntityId++,
+        callsign: wingCs.spoken,
+        botName: wingProfile.botName,
+        liveryPrimary: wingProfile.liveryPrimary,
+        liveryAccent: wingProfile.liveryAccent,
+        formationGroupId,
+        aircraftType: wingType,
+        direction,
+        x: trailX,
+        y: trailY,
+        vx: direction * targetSpeed,
+        vy: 0,
+        pitch: 0,
+        targetAlt: trailY,
+        targetSpeed,
+        phase: 'cruise',
+        assignedAirportId: null,
+        isPriorityEmergency: false,
+        announced: false,
+      });
+    }
+  }
+
+  return batch;
 }
 
 /**
- * Advances autonomous civilian traffic kinematics, airport occupancy, and predictive TCAS advisories.
+ * Advances autonomous civilian traffic kinematics, balanced peer-bot formations,
+ * airport occupancy/saturation, and predictive TCAS advisories.
  */
 export function stepInfinityTrafficAndTcas(world: FlightWorld, dt: number): void {
   const inf = world.infinity;
@@ -255,14 +355,16 @@ export function stepInfinityTrafficAndTcas(world: FlightWorld, dt: number): void
     }
   }
 
-  // 1. Spawn new autonomous aircraft naturally when airborne (occasional congested bursts near airports)
+  // 1. Spawn new autonomous aircraft (or coordinated peer-bot formations) naturally when airborne
   inf.nextTrafficSpawnTimer -= dt;
   if (!ac.onGround && inf.nextTrafficSpawnTimer <= 0) {
     const nearApt = findNearbyAirportAhead(world, 1500, 9500);
-    const desiredCount = nearApt ? 5 : 3;
+    const desiredCount = nearApt ? 6 : 4;
     if (inf.traffic.length < Math.min(MAX_ACTIVE_TRAFFIC, desiredCount + 1)) {
-      const spawned = spawnTrafficAircraft(world);
-      if (spawned) {
+      const batch = spawnTrafficBatch(world);
+      for (let b = 0; b < batch.length; b += 1) {
+        const spawned = batch[b];
+        if (inf.traffic.length >= MAX_ACTIVE_TRAFFIC) break;
         inf.traffic.push(spawned);
         if (spawned.isPriorityEmergency && !spawned.announced) {
           spawned.announced = true;
@@ -275,8 +377,20 @@ export function stepInfinityTrafficAndTcas(world: FlightWorld, dt: number): void
       }
     }
     const rng = createSeededRng((inf.seed ^ Math.floor(world.simTime * 53)) >>> 0);
-    inf.nextTrafficSpawnTimer = nearApt ? 9 + rng() * 10 : 14 + rng() * 16;
+    inf.nextTrafficSpawnTimer = nearApt ? 8 + rng() * 9 : 12 + rng() * 14;
   }
+
+  // Track formation leaders so wingmen fly smoothly in balanced synchronization
+  const formationLeaders = new Map<number, TrafficAircraft>();
+  for (let i = 0; i < inf.traffic.length; i += 1) {
+    const tr = inf.traffic[i];
+    if (tr.formationGroupId != null && !formationLeaders.has(tr.formationGroupId)) {
+      formationLeaders.set(tr.formationGroupId, tr);
+    }
+  }
+
+  // Track active approaches/departures per airport to detect realistic busy saturation
+  const airportBusyCounts = new Map<string, number>();
 
   // 2. Step each traffic aircraft with physically coherent speed, climb/descent, and terrain clearance
   let nearbyCount = 0;
@@ -294,20 +408,29 @@ export function stepInfinityTrafficAndTcas(world: FlightWorld, dt: number): void
     const groundAhead = sampleInfinityHeightLocal(inf, tr.x + tr.direction * 450);
     const safeFloor = Math.max(groundBelow, groundAhead) + (tr.phase === 'approach' || tr.phase === 'takeoff' ? 12 : 95);
 
-    // Systemic weather reaction: traffic climbs slightly above nearby thunderstorm cores
+    // Systemic peer-bot weather reaction: peer bots smoothly climb above storm cores (like MILTRON!)
     let stormBump = 0;
     const trGlobalX = inf.originOffsetX + tr.x;
     for (let w = 0; w < inf.weatherRegions.length; w += 1) {
       const reg = inf.weatherRegions[w];
       if (reg.type !== 'thunderstorm' && reg.type !== 'severe-convective') continue;
       if (Math.abs(trGlobalX - reg.worldCenterX) < reg.radiusM * 0.9) {
-        stormBump = Math.max(stormBump, 110);
+        stormBump = Math.max(stormBump, 115);
+      }
+    }
+
+    // Balanced peer-bot formation speed synchronization
+    if (tr.formationGroupId != null) {
+      const lead = formationLeaders.get(tr.formationGroupId);
+      if (lead && lead.id !== tr.id) {
+        tr.targetSpeed += (lead.targetSpeed - tr.targetSpeed) * clamp(dt * 1.2, 0, 1);
       }
     }
 
     // Approach / takeoff guidance toward assigned airport if present
     const assignedApt = tr.assignedAirportId ? inf.airports.get(tr.assignedAirportId) ?? null : null;
     if (assignedApt) {
+      airportBusyCounts.set(assignedApt.id, (airportBusyCounts.get(assignedApt.id) ?? 0) + 1);
       const aptLocalStart = assignedApt.worldStartX - inf.originOffsetX;
       const aptLocalEnd = assignedApt.worldEndX - inf.originOffsetX;
       if (tr.phase === 'approach' || tr.phase === 'emergency') {
@@ -374,8 +497,16 @@ export function stepInfinityTrafficAndTcas(world: FlightWorld, dt: number): void
     }
   }
 
-  // Mark nearby airports as congested when airspace has high local traffic density
-  if (nearbyCount >= 4) {
+  // Mark airports as congested when saturated by active landings/takeoffs or heavy local airspace
+  for (const [aptId, count] of airportBusyCounts.entries()) {
+    if (count >= 2) {
+      const apt = inf.airports.get(aptId);
+      if (apt && apt.status === 'open') {
+        apt.status = 'congested';
+      }
+    }
+  }
+  if (nearbyCount >= 5) {
     const nearApt = findNearbyAirportAhead(world, 0, 7000);
     if (nearApt && nearApt.status === 'open') {
       nearApt.status = 'congested';

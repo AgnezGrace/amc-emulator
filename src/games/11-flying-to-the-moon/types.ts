@@ -604,6 +604,8 @@ export type WeatherConditionType =
   | 'thunderstorm'
   | 'severe-convective';
 
+export type InfinityMountainStyle = 'alpine' | 'volcanic' | 'mesa' | 'highland';
+
 export type WeatherRegion = {
   id: number;
   type: WeatherConditionType;
@@ -611,6 +613,9 @@ export type WeatherRegion = {
   radiusM: number;        // spatial half-width (m)
   baseAltM: number;       // lower altitude bound (m)
   topAltM: number;        // upper altitude bound (m)
+  cloudBaseM?: number;    // atmospheric cloud deck bottom (m MSL; precipitation falls below this)
+  cloudTopM?: number;     // atmospheric cloud deck top (m MSL; IMC poor visibility inside [cloudBaseM..cloudTopM])
+  anvilTopM?: number;     // upper convective storm turbulence cap above cloudTopM (m MSL)
   driftMps: number;       // horizontal movement speed (m/s)
   intensity: number;      // 0..1 peak intensity
   ageSec: number;
@@ -632,8 +637,9 @@ export type InfinityAtmosphereSample = {
   airDensityMultiplier: number;   // ~0.95..1.04 from pressure/temperature
   pressureHpa: number;            // ~985..1030 hPa
   visibilityM: number;            // m
+  inCloudFactor: number;          // 0..1 when aircraft physically flies inside mid-level cloud deck
   precipType: 'none' | 'rain' | 'snow';
-  precipIntensity: number;        // 0..1
+  precipIntensity: number;        // 0..1 (physical precipitation at aircraft altitude)
   cloudCover: number;             // 0..1
   stormIntensity: number;         // 0..1
   lightningFlash: number;         // 0..1 decaying visual flash
@@ -650,14 +656,25 @@ export type ShootingStar = {
   maxLife: number;
 };
 
+export type RarePhenomenonKind =
+  | 'none'
+  | 'aurora'
+  | 'moon-halo'
+  | 'rainbow'
+  | 'sunbeams'
+  | 'meteor-shower';
+
 export type RarePhenomenonState = {
-  auroraIntensity: number;        // 0..1 (polar night only)
+  activeKind: RarePhenomenonKind; // At most ONE rare phenomenon active at a time
+  activeTimerSec: number;         // Remaining display time for active phenomenon
+  cooldownSec: number;            // Calm interval before another rare phenomenon can begin
+  auroraIntensity: number;        // 0..1 (deep polar night only)
   auroraHemisphere: 'borealis' | 'australis';
   meteorShowerActive: boolean;
   meteorShowerTimer: number;
   shootingStarCooldown: number;
   shootingStars: ShootingStar[];
-  moonHaloIntensity: number;      // 0..1 (night + light cirrus)
+  moonHaloIntensity: number;      // 0..1 (deep night + light cirrus)
   rainbowIntensity: number;       // 0..1 (sunlit rain)
   sunbeamsIntensity: number;      // 0..1 (low sun + broken clouds)
   distantLightningFlash: number;  // 0..1
@@ -667,10 +684,51 @@ export type RarePhenomenonState = {
   thunderTriggerCue: number;      // >0 consumed by audio bridge
 };
 
+export type InfinityPlanetProp = {
+  planetX: number;                // fixed planetary coordinate in [0, circumferenceM)
+  groundY: number;                // exact pre-baked surface elevation at planetX
+  kind: 'pine' | 'palm' | 'cactus' | 'building' | 'house' | 'lighthouse';
+  width: number;                  // world-normalized base scale
+  height: number;                 // world-normalized height scale
+  shade: number;                  // 0..1 deterministic variant
+};
+
+export type InfinityPlanetCloud = {
+  planetX: number;                // fixed initial planetary longitude in [0, circumferenceM)
+  altitudeFrac: number;           // 0.14..0.56 vertical sky band
+  widthPx: number;
+  heightPx: number;
+  shapeIdx: number;
+  layer: 0 | 1 | 2;               // 0 = high cirrus, 1 = far cumulus, 2 = near cumulus
+  minCloudCover: number;          // smooth fade-in threshold (0..0.85)
+};
+
+export type InfinityPlanetMap = {
+  circumferenceM: number;         // total closed planetary circumference (180,000m)
+  sampleStepM: number;            // exact uniform sampling pitch (20m)
+  sampleCount: number;            // circumferenceM / sampleStepM
+  heights: Float32Array;          // pre-baked C1-continuous surface elevations
+  biomes: InfinityBiome[];        // pre-baked biomes per sample
+  latitudes: Float32Array;        // pre-baked periodic latitude (-1..+1) per sample
+  mountainStyles: InfinityMountainStyle[]; // pre-baked geological mountain type per sample
+  ultraFarRidge: Float32Array;    // pre-baked distant majestic peaks (alpine / volcanic / mesa / highland)
+  farRidge: Float32Array;         // pre-baked secondary mountain range height (px)
+  midRidge: Float32Array;         // pre-baked foreground rolling foothills height (px)
+  airports: InfinityAirport[];    // all fixed planetary airports in [0, circumferenceM)
+  props: InfinityPlanetProp[];    // all fixed planetary landmarks sorted by planetX
+  clouds: InfinityPlanetCloud[];  // all fixed planetary cloud banks (monotonic drift, zero pop-in)
+};
+
+export type TrafficAircraftType = 'prop' | 'bizjet' | 'commuter' | 'jetliner' | 'heavy';
+
 export type TrafficAircraft = {
   id: number;
   callsign: string;
-  aircraftType: 'commuter' | 'jetliner' | 'heavy';
+  botName?: string;               // Peer AI pilot identity (e.g., ASTRON, VELOX, ORION, SOLARIS)
+  liveryPrimary?: string;         // Primary tail/stripe hex color (zero yellow)
+  liveryAccent?: string;          // Secondary trim hex color
+  formationGroupId?: number | null; // Shared ID when multiple AI bots fly balanced formation/trail
+  aircraftType: TrafficAircraftType;
   direction: 1 | -1;              // +1 eastbound (same), -1 westbound (opposing)
   x: number;                      // local physics X (m)
   y: number;                      // altitude MSL (m)
@@ -762,6 +820,9 @@ export type InfinitySessionStats = {
 export type InfinityState = {
   seed: number;
   originOffsetX: number;          // floating-origin offset (m); globalX = originOffsetX + localX
+  planet: InfinityPlanetMap;      // pre-baked seamless spherical Earth map
+  cloudDriftM: number;            // strictly monotonic integrated cloud wind drift (zero jitter!)
+  smoothedCloudCover: number;     // smoothly low-pass filtered cloud cover for fade transitions
   clock: InfinityClockState;
   chunks: Map<number, InfinityTerrainChunk>;
   airports: Map<string, InfinityAirport>;
