@@ -40,14 +40,24 @@ export function computeAeroCoefficients(
   config: AircraftConfig,
   agl: number,
   gearCondition: number,
-  structuralIntegrity: number
+  structuralIntegrity: number,
+  flaps: number = 0,
+  gearDeploy: number = 1,
+  spoilers: number = 0
 ): AerodynamicCoefficients {
+  const f = clamp(flaps, 0, 1);
+  const gDep = clamp(gearDeploy, 0, 1);
+  const sp = clamp(spoilers, 0, 1);
+
   const alpha = normalizeAngle(aoa);
-  const alphaEff = alpha - config.zeroLiftAngle;
+  // Slotted Fowler flaps shift zero-lift camber downward (-5.2 deg at FULL) and lower critical AoA slightly (-1.8 deg)
+  const effectiveZeroLift = config.zeroLiftAngle - f * (5.2 * Math.PI / 180);
+  const effectiveCritPos = config.criticalAoaPos - f * (1.8 * Math.PI / 180);
+  const alphaEff = alpha - effectiveZeroLift;
   const w = Math.max(0.015, config.stallTransitionWidth);
 
   // Smooth sigmoid separation onset for positive and negative stall
-  const posArg = clamp((alpha - config.criticalAoaPos) / w, -24, 24);
+  const posArg = clamp((alpha - effectiveCritPos) / w, -24, 24);
   const negArg = clamp((config.criticalAoaNeg - alpha) / w, -24, 24);
   const sepPos = 1 / (1 + Math.exp(-posArg));
   const sepNeg = 1 / (1 + Math.exp(-negArg));
@@ -59,9 +69,12 @@ export function computeAeroCoefficients(
       ? Math.exp(-agl / (0.35 * config.wingSpan))
       : 0;
 
-  // Attached-flow linear lift + separated-flow flat-plate lift
-  const clAttached = config.liftSlope * alphaEff * (1 + 0.08 * groundEffect);
-  const clSeparated = 1.05 * Math.sin(2 * alphaEff) * Math.cos(alphaEff * 0.25);
+  // Attached-flow linear lift + separated-flow flat-plate lift; spoilers dump lift cleanly
+  const flapLiftBoost = 1 + 0.12 * f;
+  const spoilerLiftMult = 1 - 0.30 * sp;
+  const clAttached =
+    config.liftSlope * flapLiftBoost * alphaEff * (1 + 0.08 * groundEffect) * spoilerLiftMult;
+  const clSeparated = 1.05 * Math.sin(2 * alphaEff) * Math.cos(alphaEff * 0.25) * spoilerLiftMult;
 
   const cl = (1 - flowSeparation) * clAttached + flowSeparation * clSeparated;
 
@@ -70,16 +83,18 @@ export function computeAeroCoefficients(
   const inducedK = 1 / (Math.PI * config.oswaldEfficiency * aspectRatio);
   const cdInduced = inducedK * cl * cl * (1 - 0.35 * groundEffect);
 
-  // Parasitic airframe drag + fixed landing gear drag + structural damage drag + stall pressure drag
-  const gearFactor = 0.35 + 0.65 * clamp(gearCondition, 0, 1);
+  // Parasitic airframe drag + retractable landing gear drag + flaps + spoilers + structural damage + stall drag
+  const gearFactor = (0.35 + 0.65 * clamp(gearCondition, 0, 1)) * gDep;
   const cdGear = config.gearDrag * gearFactor;
+  const cdFlaps = 0.014 * f + 0.048 * f * f;
+  const cdSpoilers = 0.062 * sp;
   const cdDamage = 0.065 * (1 - clamp(structuralIntegrity, 0, 1));
   const sinA = Math.sin(alphaEff);
   const cdStall = flowSeparation * (0.18 + 1.15 * sinA * sinA);
 
-  const cd = config.parasiticDrag + cdGear + cdDamage + cdInduced + cdStall;
-  const stalled =
-    alpha > config.criticalAoaPos || alpha < config.criticalAoaNeg;
+  const cd =
+    config.parasiticDrag + cdGear + cdFlaps + cdSpoilers + cdDamage + cdInduced + cdStall;
+  const stalled = alpha > effectiveCritPos || alpha < config.criticalAoaNeg;
 
   return { cl, cd, flowSeparation, stalled };
 }
@@ -170,6 +185,14 @@ export function createInitialAircraftState(
     engineRunning: fuel > 0,
 
     elevator: 0,
+    pitchTrim: 0,
+    flaps: 0,
+    flapsTarget: 0,
+    gearDeploy: 1,
+    gearCommand: true,
+    spoilers: 0,
+    spoilersTarget: 0,
+    reverseThrust: false,
     brakeInput: 0,
 
     airspeed: 0,
@@ -239,11 +262,57 @@ export function stepAircraftPhysics(
 
   const wasOnGround = ac.onGround;
 
-  // 1. Update persistent throttle, elevator servo, and brake input
-  if (inputs.throttleDelta !== 0) {
+  // 1. Update throttle (direct analog lever or incremental fallback), elevator, trim, flaps, gear, spoilers, and brakes
+  if (inputs.throttleTarget !== undefined) {
+    ac.throttle = clamp(inputs.throttleTarget, 0, 1);
+  } else if (inputs.throttleDelta !== 0) {
     const rate = inputs.throttleDelta > 0 ? 0.48 : 0.55;
     ac.throttle = clamp(ac.throttle + inputs.throttleDelta * rate * dt, 0, 1);
   }
+
+  if (inputs.pitchTrim !== undefined) {
+    ac.pitchTrim = clamp(inputs.pitchTrim, -1, 1);
+  }
+
+  if (inputs.flapsTarget !== undefined) {
+    ac.flapsTarget = inputs.flapsTarget;
+  }
+  const desiredFlaps = ac.flapsTarget / 3;
+  const flapRate = 0.32;
+  ac.flaps = clamp(
+    ac.flaps + clamp(desiredFlaps - ac.flaps, -flapRate * dt, flapRate * dt),
+    0,
+    1
+  );
+
+  // Landing gear hydraulic actuator (weight-on-wheels squat switch blocks retraction on ground)
+  if (inputs.gearCommand !== undefined) {
+    ac.gearCommand = wasOnGround ? true : inputs.gearCommand;
+  }
+  const desiredGear = wasOnGround ? 1 : ac.gearCommand ? 1 : 0;
+  const gearRate = 0.40;
+  ac.gearDeploy = clamp(
+    ac.gearDeploy + clamp(desiredGear - ac.gearDeploy, -gearRate * dt, gearRate * dt),
+    0,
+    1
+  );
+
+  // Speedbrakes / Ground Spoilers (0 = RET, 1 = ARM auto-deploy on touchdown, 2 = EXT)
+  if (inputs.spoilersTarget !== undefined) {
+    ac.spoilersTarget = inputs.spoilersTarget;
+  }
+  let desiredSpoilers = 0;
+  if (ac.spoilersTarget === 2) {
+    desiredSpoilers = wasOnGround ? 1.0 : 0.68;
+  } else if (ac.spoilersTarget === 1 && wasOnGround && ac.throttle < 0.35 && Math.abs(ac.vx) > 4) {
+    desiredSpoilers = 1.0;
+  }
+  const spoilerRate = desiredSpoilers > ac.spoilers ? 2.4 : 1.6;
+  ac.spoilers = clamp(
+    ac.spoilers + clamp(desiredSpoilers - ac.spoilers, -spoilerRate * dt, spoilerRate * dt),
+    0,
+    1
+  );
 
   const targetElevator = clamp(inputs.pitchInput, -1, 1);
   const elevRate = 6.5;
@@ -254,7 +323,8 @@ export function stepAircraftPhysics(
     1
   );
 
-  const targetBrake = inputs.brake ? 1 : 0;
+  const targetBrake =
+    inputs.brakeAmount !== undefined ? clamp(inputs.brakeAmount, 0, 1) : inputs.brake ? 1 : 0;
   const brakeRate = targetBrake > ac.brakeInput ? 5.0 : 8.0;
   ac.brakeInput = clamp(
     ac.brakeInput + clamp(targetBrake - ac.brakeInput, -brakeRate * dt, brakeRate * dt),
@@ -262,7 +332,7 @@ export function stepAircraftPhysics(
     1
   );
 
-  // 2. Engine spool dynamics, fuel consumption, and thrust
+  // 2. Engine spool dynamics, fuel consumption, forward & reverse thrust
   const airDensity = computeAirDensity(ac.y);
   const canRun = ac.fuelMass > 0 && ac.engineCondition > 0.08;
   if (!canRun && ac.engineRunning) {
@@ -270,11 +340,17 @@ export function stepAircraftPhysics(
     events.engineFailedNow = true;
   }
 
+  // Reverse thrust only engages on the ground with running engine and throttle at IDLE
+  ac.reverseThrust = Boolean(
+    inputs.reverseThrust && wasOnGround && canRun && ac.throttle <= 0.06 && ac.vx > 1.0
+  );
+
   if (canRun) {
     ac.engineRunning = true;
     const idleRpm = 0.06;
     const condScale = 0.25 + 0.75 * ac.engineCondition;
-    const targetRpm = idleRpm + (1 - idleRpm) * ac.throttle * condScale;
+    const effectivePowerCmd = ac.reverseThrust ? 0.76 : ac.throttle;
+    const targetRpm = idleRpm + (1 - idleRpm) * effectivePowerCmd * condScale;
     const tau = targetRpm >= ac.rpm ? config.spoolUpTime : config.spoolDownTime;
     ac.rpm = clamp(ac.rpm + ((targetRpm - ac.rpm) / Math.max(0.05, tau)) * dt, 0, 1);
 
@@ -283,20 +359,23 @@ export function stepAircraftPhysics(
     ac.fuelMass = Math.max(0, ac.fuelMass - fuelBurn);
     if (ac.fuelMass <= 0 && ac.engineRunning) {
       ac.engineRunning = false;
+      ac.reverseThrust = false;
       events.engineFailedNow = true;
     }
   } else {
     // Windmill / spool down to zero when fuel exhausted or engine failed
+    ac.reverseThrust = false;
     ac.rpm = Math.max(0, ac.rpm - (ac.rpm / 2.0) * dt);
   }
 
   ac.mass = Math.max(500, ac.emptyMass + ac.payloadMass + ac.fuelMass);
 
-  // Thrust along aircraft forward axis (slightly reduced at high altitude density)
+  // Thrust along aircraft forward axis (reverser redirects ~45% thrust backward for runway deceleration)
   const densityRatio = airDensity / 1.225;
-  const thrustMag = ac.engineRunning
+  const rawThrustMag = ac.engineRunning
     ? config.maxThrust * Math.pow(ac.rpm, 1.35) * Math.pow(densityRatio, 0.7) * ac.engineCondition
     : 0;
+  const thrustMag = ac.reverseThrust ? -rawThrustMag * 0.45 : rawThrustMag;
 
   const cosT = Math.cos(ac.theta);
   const sinT = Math.sin(ac.theta);
@@ -325,7 +404,10 @@ export function stepAircraftPhysics(
     config,
     agl,
     ac.landingGearCondition,
-    ac.structuralIntegrity
+    ac.structuralIntegrity,
+    ac.flaps,
+    ac.gearDeploy,
+    ac.spoilers
   );
 
   const dynPressure = 0.5 * airDensity * airspeed * airspeed;
@@ -352,8 +434,8 @@ export function stepAircraftPhysics(
   const gravX = 0;
   const gravY = -ac.mass * GRAVITY;
 
-  // 6. Aerodynamic Rotational Moments (Control Authority, Stability, Damping, Stall Buffet)
-  const propwashQ = 0.08 * (thrustMag / Math.max(1, config.wingArea));
+  // 6. Aerodynamic Rotational Moments (Control Authority, Stabilizer Trim, Stability, Damping, Stall Buffet)
+  const propwashQ = 0.08 * (Math.max(0, thrustMag) / Math.max(1, config.wingArea));
   const qEff = dynPressure + propwashQ;
   const qSc = dynPressure * config.wingArea * config.chordLength;
   const qEffSc = qEff * config.wingArea * config.chordLength;
@@ -364,14 +446,16 @@ export function stepAircraftPhysics(
 
   const momentCtrl = qEffSc * config.elevatorAuthority * ac.elevator * controlAuthority;
 
-  // Static longitudinal stability (restores toward trim AoA; slight nose-down pitch break in deep stall)
+  // Static longitudinal stability + Stabilizer Pitch Trim + realistic mild nose-down flap pitch moment
   const stabilityScale = 1 - 0.35 * aero.flowSeparation;
+  const effectiveTrimAoa =
+    config.trimAoa + ac.pitchTrim * (6.5 * Math.PI / 180) - ac.flaps * (1.2 * Math.PI / 180);
   const stallNoseDrop =
     aero.flowSeparation > 0.45 && airspeed > 16
       ? -qSc * 0.075 * (aero.flowSeparation - 0.45)
       : 0;
   const momentStab =
-    qSc * config.pitchStability * stabilityScale * (aoa - config.trimAoa) + stallNoseDrop;
+    qSc * config.pitchStability * stabilityScale * (aoa - effectiveTrimAoa) + stallNoseDrop;
 
   // Aerodynamic pitch damping proportional to airflow + tiny baseline mechanical damping
   const pitchRateDimless = (ac.omega * config.chordLength) / (2 * Math.max(airspeed, 14));
@@ -396,13 +480,14 @@ export function stepAircraftPhysics(
   let maxImpactThisStep = 0;
   let impactSurface: typeof events.touchdownSurface = null;
   const gearIntact = ac.landingGearCondition > 0.15;
+  const gearLockedDown = ac.gearDeploy >= 0.72;
 
   for (let i = 0; i < config.contactPoints.length; i += 1) {
     const spec = config.contactPoints[i];
     const rt = ac.contacts[i];
 
-    // If gear collapsed, gear contact points no longer support the fuselage
-    const activePoint = !spec.isGear || gearIntact;
+    // If gear collapsed or retracted, gear contact points no longer support the fuselage
+    const activePoint = !spec.isGear || (gearIntact && gearLockedDown);
 
     const rx = spec.localX * cosT - spec.localY * sinT;
     const ry = spec.localX * sinT + spec.localY * cosT;

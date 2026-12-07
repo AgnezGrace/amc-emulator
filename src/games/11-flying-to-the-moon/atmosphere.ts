@@ -50,41 +50,43 @@ export function createTerrainProfile(scenario: ScenarioPreset): TerrainProfile {
   const f4 = (Math.PI * (11.0 + rng() * 3.0)) / Math.max(1200, scenario.routeDistance);
 
   const flatMarginBeforeDep = 160;
+  const depApronEnd = departureEnd + 45;
+  const arrApronStart = arrivalStart - 45;
+  const arrApronEnd = arrivalEnd + 45;
   const depClearEnd = departureEnd + 240;
   const arrClearStart = arrivalStart - 420;
-  const arrClearEnd = arrivalEnd + 220;
 
   let maxTerrainHeight = Math.max(departureElevation, arrivalElevation);
 
   for (let i = 0; i < sampleCount; i += 1) {
     const x = i * SAMPLE_STEP;
 
-    if (x <= departureEnd + 30) {
+    if (x <= depApronEnd) {
       heights[i] = departureElevation;
       continue;
     }
 
-    if (x >= arrivalStart - 30 && x <= arrivalEnd + 30) {
+    if (x >= arrApronStart && x <= arrApronEnd) {
       heights[i] = arrivalElevation;
       continue;
     }
 
-    if (x > arrivalEnd + 30) {
-      // Gentle rolling terrain beyond arrival overrun
-      const past = x - (arrivalEnd + 30);
-      const blend = smoothstep(0, 320, past);
+    if (x > arrApronEnd) {
+      // Gentle graded terrain beyond arrival overrun (never an abrupt cliff off the runway)
+      const past = x - arrApronEnd;
+      const blend = smoothstep(0, 560, past);
       const undulation =
-        (Math.sin(past * 0.0042 + p1) * 0.55 +
-          Math.sin(past * 0.011 + p2) * 0.3 +
-          0.45) *
-        Math.min(110, scenario.terrainMaxHeight * 0.45);
-      heights[i] = arrivalElevation + blend * undulation;
+        (Math.sin(past * 0.0038 + p1) * 0.55 +
+          Math.sin(past * 0.0095 + p2) * 0.3 +
+          0.35) *
+        Math.min(95, scenario.terrainMaxHeight * 0.4);
+      heights[i] = Math.max(0, arrivalElevation + blend * undulation);
       maxTerrainHeight = Math.max(maxTerrainHeight, heights[i]);
       continue;
     }
 
-    // En-route region between departure and arrival
-    const u = (x - departureEnd) / Math.max(1, scenario.routeDistance);
+    // En-route region between departure apron and arrival apron (exact C1 continuity at both thresholds)
+    const u = smoothstep(depApronEnd, arrApronStart, x);
     const baseline =
       departureElevation * (1 - u) + arrivalElevation * u;
 

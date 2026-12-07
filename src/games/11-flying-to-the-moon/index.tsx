@@ -1,4 +1,4 @@
-import type { FC } from 'react';
+import { lazy, Suspense, type FC } from 'react';
 import { SCENARIO_PRESETS } from './config';
 import { FlightAudioSystem } from './audio';
 import { createFixedFlightRunner, createFlightWorld } from './engine';
@@ -11,6 +11,8 @@ import {
 } from './save';
 import type { AmcGameDefinition, AmcGameEngine, AmcInputState } from '../../types/amc';
 import type { FlightControlInputs, FlightWorld } from './types';
+
+const LazyFlightDeckView = lazy(() => import('./FlightDeckView'));
 
 const isDevEnvironment = (): boolean => {
   try {
@@ -192,11 +194,15 @@ export function createFlyingToTheMoonEngine(
       const structuralCreak = world.lastAudioCreak;
       const tailStrike = world.lastAudioTailStrike;
       const warningCue = world.warnings.pendingAudioCue;
+      const atcCue = world.approach.pendingAtcCue;
+      const raCue = world.approach.pendingRaCue;
       world.lastAudioImpact = 0;
       world.lastAudioImpactSurface = null;
       world.lastAudioCreak = 0;
       world.lastAudioTailStrike = false;
       world.warnings.pendingAudioCue = null;
+      world.approach.pendingAtcCue = null;
+      world.approach.pendingRaCue = null;
 
       audio.update(
         {
@@ -204,6 +210,8 @@ export function createFlyingToTheMoonEngine(
           cabinState: world.passengerSummary.cabinAudioState,
           gaspImpulse: world.passengerSummary.gaspImpulse,
           warningCue,
+          atcCue,
+          raCue,
           impactSpeed,
           impactSurface,
           tailStrike,
@@ -284,6 +292,11 @@ const flyingToTheMoonGame: AmcGameDefinition = {
   Icon: FlyingToTheMoonIcon,
   acceptsSave: acceptsFlightSave,
   createEngine: ({ savedState }) => createFlyingToTheMoonEngine(savedState),
+  DeckView: (props) => (
+    <Suspense fallback={props.renderModules({ screen: null, controls: null })}>
+      <LazyFlightDeckView {...props} />
+    </Suspense>
+  ),
 };
 
 export default flyingToTheMoonGame;

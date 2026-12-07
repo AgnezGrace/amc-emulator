@@ -216,13 +216,14 @@ export function updateWarningSystem(
     state.active.SINK_RATE = false;
   }
 
-  // 6. TOO LOW, GEAR! (Enabled only when landing gear has failed/collapsed while descending low)
-  if (airborne && ac.landingGearCondition <= 0.15) {
+  // 6. TOO LOW, GEAR! (Triggered when gear is retracted or collapsed while descending low)
+  const gearNotReady = ac.landingGearCondition <= 0.15 || ac.gearDeploy < 0.85;
+  if (airborne && gearNotReady) {
     if (!state.active.TOO_LOW_GEAR) {
-      if (ac.agl < 75 && ac.verticalSpeed < -1.2) {
+      if (ac.agl < 80 && (ac.verticalSpeed < -1.0 || (overArrivalRunway && ac.agl < 55))) {
         state.active.TOO_LOW_GEAR = true;
       }
-    } else if (ac.agl > 95 || ac.verticalSpeed > 0.5) {
+    } else if (ac.agl > 100 || (ac.verticalSpeed > 0.8 && !overArrivalRunway)) {
       state.active.TOO_LOW_GEAR = false;
     }
   } else {
@@ -242,12 +243,20 @@ export function updateWarningSystem(
     state.active.DONT_SINK = false;
   }
 
-  // 8. OVERSPEED! (Airspeed exceeds aircraft Vne with hysteresis)
+  // 8. OVERSPEED! (Airspeed exceeds aircraft Vne or flap extension speed Vfe with hysteresis)
+  const vLimit =
+    ac.flaps > 0.72
+      ? 72
+      : ac.flaps > 0.42
+        ? 84
+        : ac.flaps > 0.14
+          ? 96
+          : config.vNeverExceed;
   if (!state.active.OVERSPEED) {
-    if (ac.airspeed > config.vNeverExceed) {
+    if (ac.airspeed > vLimit) {
       state.active.OVERSPEED = true;
     }
-  } else if (ac.airspeed < config.vNeverExceed - 6.0) {
+  } else if (ac.airspeed < vLimit - 6.0) {
     state.active.OVERSPEED = false;
   }
 
