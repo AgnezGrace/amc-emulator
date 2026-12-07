@@ -13,7 +13,7 @@ import type { FlightWorld, WarningId } from './types';
 const FONT_MONO = '"IBM Plex Mono", ui-monospace, SFMono-Regular, monospace';
 const FONT_SANS = '"Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif';
 
-// Clean-White Architectural Aviation Palette (Anti-Slop R-21 & R-29: 2 neutrals + 1 accent + semantic aviation cues)
+// Clean-White AMC HUD Palette + Cool Nocturnal Flight Scene Palette (ZERO yellow/amber tones)
 const PALETTE = {
   white: '#FFFFFF',
   alabaster: '#F8FAFC',
@@ -23,13 +23,64 @@ const PALETTE = {
   muted: '#64748B',
   graphite: '#334155',
   ink: '#0F172A',
-  accent: '#2563EB', // Single deliberate AMC cobalt accent
-  alert: '#DC2626',  // Semantic critical warning & PAPI red
-  caution: '#D97706', // Semantic caution / advisory
-  cautionBg: '#FEF3C7',
-  cleared: '#059669', // Semantic ATC landing clearance & threshold green
+  accent: '#2563EB',   // Single deliberate AMC cobalt accent
+  alert: '#DC2626',    // Semantic critical warning & PAPI red
+  advisory: '#BE123C', // Semantic caution / advisory (ruby rose, zero yellow)
+  advisoryBg: '#FFF1F2',
+  transit: '#0284C7',  // Semantic mechanical transit, spoilers & reverse thrust (sky cyan)
+  cleared: '#059669',  // Semantic ATC landing clearance & threshold green
   clearedBg: '#ECFDF5',
 } as const;
+
+const NIGHT = {
+  zenithDeep: '#060E1F',
+  zenith: '#0B1832',
+  midSky: '#13274B',
+  lowerSky: '#1D3965',
+  horizonGlow: '#2C5182',
+  moonCore: '#F8FAFC',
+  moonMid: '#E2E8F0',
+  moonShade: '#B8C7DC',
+  moonCrater: 'rgba(100, 116, 139, 0.28)',
+  cloudShadow: 'rgba(13, 27, 52, 0.72)',
+  cloudMid: 'rgba(42, 69, 112, 0.56)',
+  cloudRim: 'rgba(224, 242, 254, 0.34)',
+  cirrus: 'rgba(191, 219, 254, 0.14)',
+  farPeak: '#122442',
+  farPeakSnow: 'rgba(203, 224, 248, 0.16)',
+  midForest: '#0C1C34',
+  nearHill: '#081728',
+  lakeBase: '#0E2542',
+  groundTop: '#0E2430',
+  groundDeep: '#06121B',
+  groundContour: '#4A7592',
+  pineDark: '#0A242B',
+  pineMid: '#10343B',
+  pineRim: 'rgba(147, 197, 253, 0.24)',
+  tarmac: '#141E30',
+  tarmacEdge: '#24344D',
+  tarmacSub: '#0B1320',
+  runwayLight: '#E0F2FE',
+} as const;
+
+// Deterministic star catalog (normalized x, y, radius, twinkle phase, cool hue index)
+const NIGHT_STARS: ReadonlyArray<{ x: number; y: number; r: number; phase: number; cool: number; sparkle: boolean }> =
+  Array.from({ length: 52 }, (_, i) => {
+    const h1 = Math.sin(i * 127.1 + 311.7) * 43758.5453;
+    const h2 = Math.sin(i * 269.5 + 183.3) * 43758.5453;
+    const h3 = Math.sin(i * 419.2 + 79.1) * 43758.5453;
+    const fx = h1 - Math.floor(h1);
+    const fy = h2 - Math.floor(h2);
+    const fr = h3 - Math.floor(h3);
+    return {
+      x: fx,
+      y: Math.pow(fy, 1.35) * 0.64,
+      r: 0.55 + fr * 0.95,
+      phase: (i * 1.37) % (Math.PI * 2),
+      cool: i % 3,
+      sparkle: i < 4,
+    };
+  });
 
 export type ViewportCamera = {
   camX: number;
@@ -99,55 +150,392 @@ function formatDuration(sec: number): string {
   return `${m}:${rem.toString().padStart(2, '0')}`;
 }
 
-function drawCleanWhiteSky(
+// Organic asymmetric cumulus cloud templates (normalized puff offsets x, y, radius — zero UFO symmetry!)
+const CLOUD_SHAPES: ReadonlyArray<ReadonlyArray<{ dx: number; dy: number; r: number }>> = [
+  [
+    { dx: -0.52, dy: 0.06, r: 0.22 },
+    { dx: -0.28, dy: -0.06, r: 0.30 },
+    { dx: 0.02, dy: -0.18, r: 0.36 },
+    { dx: 0.30, dy: -0.05, r: 0.28 },
+    { dx: 0.54, dy: 0.07, r: 0.20 },
+  ],
+  [
+    { dx: -0.56, dy: 0.08, r: 0.20 },
+    { dx: -0.30, dy: -0.12, r: 0.34 },
+    { dx: 0.04, dy: -0.08, r: 0.30 },
+    { dx: 0.34, dy: -0.02, r: 0.26 },
+    { dx: 0.58, dy: 0.09, r: 0.18 },
+  ],
+  [
+    { dx: -0.48, dy: 0.07, r: 0.22 },
+    { dx: -0.18, dy: -0.04, r: 0.28 },
+    { dx: 0.14, dy: -0.16, r: 0.35 },
+    { dx: 0.42, dy: -0.02, r: 0.26 },
+    { dx: 0.62, dy: 0.08, r: 0.17 },
+  ],
+];
+
+function drawOrganicCloudBank(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  w: number,
+  h: number,
+  shapeIdx: number,
+  alpha: number
+): void {
+  const puffs = CLOUD_SHAPES[shapeIdx % CLOUD_SHAPES.length];
+  ctx.save();
+  ctx.globalAlpha = alpha;
+
+  // Clip strictly above the flat calm cloud base so puffs fuse into a true natural flat-bottomed cumulus bank
+  ctx.beginPath();
+  ctx.rect(cx - w * 1.15, cy - h * 2.1, w * 2.3, h * 2.18);
+  ctx.clip();
+
+  // Single smooth vertical atmospheric gradient (moonlit silver-blue top fading seamlessly into night sky at base!)
+  const grad = ctx.createLinearGradient(cx, cy - h * 1.15, cx, cy + h * 0.16);
+  grad.addColorStop(0, 'rgba(219, 234, 254, 0.34)');
+  grad.addColorStop(0.35, 'rgba(147, 197, 253, 0.20)');
+  grad.addColorStop(0.75, 'rgba(59, 102, 160, 0.14)');
+  grad.addColorStop(1, 'rgba(23, 45, 82, 0.02)');
+  ctx.fillStyle = grad;
+
+  ctx.beginPath();
+  for (let i = 0; i < puffs.length; i += 1) {
+    const p = puffs[i];
+    const px = cx + p.dx * w;
+    const py = cy + p.dy * h * 1.85;
+    const rx = p.r * w * 0.72;
+    const ry = p.r * h * 1.65;
+    ctx.moveTo(px + rx, py);
+    ctx.ellipse(px, py, rx, ry, 0, 0, Math.PI * 2);
+  }
+  ctx.fill();
+
+  // Whisper-thin moonlit silver highlight along the topmost billows
+  const rimGrad = ctx.createLinearGradient(cx, cy - h * 1.1, cx, cy - h * 0.2);
+  rimGrad.addColorStop(0, 'rgba(241, 248, 255, 0.26)');
+  rimGrad.addColorStop(1, 'rgba(241, 248, 255, 0)');
+  ctx.fillStyle = rimGrad;
+  ctx.beginPath();
+  for (let i = 1; i < puffs.length - 1; i += 1) {
+    const p = puffs[i];
+    const px = cx + p.dx * w + w * 0.03;
+    const py = cy + p.dy * h * 1.85 - h * 0.06;
+    const rx = p.r * w * 0.56;
+    const ry = p.r * h * 1.15;
+    ctx.moveTo(px + rx, py);
+    ctx.ellipse(px, py, rx, ry, 0, 0, Math.PI * 2);
+  }
+  ctx.fill();
+
+  ctx.restore();
+}
+
+function drawNocturnalClouds(
   ctx: CanvasRenderingContext2D,
   world: FlightWorld,
   width: number,
   height: number
 ): void {
-  const altRatio = clamp(world.aircraft.altitude / 1000, 0, 1);
+  const skyTop = 40;
+  const skyH = Math.max(120, height - 72);
+  const drift = world.simTime * (2.2 + Math.abs(world.terrain.baseWindX) * 0.38);
 
-  // Pure clean-white ceramic sky with whisper-subtle airy horizon gradient (no muddy dark grey)
-  const grad = ctx.createLinearGradient(0, 38, 0, height - 34);
-  const topTint = Math.round(255 - altRatio * 10);
-  grad.addColorStop(0, `rgb(${topTint - 4}, ${topTint - 1}, 255)`);
-  grad.addColorStop(0.55, PALETTE.white);
-  grad.addColorStop(1, PALETTE.alabaster);
+  // Layer 1: Ultra-delicate feathered high-altitude cirrus veil (horizontal alpha fade, no hard sticks)
+  ctx.save();
+  const cirrusSpan = width + 260;
+  for (let i = 0; i < 4; i += 1) {
+    const rawX = i * 165 - world.camera.x * 0.05 - drift * 0.4;
+    const sx = ((rawX % cirrusSpan) + cirrusSpan) % cirrusSpan - 130;
+    const sy =
+      skyTop +
+      30 +
+      ((i * 41) % Math.max(36, Math.round(skyH * 0.28))) +
+      clamp(world.camera.y * 0.04, -14, 24);
+    const len = 84 + (i % 2) * 38;
+    const cGrad = ctx.createLinearGradient(sx, sy, sx + len, sy);
+    cGrad.addColorStop(0, 'rgba(191, 219, 254, 0)');
+    cGrad.addColorStop(0.45, 'rgba(219, 234, 254, 0.11)');
+    cGrad.addColorStop(1, 'rgba(191, 219, 254, 0)');
+    ctx.fillStyle = cGrad;
+    ctx.beginPath();
+    ctx.ellipse(sx + len * 0.5, sy, len * 0.5, 2.2 + (i % 2) * 1.1, -0.02, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // Layer 2: Distant moonlit cumulus cloud banks
+  const farSpan = width + 320;
+  for (let i = 0; i < 4; i += 1) {
+    const rawX = i * 178 + 38 - world.camera.x * 0.13 - drift * 0.75;
+    const cx = ((rawX % farSpan) + farSpan) % farSpan - 160;
+    const baseY =
+      skyTop +
+      skyH * (0.29 + (i % 3) * 0.11) +
+      clamp(world.camera.y * 0.13, -34, 68);
+    if (baseY < skyTop - 20 || baseY > height - 52) continue;
+    const w = 78 + (i % 3) * 22;
+    const h = 22 + (i % 2) * 6;
+    drawOrganicCloudBank(ctx, cx, baseY, w, h, i, 0.88);
+  }
+
+  // Layer 3: Closer broad nocturnal cumulus drift (aircraft climbs past & above these)
+  const nearSpan = width + 380;
+  for (let i = 0; i < 3; i += 1) {
+    const rawX = i * 245 + 115 - world.camera.x * 0.25 - drift * 1.2;
+    const cx = ((rawX % nearSpan) + nearSpan) % nearSpan - 190;
+    const baseY =
+      skyTop +
+      skyH * (0.47 + (i % 2) * 0.11) +
+      clamp(world.camera.y * 0.25, -52, 108);
+    if (baseY < skyTop - 24 || baseY > height - 48) continue;
+    const w = 104 + (i % 2) * 28;
+    const h = 28 + (i % 2) * 7;
+    drawOrganicCloudBank(ctx, cx, baseY, w, h, i + 1, 0.76);
+  }
+}
+
+function drawNocturnalSky(
+  ctx: CanvasRenderingContext2D,
+  world: FlightWorld,
+  width: number,
+  height: number
+): void {
+  const altRatio = clamp(world.aircraft.altitude / 900, 0, 1);
+
+  // 1. Deep Moonlit Midnight-to-Twilight Sky Gradient (altitude-responsive, zero yellow)
+  const grad = ctx.createLinearGradient(0, 36, 0, height - 30);
+  grad.addColorStop(0, altRatio > 0.35 ? NIGHT.zenithDeep : NIGHT.zenith);
+  grad.addColorStop(0.36, NIGHT.midSky);
+  grad.addColorStop(0.70, NIGHT.lowerSky);
+  grad.addColorStop(1, NIGHT.horizonGlow);
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, width, height);
 
-  // Minimalist geometric crescent Moon in upper right (architectural ink outline + soft fill)
-  const moonX = width * 0.80 - clamp(world.camera.x * 0.0018, 0, width * 0.08);
-  const moonY = 66 + clamp(altRatio * -10, -10, 4);
-  const moonR = Math.min(width, height) * 0.042;
+  // 2. Soft cool moonlight horizon luminance band
+  const horizonY = height * 0.69 + clamp(world.camera.y * 0.08, -22, 38);
+  const hazeGrad = ctx.createLinearGradient(0, horizonY - 84, 0, horizonY + 36);
+  hazeGrad.addColorStop(0, 'rgba(147, 197, 253, 0)');
+  hazeGrad.addColorStop(0.62, 'rgba(186, 230, 253, 0.14)');
+  hazeGrad.addColorStop(1, 'rgba(147, 197, 253, 0.03)');
+  ctx.fillStyle = hazeGrad;
+  ctx.fillRect(0, horizonY - 84, width, 120);
+
+  // 3. Crisp Pinpoint Starfield (cool silver/ice-blue tints, gentle twinkle, slow parallax)
+  const skyTop = 42;
+  const skySpanY = Math.max(120, height - 80);
+  ctx.save();
+  for (let i = 0; i < NIGHT_STARS.length; i += 1) {
+    const st = NIGHT_STARS[i];
+    const sx =
+      (((st.x * width - world.camera.x * 0.012) % width) + width) % width;
+    const sy = skyTop + st.y * skySpanY;
+    const altFade = clamp(1 - st.y * 1.15 + altRatio * 0.25, 0.15, 1);
+    const twinkle = 0.52 + 0.48 * Math.sin(world.simTime * (1.3 + (i % 5) * 0.35) + st.phase);
+    ctx.globalAlpha = altFade * twinkle * 0.88;
+    ctx.fillStyle = st.cool === 0 ? '#FFFFFF' : st.cool === 1 ? '#DBEAFE' : '#BFDBFE';
+    ctx.beginPath();
+    ctx.arc(sx, sy, st.r, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (st.sparkle && twinkle > 0.72) {
+      ctx.strokeStyle = 'rgba(224, 242, 254, 0.52)';
+      ctx.lineWidth = 0.65;
+      const arm = st.r * 3.0;
+      ctx.beginPath();
+      ctx.moveTo(sx - arm, sy);
+      ctx.lineTo(sx + arm, sy);
+      ctx.moveTo(sx, sy - arm);
+      ctx.lineTo(sx, sy + arm);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+
+  // 4. Astronomical Full Moon with Soft Lunar Maria & Silky Silver-Blue Halo
+  const moonX = width * 0.77 - clamp(world.camera.x * 0.0022, 0, width * 0.10);
+  const moonY = 76 + clamp(altRatio * -12, -12, 4);
+  const moonR = clamp(Math.min(width, height) * 0.048, 15, 21);
 
   ctx.save();
-  ctx.fillStyle = PALETTE.hairline;
+  const halo = ctx.createRadialGradient(moonX, moonY, moonR * 0.8, moonX, moonY, moonR * 5.2);
+  halo.addColorStop(0, 'rgba(224, 242, 254, 0.24)');
+  halo.addColorStop(0.32, 'rgba(147, 197, 253, 0.10)');
+  halo.addColorStop(0.68, 'rgba(147, 197, 253, 0.03)');
+  halo.addColorStop(1, 'rgba(147, 197, 253, 0)');
+  ctx.fillStyle = halo;
+  ctx.beginPath();
+  ctx.arc(moonX, moonY, moonR * 5.2, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Spherical silver-ivory lunar disc
+  const moonGrad = ctx.createRadialGradient(
+    moonX + moonR * 0.22,
+    moonY - moonR * 0.24,
+    moonR * 0.12,
+    moonX,
+    moonY,
+    moonR
+  );
+  moonGrad.addColorStop(0, '#FFFFFF');
+  moonGrad.addColorStop(0.58, '#E8F0FA');
+  moonGrad.addColorStop(0.86, '#CBD8EA');
+  moonGrad.addColorStop(1, '#AEBFD6');
+  ctx.fillStyle = moonGrad;
   ctx.beginPath();
   ctx.arc(moonX, moonY, moonR, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.fillStyle = PALETTE.white;
+  // Subtle blended lunar maria seas clipped inside disc (soft natural geology, zero cartoon spots)
+  ctx.save();
   ctx.beginPath();
-  ctx.arc(moonX - moonR * 0.36, moonY - moonR * 0.14, moonR * 0.86, 0, Math.PI * 2);
-  ctx.fill();
+  ctx.arc(moonX, moonY, moonR, 0, Math.PI * 2);
+  ctx.clip();
 
-  ctx.strokeStyle = PALETTE.border;
-  ctx.lineWidth = 1;
+  const mariaGrad = ctx.createRadialGradient(
+    moonX - moonR * 0.32,
+    moonY - moonR * 0.16,
+    moonR * 0.08,
+    moonX - moonR * 0.26,
+    moonY - moonR * 0.10,
+    moonR * 0.72
+  );
+  mariaGrad.addColorStop(0, 'rgba(100, 122, 152, 0.24)');
+  mariaGrad.addColorStop(0.65, 'rgba(100, 122, 152, 0.10)');
+  mariaGrad.addColorStop(1, 'rgba(100, 122, 152, 0)');
+  ctx.fillStyle = mariaGrad;
+  ctx.fillRect(moonX - moonR, moonY - moonR, moonR * 2, moonR * 2);
+
+  const maria2 = ctx.createRadialGradient(
+    moonX + moonR * 0.26,
+    moonY + moonR * 0.22,
+    moonR * 0.05,
+    moonX + moonR * 0.22,
+    moonY + moonR * 0.20,
+    moonR * 0.56
+  );
+  maria2.addColorStop(0, 'rgba(100, 122, 152, 0.18)');
+  maria2.addColorStop(1, 'rgba(100, 122, 152, 0)');
+  ctx.fillStyle = maria2;
+  ctx.fillRect(moonX - moonR, moonY - moonR, moonR * 2, moonR * 2);
+
+  // Delicate terminator limb shading on lower-left crescent edge for subtle 3D sphere realism
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.24)';
+  ctx.lineWidth = moonR * 0.18;
   ctx.beginPath();
-  ctx.arc(moonX, moonY, moonR, -0.55, 2.05);
+  ctx.arc(moonX + moonR * 0.06, moonY - moonR * 0.04, moonR * 0.98, Math.PI * 0.45, Math.PI * 1.12);
   ctx.stroke();
   ctx.restore();
 
-  // Whisper-light architectural parallax ridge contours
-  drawParallaxRidge(ctx, world.camera.x, world.camera.y, width, height, 0.12, 0.72, '#F8FAFC', '#E2E8F0', 38, 0.0011, 1.3);
-  drawParallaxRidge(ctx, world.camera.x, world.camera.y, width, height, 0.24, 0.78, '#F1F5F9', '#CBD5E1', 48, 0.0018, 3.7);
+  // Crisp bright lunar limb highlight
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+  ctx.lineWidth = 0.75;
+  ctx.beginPath();
+  ctx.arc(moonX, moonY, moonR - 0.35, -Math.PI * 0.6, Math.PI * 0.4);
+  ctx.stroke();
+  ctx.restore();
 
-  // Subtle right-edge altitude vernier tape (authentic aviation motif, not a stock grid)
+  // 5. Layered Nocturnal Clouds (Feathered Cirrus + Organic Moonlit Cumulus Banks)
+  drawNocturnalClouds(ctx, world, width, height);
+
+  // 6. Layered Natural Nocturnal Landscape Below (Misty Alpine Peaks, Pine Highlands, Moonlit Lake & Coastal Lights)
+  drawParallaxMountainRange(
+    ctx,
+    world.camera.x,
+    world.camera.y,
+    width,
+    height,
+    0.08,
+    0.69,
+    '#14294A',
+    '#1E3A64',
+    'rgba(219, 234, 254, 0.26)',
+    62,
+    0.0046,
+    1.1,
+    'alpine'
+  );
+  drawParallaxMountainRange(
+    ctx,
+    world.camera.x,
+    world.camera.y,
+    width,
+    height,
+    0.16,
+    0.755,
+    '#0E223D',
+    '#153154',
+    'rgba(147, 197, 253, 0.14)',
+    38,
+    0.0068,
+    3.4,
+    'forest'
+  );
+
+  // Serene moonlit valley lake reflecting the Moon with organic broken water ripples
+  const lakeY = height * 0.795 + clamp(world.camera.y * 0.20, -28, 66);
+  if (lakeY < height - 26) {
+    ctx.save();
+    const lakeGrad = ctx.createLinearGradient(0, lakeY, 0, height - 24);
+    lakeGrad.addColorStop(0, '#122D50');
+    lakeGrad.addColorStop(0.45, '#0D223D');
+    lakeGrad.addColorStop(1, '#081628');
+    ctx.fillStyle = lakeGrad;
+    ctx.fillRect(0, lakeY, width, height - lakeY);
+
+    // Subtle silvery moon reflection shimmer across the water directly under the Moon
+    const waterGlow = ctx.createRadialGradient(moonX, lakeY + 8, 4, moonX, lakeY + 12, 68);
+    waterGlow.addColorStop(0, 'rgba(186, 230, 253, 0.18)');
+    waterGlow.addColorStop(1, 'rgba(186, 230, 253, 0)');
+    ctx.fillStyle = waterGlow;
+    ctx.fillRect(moonX - 72, lakeY, 144, 34);
+
+    for (let r = 0; r < 7; r += 1) {
+      const ry = lakeY + 2.5 + r * 3.8;
+      if (ry > height - 30) break;
+      const spread = (1 - r * 0.09) * 34;
+      const driftA = Math.sin(world.simTime * 1.7 + r * 1.9) * 4.5;
+      const driftB = Math.cos(world.simTime * 1.4 + r * 2.3) * 3.5;
+      ctx.fillStyle = `rgba(224, 242, 254, ${(0.28 - r * 0.032).toFixed(2)})`;
+      ctx.fillRect(moonX - spread * 0.7 + driftA, ry, spread * 0.65, 1.1);
+      ctx.fillRect(moonX + spread * 0.12 + driftB, ry + 0.5, spread * 0.45, 1.0);
+    }
+    ctx.restore();
+  }
+
+  // Near rolling dark-pine foothills + subtle cool-white coastal valley lights
+  drawParallaxMountainRange(
+    ctx,
+    world.camera.x,
+    world.camera.y,
+    width,
+    height,
+    0.26,
+    0.835,
+    '#08182A',
+    '#0A1D31',
+    'rgba(125, 211, 252, 0.12)',
+    25,
+    0.0095,
+    5.8,
+    'forest'
+  );
+  drawDistantValleyLights(ctx, world.camera.x, world.camera.y, width, height, 0.26, 0.84);
+
+  // Soft valley mist separating distant ranges from foreground pine terrain
+  const mistGrad = ctx.createLinearGradient(0, height * 0.65, 0, height - 30);
+  mistGrad.addColorStop(0, 'rgba(147, 197, 253, 0)');
+  mistGrad.addColorStop(1, 'rgba(186, 230, 253, 0.07)');
+  ctx.fillStyle = mistGrad;
+  ctx.fillRect(0, height * 0.65, width, height * 0.35);
+
+  // 7. Right-Edge Altitude Vernier Tape (crisp moonlit silver readability over night sky)
   drawAltitudeVernierTicks(ctx, world, width, height);
 }
 
-function drawParallaxRidge(
+function drawParallaxMountainRange(
   ctx: CanvasRenderingContext2D,
   camX: number,
   camY: number,
@@ -155,44 +543,98 @@ function drawParallaxRidge(
   height: number,
   parallax: number,
   baseFracY: number,
-  fill: string,
-  stroke: string,
+  topFill: string,
+  bottomMistFill: string,
+  ridgeHighlight: string,
   amp: number,
   freq: number,
-  phase: number
+  phase: number,
+  style: 'alpine' | 'forest'
 ): void {
-  const baseY = height * baseFracY + clamp(camY * parallax * 0.25, -36, 72);
-  const step = Math.max(12, width / 26);
+  const baseY = height * baseFracY + clamp(camY * parallax * 0.34, -36, 86);
+  if (baseY - amp > height) return;
+  const step = style === 'alpine' ? Math.max(7, width / 52) : Math.max(6, width / 58);
 
+  const sampleH = (wx: number): number => {
+    if (style === 'alpine') {
+      // Dramatic faceted alpine mountain peaks
+      const ridgeA = Math.abs(Math.sin(wx * freq * 0.85 + phase)) * 0.68;
+      const ridgeB = Math.abs(Math.cos(wx * freq * 1.9 + phase * 1.4)) * 0.34;
+      const crag = Math.sin(wx * freq * 4.5 + phase) * 0.08;
+      return (ridgeA + ridgeB + crag - 0.35) * amp;
+    }
+    // Rolling hills topped with subtle serrated evergreen canopy contour
+    const hill =
+      Math.sin(wx * freq + phase) * 0.56 +
+      Math.sin(wx * freq * 2.15 + phase * 1.7) * 0.28;
+    const canopy = Math.abs(Math.sin(wx * 0.18 + phase)) * 0.08;
+    return (hill + canopy) * amp;
+  };
+
+  ctx.save();
   ctx.beginPath();
   ctx.moveTo(0, height);
   for (let sx = 0; sx <= width + step; sx += step) {
     const wx = sx + camX * parallax;
-    const h =
-      Math.sin(wx * freq + phase) * amp * 0.58 +
-      Math.sin(wx * freq * 2.3 + phase * 1.9) * amp * 0.28 +
-      Math.cos(wx * freq * 4.1) * amp * 0.14;
-    ctx.lineTo(sx, baseY - Math.max(-amp * 0.35, h));
+    const sy = baseY - Math.max(-amp * 0.32, sampleH(wx));
+    ctx.lineTo(sx, sy);
   }
   ctx.lineTo(width, height);
   ctx.closePath();
-  ctx.fillStyle = fill;
+
+  const mGrad = ctx.createLinearGradient(0, baseY - amp, 0, Math.min(height, baseY + 54));
+  mGrad.addColorStop(0, topFill);
+  mGrad.addColorStop(1, bottomMistFill);
+  ctx.fillStyle = mGrad;
   ctx.fill();
 
+  // Delicate moonlit ridge rim line
   ctx.beginPath();
   for (let sx = 0; sx <= width + step; sx += step) {
     const wx = sx + camX * parallax;
-    const h =
-      Math.sin(wx * freq + phase) * amp * 0.58 +
-      Math.sin(wx * freq * 2.3 + phase * 1.9) * amp * 0.28 +
-      Math.cos(wx * freq * 4.1) * amp * 0.14;
-    const sy = baseY - Math.max(-amp * 0.35, h);
+    const sy = baseY - Math.max(-amp * 0.32, sampleH(wx));
     if (sx === 0) ctx.moveTo(sx, sy);
     else ctx.lineTo(sx, sy);
   }
-  ctx.strokeStyle = stroke;
-  ctx.lineWidth = 1;
+  ctx.strokeStyle = ridgeHighlight;
+  ctx.lineWidth = style === 'alpine' ? 1.15 : 0.85;
   ctx.stroke();
+  ctx.restore();
+}
+
+function drawDistantValleyLights(
+  ctx: CanvasRenderingContext2D,
+  camX: number,
+  camY: number,
+  width: number,
+  height: number,
+  parallax: number,
+  baseFracY: number
+): void {
+  const baseY = height * baseFracY + clamp(camY * parallax * 0.34, -36, 86);
+  if (baseY > height - 24 || baseY < 60) return;
+
+  ctx.save();
+  const clusterStep = 135;
+  const startWorld = Math.floor((camX * parallax - 40) / clusterStep) * clusterStep;
+  const endWorld = camX * parallax + width + 40;
+
+  for (let wx = startWorld; wx <= endWorld; wx += clusterStep) {
+    const hash = Math.sin(wx * 0.173 + 4.1) * 43758.5453;
+    const frac = hash - Math.floor(hash);
+    if (frac < 0.42) continue;
+
+    const sx = wx - camX * parallax;
+    const count = 3 + Math.floor(frac * 4);
+    for (let k = 0; k < count; k += 1) {
+      const lx = sx + (k - count * 0.5) * 6.5 + Math.sin(wx + k * 2.1) * 2.4;
+      const ly = baseY + 3 + (k % 2) * 3.5;
+      if (lx < 4 || lx > width - 4 || ly > height - 32) continue;
+      ctx.fillStyle = k % 3 === 0 ? 'rgba(186, 230, 253, 0.55)' : 'rgba(226, 232, 240, 0.42)';
+      ctx.fillRect(lx, ly, 1.5, 1.5);
+    }
+  }
+  ctx.restore();
 }
 
 function drawAltitudeVernierTicks(
@@ -211,9 +653,9 @@ function drawAltitudeVernierTicks(
   const midY = (topY + botY) * 0.5;
 
   ctx.save();
-  ctx.strokeStyle = PALETTE.border;
-  ctx.fillStyle = PALETTE.muted;
-  ctx.font = `500 7.5px ${FONT_MONO}`;
+  ctx.strokeStyle = 'rgba(203, 213, 225, 0.42)';
+  ctx.fillStyle = 'rgba(226, 232, 240, 0.72)';
+  ctx.font = `600 7.5px ${FONT_MONO}`;
   ctx.textAlign = 'right';
   ctx.lineWidth = 1;
 
@@ -232,34 +674,33 @@ function drawAltitudeVernierTicks(
 
   // Integrated Glideslope Deviation Diamond along the right-edge vernier during approach
   if (world.approach.glideslopeActive) {
-    const gsX = width - 8;
+    const gsX = width - 9;
     const gsSpan = Math.min(44, (botY - topY) * 0.22);
-    // Clean white backing strip behind glideslope ticks so it never collides with alt labels
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
-    ctx.fillRect(gsX - 7, midY - gsSpan - 12, 14, gsSpan * 2 + 24);
-    ctx.strokeStyle = PALETTE.hairline;
-    ctx.strokeRect(gsX - 7, midY - gsSpan - 12, 14, gsSpan * 2 + 24);
+    ctx.fillStyle = 'rgba(11, 24, 50, 0.84)';
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.36)';
+    ctx.beginPath();
+    ctx.roundRect(gsX - 7, midY - gsSpan - 12, 14, gsSpan * 2 + 24, 5);
+    ctx.fill();
+    ctx.stroke();
 
-    // Center reference notch + 4 deviation dots
-    ctx.strokeStyle = PALETTE.graphite;
+    // Center reference notch + 4 rectangular deviation bars (zero dots)
+    ctx.strokeStyle = 'rgba(241, 245, 249, 0.85)';
     ctx.lineWidth = 1.2;
     ctx.beginPath();
     ctx.moveTo(gsX - 4.5, midY);
     ctx.lineTo(gsX + 4.5, midY);
     ctx.stroke();
 
-    ctx.fillStyle = PALETTE.border;
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.55)';
     for (const frac of [-1, -0.5, 0.5, 1]) {
-      ctx.beginPath();
-      ctx.arc(gsX, midY + frac * gsSpan, 1.3, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.fillRect(gsX - 2, midY + frac * gsSpan - 0.75, 4, 1.5);
     }
 
     // Positive deviation (above glideslope) -> diamond sits BELOW center (fly down), standard ILS convention
     const normDev = clamp(world.approach.glideslopeDeviationDeg / 2.2, -1, 1);
     const diaY = midY + normDev * gsSpan;
     const offGlide = Math.abs(world.approach.glideslopeDeviationDeg) > 1.6;
-    ctx.fillStyle = offGlide ? PALETTE.caution : PALETTE.accent;
+    ctx.fillStyle = offGlide ? '#FB7185' : '#38BDF8';
     ctx.beginPath();
     ctx.moveTo(gsX, diaY - 3.6);
     ctx.lineTo(gsX + 3.6, diaY);
@@ -268,7 +709,7 @@ function drawAltitudeVernierTicks(
     ctx.closePath();
     ctx.fill();
 
-    ctx.fillStyle = PALETTE.muted;
+    ctx.fillStyle = 'rgba(226, 232, 240, 0.78)';
     ctx.font = `700 6.5px ${FONT_MONO}`;
     ctx.textAlign = 'center';
     ctx.fillText('GS', gsX, midY - gsSpan - 4);
@@ -294,7 +735,7 @@ function drawAirflowLines(
   const dy = vay / speed;
 
   ctx.save();
-  ctx.strokeStyle = PALETTE.border;
+  ctx.strokeStyle = 'rgba(191, 219, 254, 0.75)';
   ctx.globalAlpha = alpha;
   ctx.lineWidth = 1;
 
@@ -337,9 +778,9 @@ function drawAirfieldTower(
 
   ctx.save();
 
-  // Architectural tapered concrete shaft (drawn softly behind flight line)
-  ctx.fillStyle = PALETTE.alabaster;
-  ctx.strokeStyle = PALETTE.border;
+  // Architectural tapered concrete/steel shaft under moonlight
+  ctx.fillStyle = '#1E2D45';
+  ctx.strokeStyle = '#3B5273';
   ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.moveTo(sx - shaftBotW * 0.5, sy);
@@ -353,8 +794,8 @@ function drawAirfieldTower(
   // Cantilevered observation cab (angled outward aviation silhouette)
   const cabBotY = sy - towerH + cabH;
   const cabTopY = sy - towerH;
-  ctx.fillStyle = PALETTE.white;
-  ctx.strokeStyle = PALETTE.muted;
+  ctx.fillStyle = '#2B3F5E';
+  ctx.strokeStyle = '#64748B';
   ctx.beginPath();
   ctx.moveTo(sx - cabW * 0.42, cabBotY);
   ctx.lineTo(sx - cabW * 0.54, cabTopY + 1.5);
@@ -364,41 +805,103 @@ function drawAirfieldTower(
   ctx.fill();
   ctx.stroke();
 
-  // Dark tinted cab glass band
-  ctx.fillStyle = PALETTE.graphite;
-  ctx.fillRect(sx - cabW * 0.43, cabTopY + 2.5, cabW * 0.86, Math.max(2, cabH * 0.42));
+  // Illuminated cool ice-blue ATC cab glass band (zero yellow)
+  ctx.fillStyle = '#BAE6FD';
+  ctx.fillRect(sx - cabW * 0.42, cabTopY + 2.4, cabW * 0.84, Math.max(2, cabH * 0.42));
 
   // Roof cap & VHF antenna mast
-  ctx.fillStyle = PALETTE.ink;
+  ctx.fillStyle = '#0F172A';
   ctx.fillRect(sx - cabW * 0.58, cabTopY, cabW * 1.16, 1.8);
 
   const mastH = (isArrival ? 10 : 6.5) * scale;
-  ctx.strokeStyle = PALETTE.muted;
+  ctx.strokeStyle = '#94A3B8';
   ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.moveTo(sx, cabTopY);
   ctx.lineTo(sx, cabTopY - mastH);
   ctx.stroke();
 
-  // Subtle top beacon (steady muted red normally, crisp pulsing cobalt when ATC Tower is transmitting)
+  // Aviation obstruction beacon (red steady; pulsing ice-cyan/emerald when ATC Tower transmits)
   const beaconY = cabTopY - mastH;
   const txBlink = transmitting && Math.floor(simTime * 6) % 2 === 0;
-  ctx.fillStyle = transmitting ? (txBlink ? PALETTE.accent : PALETTE.cleared) : PALETTE.border;
+  ctx.fillStyle = transmitting ? (txBlink ? '#38BDF8' : '#10B981') : '#EF4444';
   ctx.beginPath();
-  ctx.arc(sx, beaconY, transmitting ? 2.1 : 1.3, 0, Math.PI * 2);
+  ctx.arc(sx, beaconY, transmitting ? 2.1 : 1.4, 0, Math.PI * 2);
   ctx.fill();
 
   if (transmitting) {
-    // Subtle architectural radio wave arc (single minimal ring, no neon glow)
     const phase = (simTime * 1.8) % 1;
-    ctx.strokeStyle = PALETTE.accent;
-    ctx.globalAlpha = (1 - phase) * 0.55;
+    ctx.strokeStyle = '#38BDF8';
+    ctx.globalAlpha = (1 - phase) * 0.65;
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.arc(sx, beaconY, 3.5 + phase * 11, -Math.PI * 0.85, -Math.PI * 0.15);
     ctx.stroke();
   }
 
+  ctx.restore();
+}
+
+function drawTerrainPineTrees(
+  ctx: CanvasRenderingContext2D,
+  world: FlightWorld,
+  vp: ViewportCamera,
+  minWorldX: number,
+  maxWorldX: number,
+  width: number,
+  height: number
+): void {
+  const { terrain } = world;
+  const treeStep = 14;
+  const startTreeX = Math.floor(minWorldX / treeStep) * treeStep;
+  const scale = clamp(vp.zoom / 2.6, 0.55, 1.25);
+
+  ctx.save();
+  for (let wx = startTreeX; wx <= maxWorldX + treeStep; wx += treeStep) {
+    // Keep departure/arrival runways, blast pads, and arrival approach corridor clear of trees
+    const nearDep = wx >= terrain.departureStart - 46 && wx <= terrain.departureEnd + 46;
+    const nearArr = wx >= terrain.arrivalStart - 245 && wx <= terrain.arrivalEnd + 46;
+    if (nearDep || nearArr) continue;
+
+    // Deterministic forest clustering so trees form natural groves & clearings
+    const groveNoise = Math.sin(wx * 0.017 + 0.8) + Math.cos(wx * 0.041);
+    if (groveNoise < -0.35) continue;
+
+    const hash = Math.sin(wx * 12.9898 + 78.233) * 43758.5453;
+    const frac = hash - Math.floor(hash);
+    const jitterX = (frac - 0.5) * 6;
+    const tx = wx + jitterX;
+    const sx = worldToScreenX(tx, vp);
+    if (sx < -16 || sx > width + 16) continue;
+
+    const gy = sampleTerrainHeight(terrain, tx);
+    const sy = worldToScreenY(gy, vp);
+    if (sy < 32 || sy > height + 24) continue;
+
+    const treeH = (7.5 + frac * 7.5) * scale;
+    const treeW = treeH * 0.46;
+
+    // Two-tier nocturnal pine silhouette
+    ctx.fillStyle = frac > 0.5 ? NIGHT.pineMid : NIGHT.pineDark;
+    ctx.beginPath();
+    ctx.moveTo(sx, sy - treeH);
+    ctx.lineTo(sx - treeW * 0.72, sy - treeH * 0.40);
+    ctx.lineTo(sx - treeW * 0.42, sy - treeH * 0.44);
+    ctx.lineTo(sx - treeW, sy + 1);
+    ctx.lineTo(sx + treeW, sy + 1);
+    ctx.lineTo(sx + treeW * 0.42, sy - treeH * 0.44);
+    ctx.lineTo(sx + treeW * 0.72, sy - treeH * 0.40);
+    ctx.closePath();
+    ctx.fill();
+
+    // Subtle cool moonlight highlight along right side of pine crown
+    ctx.strokeStyle = NIGHT.pineRim;
+    ctx.lineWidth = 0.8;
+    ctx.beginPath();
+    ctx.moveTo(sx, sy - treeH);
+    ctx.lineTo(sx + treeW * 0.68, sy - treeH * 0.42);
+    ctx.stroke();
+  }
   ctx.restore();
 }
 
@@ -461,7 +964,10 @@ function drawTerrainAndRunways(
     width
   );
 
-  // Clean architectural pale landmass
+  // Procedural moonlit pine trees seated cleanly along natural slopes
+  drawTerrainPineTrees(ctx, world, vp, minWorldX, maxWorldX, width, height);
+
+  // Deep moonlit forest-earth landmass
   ctx.beginPath();
   ctx.moveTo(worldToScreenX(sampleXs[0], vp), height + 4);
   for (let i = 0; i < sampleXs.length; i += 1) {
@@ -472,33 +978,38 @@ function drawTerrainAndRunways(
   ctx.lineTo(worldToScreenX(sampleXs[sampleXs.length - 1], vp), height + 4);
   ctx.closePath();
 
-  ctx.fillStyle = PALETTE.paper;
+  const groundRefY = worldToScreenY(Math.max(terrain.departureElevation, terrain.arrivalElevation), vp);
+  const earthGrad = ctx.createLinearGradient(0, Math.max(40, groundRefY - 40), 0, height);
+  earthGrad.addColorStop(0, NIGHT.groundTop);
+  earthGrad.addColorStop(0.55, '#091A25');
+  earthGrad.addColorStop(1, NIGHT.groundDeep);
+  ctx.fillStyle = earthGrad;
   ctx.fill();
 
-  // Subtle topographic contour depth band under natural terrain only (skipped cleanly under paved runways)
+  // Subtle subsurface geological contour strata under natural terrain (skipped under paved runways)
   ctx.save();
   ctx.clip();
-  ctx.strokeStyle = PALETTE.hairline;
+  ctx.strokeStyle = 'rgba(148, 197, 255, 0.08)';
   ctx.lineWidth = 1;
-  const hatchStep = 18;
-  const startHatch = Math.floor(minWorldX / hatchStep) * hatchStep;
+  const strataStep = 24;
+  const startStrata = Math.floor(minWorldX / strataStep) * strataStep;
   ctx.beginPath();
-  for (let wx = startHatch; wx <= maxWorldX + hatchStep; wx += hatchStep) {
+  for (let wx = startStrata; wx <= maxWorldX + strataStep; wx += strataStep) {
     const onDepApron = wx >= terrain.departureStart - 26 && wx <= terrain.departureEnd + 26;
     const onArrApron = wx >= terrain.arrivalStart - 26 && wx <= terrain.arrivalEnd + 26;
     if (onDepApron || onArrApron) continue;
     const wy = sampleTerrainHeight(terrain, wx);
     const sx = worldToScreenX(wx, vp);
     const sy = worldToScreenY(wy, vp);
-    ctx.moveTo(sx, sy);
-    ctx.lineTo(sx - 12, sy + 18);
+    ctx.moveTo(sx, sy + 2);
+    ctx.lineTo(sx - 10, sy + 16);
   }
   ctx.stroke();
   ctx.restore();
 
-  // Crisp ink ground contour line
-  ctx.strokeStyle = PALETTE.ink;
-  ctx.lineWidth = 1.5;
+  // Crisp moonlit ground contour highlight so terrain elevation stays unmistakably legible at night
+  ctx.strokeStyle = NIGHT.groundContour;
+  ctx.lineWidth = 1.4;
   ctx.beginPath();
   for (let i = 0; i < sampleXs.length; i += 1) {
     const wx = sampleXs[i];
@@ -510,7 +1021,7 @@ function drawTerrainAndRunways(
   }
   ctx.stroke();
 
-  // Engineered Flush-Grounded Departure & Arrival Runways
+  // Engineered Flush-Grounded Departure & Arrival Runways (with night lighting)
   drawRunwayStrip(
     ctx,
     terrain.departureStart,
@@ -564,7 +1075,7 @@ function drawRunwayStrip(
 
   ctx.save();
 
-  // 1. Arrival Approach Lighting System (ALSF lead-in stanchions before RWY 27 threshold)
+  // 1. Arrival Approach Lighting System (ALSF lead-in strobes before RWY 27 threshold)
   if (isArrival) {
     const approachActive =
       world.phase === 'approach' ||
@@ -579,26 +1090,32 @@ function drawRunwayStrip(
       const lsy = worldToScreenY(groundY, vp);
 
       // Low-profile ground stanchion post seated cleanly on terrain
-      ctx.strokeStyle = PALETTE.muted;
+      ctx.strokeStyle = '#64748B';
       ctx.lineWidth = 1.2;
       ctx.beginPath();
       ctx.moveTo(lx, lsy);
       ctx.lineTo(lx, lsy - 4.5);
       ctx.stroke();
 
-      // Sequenced lead-in strobe ("rabbit") pulsing cleanly toward threshold on approach
+      // Sequenced lead-in strobe ("rabbit") pulsing cool ice-white toward threshold
       const isLit = approachActive && seqSlot === i;
-      ctx.fillStyle = isLit ? PALETTE.accent : PALETTE.border;
+      if (isLit) {
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.34)';
+        ctx.beginPath();
+        ctx.arc(lx, lsy - 5, 5.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = isLit ? '#FFFFFF' : '#94A3B8';
       ctx.beginPath();
       ctx.arc(lx, lsy - 5, isLit ? 2.1 : 1.3, 0, Math.PI * 2);
       ctx.fill();
     }
   }
 
-  // 2. Graded Overrun / Blast-Pad Shoulders tapering smoothly into ground (no vertical wall spikes!)
+  // 2. Graded Overrun / Blast-Pad Shoulders tapering smoothly into ground
   const apronPx = clamp(apronPadM * vp.zoom, 6, 48);
   if (sx1 > -apronPx - 12 && sx1 < width + 12) {
-    ctx.fillStyle = PALETTE.border;
+    ctx.fillStyle = NIGHT.tarmacEdge;
     ctx.beginPath();
     ctx.moveTo(sx1 - apronPx, sy);
     ctx.lineTo(sx1, sy);
@@ -608,7 +1125,7 @@ function drawRunwayStrip(
     ctx.fill();
   }
   if (sx2 > -12 && sx2 < width + apronPx + 12) {
-    ctx.fillStyle = PALETTE.border;
+    ctx.fillStyle = NIGHT.tarmacEdge;
     ctx.beginPath();
     ctx.moveTo(sx2, sy);
     ctx.lineTo(sx2 + apronPx, sy);
@@ -618,24 +1135,24 @@ function drawRunwayStrip(
     ctx.fill();
   }
 
-  // 3. Flush-Grounded Runway Subgrade & Charcoal Asphalt Deck (top edge sits EXACTLY at sy!)
+  // 3. Flush-Grounded Runway Subgrade & Midnight Asphalt Deck (top edge sits EXACTLY at sy!)
   if (visX2 > visX1) {
     const visW = visX2 - visX1;
 
     // Concrete foundation subgrade embedded into terrain below the asphalt
-    ctx.fillStyle = PALETTE.hairline;
+    ctx.fillStyle = NIGHT.tarmacSub;
     ctx.fillRect(visX1, sy + deckH, visW, subH);
-    ctx.fillStyle = PALETTE.border;
+    ctx.fillStyle = NIGHT.tarmacEdge;
     ctx.fillRect(visX1, sy + deckH + subH - 1, visW, 1);
 
     // Asphalt pavement deck
-    ctx.fillStyle = '#1E293B';
+    ctx.fillStyle = NIGHT.tarmac;
     ctx.fillRect(visX1, sy, visW, deckH);
 
-    // Crisp top contact edge & lower shoulder bevel
-    ctx.fillStyle = PALETTE.ink;
-    ctx.fillRect(visX1, sy, visW, 1.4);
-    ctx.fillStyle = PALETTE.graphite;
+    // Crisp moonlit contact edge & lower shoulder bevel
+    ctx.fillStyle = '#475569';
+    ctx.fillRect(visX1, sy, visW, 1.3);
+    ctx.fillStyle = NIGHT.tarmacEdge;
     ctx.fillRect(visX1, sy + deckH - 1.2, visW, 1.2);
 
     // 4. World-Space Anchored Centerline Dashes (mathematically pinned to meters: ZERO zoom shimmer!)
@@ -646,7 +1163,7 @@ function drawRunwayStrip(
     if (dashMaxWorld > dashMinWorld) {
       const firstDashIdx = Math.max(0, Math.floor((dashMinWorld - (startX + 28)) / dashPitchM));
       const lastDashIdx = Math.ceil((dashMaxWorld - (startX + 28)) / dashPitchM);
-      ctx.fillStyle = PALETTE.white;
+      ctx.fillStyle = 'rgba(241, 245, 249, 0.92)';
       const cy = sy + deckH * 0.46;
       for (let i = firstDashIdx; i <= lastDashIdx; i += 1) {
         const dx1 = startX + 28 + i * dashPitchM;
@@ -657,6 +1174,27 @@ function drawRunwayStrip(
         if (px2 - px1 >= 1.2) {
           ctx.fillRect(px1, cy, px2 - px1, 1.2);
         }
+      }
+    }
+
+    // 4b. Nighttime Cool-White Runway Edge Lights (spaced every 48m along the deck)
+    const edgeLightPitchM = 48;
+    const lightMinW = Math.max(startX + 24, vp.camX - (vp.anchorX + 30) / vp.zoom);
+    const lightMaxW = Math.min(endX - 24, vp.camX + (width - vp.anchorX + 30) / vp.zoom);
+    if (lightMaxW > lightMinW) {
+      const firstL = Math.max(0, Math.floor((lightMinW - (startX + 24)) / edgeLightPitchM));
+      const lastL = Math.ceil((lightMaxW - (startX + 24)) / edgeLightPitchM);
+      for (let i = firstL; i <= lastL; i += 1) {
+        const lx = worldToScreenX(startX + 24 + i * edgeLightPitchM, vp);
+        if (lx < visX1 + 2 || lx > visX2 - 2) continue;
+        ctx.fillStyle = 'rgba(186, 230, 253, 0.24)';
+        ctx.beginPath();
+        ctx.arc(lx, sy - 0.5, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = NIGHT.runwayLight;
+        ctx.beginPath();
+        ctx.arc(lx, sy - 0.5, 1.15, 0, Math.PI * 2);
+        ctx.fill();
       }
     }
 
@@ -686,15 +1224,23 @@ function drawRunwayStrip(
     }
   }
 
-  // 7. Ground-Flush Threshold & End-of-Runway Edge Lights (green threshold, red runway end)
+  // 7. Ground-Flush Illuminated Threshold & End-of-Runway Lights (emerald threshold, red end)
   if (sx1 >= -8 && sx1 <= width + 8) {
-    ctx.fillStyle = isArrival ? PALETTE.cleared : PALETTE.accent;
+    ctx.fillStyle = isArrival ? 'rgba(16, 185, 129, 0.30)' : 'rgba(56, 189, 248, 0.28)';
+    ctx.beginPath();
+    ctx.arc(sx1 + 1.5, sy - 0.8, 4.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = isArrival ? '#10B981' : '#38BDF8';
     ctx.beginPath();
     ctx.arc(sx1 + 1.5, sy - 0.8, 2.0, 0, Math.PI * 2);
     ctx.fill();
   }
   if (sx2 >= -8 && sx2 <= width + 8) {
-    ctx.fillStyle = PALETTE.alert;
+    ctx.fillStyle = 'rgba(239, 68, 68, 0.30)';
+    ctx.beginPath();
+    ctx.arc(sx2 - 1.5, sy - 0.8, 4.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#EF4444';
     ctx.beginPath();
     ctx.arc(sx2 - 1.5, sy - 0.8, 2.0, 0, Math.PI * 2);
     ctx.fill();
@@ -713,13 +1259,12 @@ function drawRunwayStrip(
           ? Math.atan2(heightAboveAim, distToAim) * RAD_TO_DEG
           : 3.2;
 
-      // Grounded short support legs + compact dark matte light housing
       const boxW = 24;
       const boxH = 6.5;
       const boxX = papiBaseX - boxW * 0.5;
       const boxY = sy - boxH - 2.5;
 
-      ctx.strokeStyle = PALETTE.graphite;
+      ctx.strokeStyle = '#64748B';
       ctx.lineWidth = 1.2;
       ctx.beginPath();
       ctx.moveTo(boxX + 4, sy);
@@ -728,23 +1273,33 @@ function drawRunwayStrip(
       ctx.lineTo(boxX + boxW - 4, boxY + boxH);
       ctx.stroke();
 
-      ctx.fillStyle = PALETTE.ink;
+      ctx.fillStyle = '#0B1320';
       ctx.fillRect(boxX, boxY, boxW, boxH);
+      ctx.strokeStyle = '#334155';
+      ctx.lineWidth = 0.8;
+      ctx.strokeRect(boxX, boxY, boxW, boxH);
 
       // 4 authentic ICAO PAPI transition angles (3.0-3.5 deg = 2 White + 2 Red = ON GLIDESLOPE)
       const angles = [2.4, 2.9, 3.6, 4.2];
       for (let i = 0; i < 4; i += 1) {
         const isWhite = glideAngle >= angles[i];
-        ctx.fillStyle = isWhite ? PALETTE.white : PALETTE.alert;
+        const lx = boxX + 3.8 + i * 5.4;
+        const ly = boxY + boxH * 0.5;
+        ctx.fillStyle = isWhite ? 'rgba(224, 242, 254, 0.30)' : 'rgba(239, 68, 68, 0.30)';
         ctx.beginPath();
-        ctx.arc(boxX + 3.8 + i * 5.4, boxY + boxH * 0.5, 1.65, 0, Math.PI * 2);
+        ctx.arc(lx, ly, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = isWhite ? PALETTE.white : '#EF4444';
+        ctx.beginPath();
+        ctx.arc(lx, ly, 1.65, 0, Math.PI * 2);
         ctx.fill();
       }
     }
   }
 
   // 9. Clean Distance Ticks (every 250m) & Typographic Runway Designator tucked below subgrade
-  ctx.fillStyle = PALETTE.muted;
+  ctx.fillStyle = 'rgba(148, 163, 184, 0.55)';
   for (let d = 250; d < endX - startX - 100; d += 250) {
     const mx = worldToScreenX(startX + d, vp);
     if (mx > 12 && mx < width - 12) {
@@ -753,7 +1308,7 @@ function drawRunwayStrip(
   }
 
   if (sx1 > -60 && sx1 < width + 20) {
-    ctx.fillStyle = PALETTE.graphite;
+    ctx.fillStyle = '#94A3B8';
     ctx.font = `700 8px ${FONT_MONO}`;
     ctx.textAlign = 'left';
     ctx.fillText(label, Math.max(14, sx1 + 4), sy + deckH + subH + 11);
@@ -776,7 +1331,7 @@ function drawAircraft(
   const buffetY = sep > 0 ? Math.sin(world.simTime * 54) * sep * 2.0 : 0;
 
   // Guarantee crisp silhouette legibility even when zoomed out at cruise altitude
-  const s = Math.max(vp.zoom, 2.35);
+  const s = Math.max(vp.zoom, 2.75);
   const gearIntact = ac.landingGearCondition > 0.15;
   const mainComp = ac.contacts[0]?.compression ?? 0;
   const noseComp = ac.contacts[1]?.compression ?? 0;
@@ -790,199 +1345,386 @@ function drawAircraft(
   ctx.translate(sx, sy + buffetY - groundLiftPx);
   ctx.rotate(-ac.theta);
 
-  // Ground shadow right below aircraft when close to surface (enhances landing height judgment!)
+  // Ground shadow right below aircraft when close to runway surface
   if (ac.agl < 28 && !ac.crashed) {
     ctx.save();
-    ctx.rotate(ac.theta); // un-rotate shadow onto horizontal ground plane
-    const shadowAlpha = clamp((1 - ac.agl / 28) * 0.18, 0, 0.18);
+    ctx.rotate(ac.theta);
+    const shadowAlpha = clamp((1 - ac.agl / 28) * 0.42, 0, 0.42);
     const shadowY = ac.agl * vp.zoom + groundLiftPx;
-    ctx.fillStyle = PALETTE.ink;
+    ctx.fillStyle = '#030812';
     ctx.globalAlpha = shadowAlpha;
     ctx.beginPath();
-    ctx.ellipse(0, shadowY, 7.2 * s * (1 - ac.agl * 0.015), 1.3 * s * 0.4, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, shadowY, 7.6 * s * (1 - ac.agl * 0.014), 1.4 * s * 0.42, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
   }
 
-  // 1. Retractable Landing Gear struts & tires (smooth hydraulic extension/retraction)
+  // 0. Forward Cool-White Landing Headlight Beam when gear is deployed at night
   const gearVis = gearIntact ? ac.gearDeploy : 0;
-  if (gearVis > 0.04) {
-    ctx.strokeStyle = PALETTE.graphite;
-    ctx.lineWidth = Math.max(1.4, 0.24 * s);
-    ctx.lineCap = 'round';
+  if (gearVis > 0.55 && !ac.crashed) {
+    ctx.save();
+    const beamLen = (18 + clamp(ac.airspeed * 0.14, 0, 12)) * s;
+    const beamGrad = ctx.createLinearGradient(5.2 * s, 0.85 * s, 5.2 * s + beamLen, 3.6 * s);
+    beamGrad.addColorStop(0, 'rgba(224, 242, 254, 0.28)');
+    beamGrad.addColorStop(0.55, 'rgba(186, 230, 253, 0.10)');
+    beamGrad.addColorStop(1, 'rgba(186, 230, 253, 0)');
+    ctx.fillStyle = beamGrad;
+    ctx.beginPath();
+    ctx.moveTo(5.1 * s, 0.72 * s);
+    ctx.lineTo(5.2 * s + beamLen, -0.6 * s);
+    ctx.lineTo(5.2 * s + beamLen, 5.2 * s);
+    ctx.lineTo(4.7 * s, 1.15 * s);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
 
+  // 1. Retractable Metallic Landing Gear Struts & Dual-Detail Tires
+  if (gearVis > 0.04) {
     const mainWheelY = (0.75 + (1.40 - mainComp) * gearVis) * s;
     const noseWheelY = (0.75 + (1.40 - noseComp) * gearVis) * s;
-    const wheelR = Math.max(1.6, 0.34 * s) * clamp(gearVis * 1.25, 0, 1);
+    const wheelR = Math.max(1.7, 0.35 * s) * clamp(gearVis * 1.25, 0, 1);
     const noseWheelR = wheelR * 0.84;
 
+    // Chrome-silver oleo struts + diagonal drag brace
+    ctx.strokeStyle = '#CBD5E1';
+    ctx.lineWidth = Math.max(1.3, 0.24 * s);
+    ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(-0.65 * s, 0.65 * s);
+    ctx.moveTo(-0.65 * s, 0.70 * s);
     ctx.lineTo(-0.65 * s, mainWheelY - wheelR);
-    ctx.moveTo(4.55 * s, 0.65 * s);
+    ctx.moveTo(4.55 * s, 0.70 * s);
     ctx.lineTo(4.55 * s, noseWheelY - noseWheelR);
     ctx.stroke();
 
-    ctx.fillStyle = PALETTE.ink;
+    ctx.strokeStyle = '#64748B';
+    ctx.lineWidth = Math.max(0.9, 0.14 * s);
+    ctx.beginPath();
+    ctx.moveTo(-0.65 * s, mainWheelY - wheelR * 1.6);
+    ctx.lineTo(0.25 * s, 0.75 * s);
+    ctx.moveTo(4.55 * s, noseWheelY - noseWheelR * 1.5);
+    ctx.lineTo(3.95 * s, 0.75 * s);
+    ctx.stroke();
+
+    // Rubber tires + metallic silver hubs
+    ctx.fillStyle = '#0F172A';
     ctx.beginPath();
     ctx.arc(-0.65 * s, mainWheelY - wheelR, wheelR, 0, Math.PI * 2);
     ctx.arc(4.55 * s, noseWheelY - noseWheelR, noseWheelR, 0, Math.PI * 2);
     ctx.fill();
+
+    ctx.fillStyle = '#94A3B8';
+    ctx.beginPath();
+    ctx.arc(-0.65 * s, mainWheelY - wheelR, wheelR * 0.42, 0, Math.PI * 2);
+    ctx.arc(4.55 * s, noseWheelY - noseWheelR, noseWheelR * 0.42, 0, Math.PI * 2);
+    ctx.fill();
   }
 
-  // 2. Engine thrust slipstream / reverse thrust deflector & spinning prop disc
+  // 2. Jet Exhaust Shimmer, High-Altitude Contrail, & Reverse Thrust Deflector Jets
   if (ac.engineRunning && ac.rpm > 0.05 && !ac.crashed) {
-    const plumeLen = (1.4 + ac.rpm * 4.4) * s;
     ctx.save();
     if (ac.reverseThrust) {
-      // Forward-deflected reverse thrust air jets
-      ctx.strokeStyle = PALETTE.caution;
-      ctx.globalAlpha = 0.28 + ac.rpm * 0.32;
-      ctx.lineWidth = Math.max(1.2, 0.26 * s);
+      // Forward-deflected cool sky-cyan reverse thrust air jets (zero yellow)
+      ctx.strokeStyle = '#38BDF8';
+      ctx.globalAlpha = 0.34 + ac.rpm * 0.36;
+      ctx.lineWidth = Math.max(1.3, 0.28 * s);
+      ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.moveTo(0.8 * s, -0.3 * s);
-      ctx.lineTo(2.9 * s, -1.65 * s);
-      ctx.moveTo(0.8 * s, 0.85 * s);
-      ctx.lineTo(2.9 * s, 1.95 * s);
+      ctx.moveTo(0.95 * s, 0.55 * s);
+      ctx.lineTo(3.1 * s, -0.85 * s);
+      ctx.moveTo(0.95 * s, 1.10 * s);
+      ctx.lineTo(3.1 * s, 2.25 * s);
       ctx.stroke();
     } else {
-      ctx.strokeStyle = PALETTE.accent;
-      ctx.globalAlpha = 0.16 + ac.rpm * 0.26;
-      ctx.lineWidth = Math.max(1.2, 0.28 * s);
+      // Crisp translucent jet exhaust & subtle cool-white contrail streaming aft
+      const plumeLen = (2.4 + ac.rpm * 6.5 + clamp(ac.airspeed * 0.06, 0, 5)) * s;
+      const plumeGrad = ctx.createLinearGradient(-1.1 * s, 0.92 * s, -1.1 * s - plumeLen, 0.92 * s);
+      plumeGrad.addColorStop(0, `rgba(186, 230, 253, ${(0.28 + ac.rpm * 0.34).toFixed(2)})`);
+      plumeGrad.addColorStop(0.45, `rgba(224, 242, 254, ${(0.12 + ac.rpm * 0.16).toFixed(2)})`);
+      plumeGrad.addColorStop(1, 'rgba(224, 242, 254, 0)');
+      ctx.strokeStyle = plumeGrad;
+      ctx.lineWidth = Math.max(1.6, 0.42 * s);
+      ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.moveTo(-1.0 * s, 0.25 * s);
-      ctx.lineTo(-1.0 * s - plumeLen, 0.25 * s);
+      ctx.moveTo(-1.05 * s, 0.92 * s);
+      ctx.lineTo(-1.05 * s - plumeLen, 0.92 * s);
       ctx.stroke();
     }
-
-    // Spinning prop disc line at engine front
-    const bladeLen = (0.75 + Math.abs(Math.sin(world.simTime * (18 + ac.rpm * 55))) * 0.45) * s;
-    ctx.strokeStyle = PALETTE.graphite;
-    ctx.globalAlpha = 0.32 + ac.rpm * 0.25;
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.moveTo(2.45 * s, 0.35 * s - bladeLen);
-    ctx.lineTo(2.45 * s, 0.35 * s + bladeLen);
-    ctx.stroke();
     ctx.restore();
   }
 
-  // 3. Vertical tail fin + single deliberate AMC cobalt accent stripe
-  ctx.fillStyle = ac.crashed ? PALETTE.muted : PALETTE.ink;
+  // 3. Sculpted Swept Vertical Tailfin (Midnight-Cobalt Livery + Pearl-White Lunar Chevron)
+  const tailGrad = ctx.createLinearGradient(-7.8 * s, -3.9 * s, -3.5 * s, -0.3 * s);
+  tailGrad.addColorStop(0, ac.crashed ? '#475569' : '#2563EB');
+  tailGrad.addColorStop(1, ac.crashed ? '#334155' : '#1E3A8A');
+  ctx.fillStyle = tailGrad;
   ctx.beginPath();
-  ctx.moveTo(-5.2 * s, -0.35 * s);
-  ctx.lineTo(-7.9 * s, -3.55 * s);
-  ctx.lineTo(-6.1 * s, -3.55 * s);
-  ctx.lineTo(-3.4 * s, -0.55 * s);
+  ctx.moveTo(-5.1 * s, -0.35 * s);
+  ctx.lineTo(-8.2 * s, -3.85 * s);
+  ctx.lineTo(-6.35 * s, -3.85 * s);
+  ctx.quadraticCurveTo(-4.7 * s, -1.85 * s, -3.2 * s, -0.55 * s);
   ctx.closePath();
   ctx.fill();
 
+  // Crisp pearl-white & ice-blue swept tail livery ribbon
   if (!ac.crashed) {
-    ctx.fillStyle = PALETTE.accent;
+    ctx.fillStyle = '#F8FAFC';
     ctx.beginPath();
-    ctx.moveTo(-5.8 * s, -1.2 * s);
-    ctx.lineTo(-7.3 * s, -3.05 * s);
-    ctx.lineTo(-6.55 * s, -3.05 * s);
-    ctx.lineTo(-5.05 * s, -1.2 * s);
+    ctx.moveTo(-5.95 * s, -1.35 * s);
+    ctx.lineTo(-7.55 * s, -3.35 * s);
+    ctx.lineTo(-6.85 * s, -3.35 * s);
+    ctx.lineTo(-5.25 * s, -1.35 * s);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = '#38BDF8';
+    ctx.beginPath();
+    ctx.moveTo(-5.15 * s, -1.35 * s);
+    ctx.lineTo(-6.75 * s, -3.35 * s);
+    ctx.lineTo(-6.40 * s, -3.35 * s);
+    ctx.lineTo(-4.80 * s, -1.35 * s);
     ctx.closePath();
     ctx.fill();
   }
 
-  // 4. Moving horizontal stabilizer trim + elevator surface
+  // 4. Moving Horizontal Stabilizer Trim + Elevator Surface
   ctx.save();
-  ctx.translate(-6.7 * s, -0.55 * s);
+  ctx.translate(-6.9 * s, -0.45 * s);
   ctx.rotate(ac.elevator * 0.40 + ac.pitchTrim * 0.14);
-  ctx.strokeStyle = PALETTE.graphite;
-  ctx.lineWidth = Math.max(1.6, 0.28 * s);
+  ctx.strokeStyle = '#CBD5E1';
+  ctx.lineWidth = Math.max(1.6, 0.30 * s);
   ctx.lineCap = 'round';
   ctx.beginPath();
-  ctx.moveTo(0.8 * s, 0);
-  ctx.lineTo(-1.2 * s, 0);
+  ctx.moveTo(0.95 * s, 0);
+  ctx.lineTo(-1.35 * s, 0);
   ctx.stroke();
   ctx.restore();
 
-  // 5. Fuselage silhouette (high contrast deep ink against pure white sky)
-  ctx.fillStyle = ac.crashed ? PALETTE.graphite : PALETTE.ink;
-  ctx.beginPath();
-  ctx.moveTo(7.1 * s, 0.25 * s);
-  ctx.quadraticCurveTo(6.4 * s, -0.95 * s, 4.1 * s, -1.05 * s);
-  ctx.lineTo(-4.8 * s, -0.82 * s);
-  ctx.lineTo(-7.8 * s, -0.25 * s);
-  ctx.lineTo(-7.6 * s, 0.55 * s);
-  ctx.lineTo(-3.2 * s, 1.05 * s);
-  ctx.lineTo(4.6 * s, 1.05 * s);
-  ctx.quadraticCurveTo(6.9 * s, 0.92 * s, 7.1 * s, 0.25 * s);
-  ctx.closePath();
+  // 5. Gleaming Metallic Pearl-White Commercial Fuselage (moonlit top crown + cobalt lower cheatline)
+  const drawFuselagePath = () => {
+    ctx.beginPath();
+    ctx.moveTo(7.55 * s, 0.28 * s);
+    ctx.bezierCurveTo(7.1 * s, -0.58 * s, 5.7 * s, -1.12 * s, 3.8 * s, -1.14 * s);
+    ctx.lineTo(-4.6 * s, -0.94 * s);
+    ctx.lineTo(-8.1 * s, -0.26 * s);
+    ctx.lineTo(-7.85 * s, 0.46 * s);
+    ctx.lineTo(-3.4 * s, 1.06 * s);
+    ctx.lineTo(4.7 * s, 1.06 * s);
+    ctx.bezierCurveTo(6.5 * s, 1.02 * s, 7.45 * s, 0.72 * s, 7.55 * s, 0.28 * s);
+    ctx.closePath();
+  };
+
+  const bodyGrad = ctx.createLinearGradient(0, -1.15 * s, 0, 1.12 * s);
+  if (ac.crashed) {
+    bodyGrad.addColorStop(0, '#94A3B8');
+    bodyGrad.addColorStop(1, '#334155');
+  } else {
+    bodyGrad.addColorStop(0, '#FFFFFF');
+    bodyGrad.addColorStop(0.42, '#F1F5F9');
+    bodyGrad.addColorStop(0.74, '#CBD5E1');
+    bodyGrad.addColorStop(1, '#64748B');
+  }
+  drawFuselagePath();
+  ctx.fillStyle = bodyGrad;
   ctx.fill();
 
-  // 6. Crisp white cockpit windshield & passenger windows
-  ctx.fillStyle = PALETTE.white;
-  ctx.beginPath();
-  ctx.moveTo(5.85 * s, -0.15 * s);
-  ctx.lineTo(4.75 * s, -0.76 * s);
-  ctx.lineTo(4.15 * s, -0.76 * s);
-  ctx.lineTo(4.15 * s, -0.15 * s);
-  ctx.closePath();
-  ctx.fill();
+  // Clipped fuselage livery details (cobalt belly stripe + dorsal moonlit specular rim)
+  ctx.save();
+  drawFuselagePath();
+  ctx.clip();
 
-  const winW = Math.max(1.3, 0.48 * s);
-  const winH = Math.max(1.1, 0.36 * s);
-  for (let i = 0; i < 6; i += 1) {
-    const wx = (2.8 - i * 1.08) * s;
-    ctx.fillRect(wx, -0.50 * s, winW, winH);
+  if (!ac.crashed) {
+    // Sleek deep-cobalt belly cheatline running nose-to-tail
+    ctx.fillStyle = '#1E3A8A';
+    ctx.fillRect(-8.2 * s, 0.50 * s, 16.0 * s, 0.72 * s);
+    ctx.fillStyle = '#38BDF8';
+    ctx.fillRect(-8.2 * s, 0.36 * s, 15.8 * s, 0.14 * s);
+
+    // Subtle metallic nose radome seam
+    ctx.strokeStyle = 'rgba(100, 116, 139, 0.35)';
+    ctx.lineWidth = 0.8;
+    ctx.beginPath();
+    ctx.moveTo(6.35 * s, -0.65 * s);
+    ctx.lineTo(6.15 * s, 0.95 * s);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Crisp subtle metallic fuselage outline & moonlit upper spine highlight
+  drawFuselagePath();
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.42)';
+  ctx.lineWidth = 0.8;
+  ctx.stroke();
+
+  if (!ac.crashed) {
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+    ctx.lineWidth = 0.8;
+    ctx.beginPath();
+    ctx.moveTo(4.0 * s, -1.04 * s);
+    ctx.lineTo(-4.4 * s, -0.86 * s);
+    ctx.stroke();
   }
 
-  // 7. Wing, trailing-edge flaps & upper-wing speedbrake/spoilers
-  ctx.fillStyle = PALETTE.graphite;
+  // 6. Sleek Obsidian Cockpit Windshield + Cool Ice-Blue Illuminated Cabin Windows
+  ctx.fillStyle = '#0F172A';
   ctx.beginPath();
-  ctx.moveTo(2.2 * s, 0.12 * s);
-  ctx.lineTo(-2.5 * s, 0.35 * s);
-  ctx.lineTo(-2.3 * s, 0.78 * s);
-  ctx.lineTo(2.4 * s, 0.52 * s);
+  ctx.moveTo(6.18 * s, -0.14 * s);
+  ctx.lineTo(5.05 * s, -0.82 * s);
+  ctx.lineTo(4.25 * s, -0.82 * s);
+  ctx.lineTo(4.25 * s, -0.14 * s);
   ctx.closePath();
   ctx.fill();
 
+  // Subtle cyan flight-deck glass reflection glint
+  if (!ac.crashed) {
+    ctx.fillStyle = 'rgba(125, 211, 252, 0.65)';
+    ctx.beginPath();
+    ctx.moveTo(5.85 * s, -0.24 * s);
+    ctx.lineTo(5.12 * s, -0.70 * s);
+    ctx.lineTo(4.78 * s, -0.70 * s);
+    ctx.lineTo(5.45 * s, -0.24 * s);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Row of 7 crisp illuminated passenger windows (cool ice-white, ZERO yellow)
+  const winW = Math.max(1.4, 0.50 * s);
+  const winH = Math.max(1.15, 0.36 * s);
+  for (let i = 0; i < 7; i += 1) {
+    const wx = (3.25 - i * 0.98) * s;
+    const wy = -0.52 * s;
+    ctx.fillStyle = ac.crashed ? '#334155' : '#0F172A';
+    ctx.fillRect(wx - 0.35, wy - 0.35, winW + 0.7, winH + 0.7);
+    ctx.fillStyle = ac.crashed ? '#475569' : '#E0F2FE';
+    ctx.fillRect(wx, wy, winW, winH);
+  }
+
+  // 7. Swept Main Wing, Upturned Cobalt Winglet, Flaps, Spoilers & Under-Wing Turbofan Pod
+  // Main wing fairing & swept profile
+  const wingGrad = ctx.createLinearGradient(0, 0.05 * s, 0, 0.85 * s);
+  wingGrad.addColorStop(0, '#E2E8F0');
+  wingGrad.addColorStop(1, '#64748B');
+  ctx.fillStyle = wingGrad;
+  ctx.beginPath();
+  ctx.moveTo(2.45 * s, 0.14 * s);
+  ctx.lineTo(-2.65 * s, 0.38 * s);
+  ctx.lineTo(-2.45 * s, 0.82 * s);
+  ctx.lineTo(2.55 * s, 0.58 * s);
+  ctx.closePath();
+  ctx.fill();
+
+  // Sleek upturned wingtip winglet accent
+  if (!ac.crashed) {
+    ctx.fillStyle = '#2563EB';
+    ctx.beginPath();
+    ctx.moveTo(-2.35 * s, 0.40 * s);
+    ctx.lineTo(-2.95 * s, -0.35 * s);
+    ctx.lineTo(-2.55 * s, -0.35 * s);
+    ctx.lineTo(-1.95 * s, 0.42 * s);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Under-wing sculpted turbofan jet engine nacelle
+  ctx.fillStyle = '#CBD5E1';
+  ctx.beginPath();
+  ctx.roundRect(-0.95 * s, 0.55 * s, 2.55 * s, 0.76 * s, 0.32 * s);
+  ctx.fill();
+  ctx.strokeStyle = '#334155';
+  ctx.lineWidth = 0.75;
+  ctx.stroke();
+
+  // Metallic silver engine intake lip & dark turbine fan core
+  ctx.fillStyle = '#F8FAFC';
+  ctx.fillRect(1.36 * s, 0.56 * s, 0.24 * s, 0.74 * s);
+  ctx.fillStyle = '#0F172A';
+  ctx.fillRect(1.48 * s, 0.62 * s, 0.14 * s, 0.62 * s);
+  // Metallic aft exhaust cone
+  ctx.fillStyle = '#475569';
+  ctx.beginPath();
+  ctx.moveTo(-0.95 * s, 0.64 * s);
+  ctx.lineTo(-1.32 * s, 0.78 * s);
+  ctx.lineTo(-1.32 * s, 1.08 * s);
+  ctx.lineTo(-0.95 * s, 1.22 * s);
+  ctx.closePath();
+  ctx.fill();
+
+  // Animated Fowler Trailing-Edge Flaps (sky-blue highlight)
   if (ac.flaps > 0.03) {
     ctx.save();
-    ctx.translate(-2.35 * s, 0.56 * s);
+    ctx.translate(-2.45 * s, 0.60 * s);
     ctx.rotate(-ac.flaps * 0.62);
-    ctx.strokeStyle = PALETTE.accent;
+    ctx.strokeStyle = '#38BDF8';
     ctx.lineWidth = Math.max(1.4, 0.26 * s);
     ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.moveTo(0, 0);
-    ctx.lineTo(-1.35 * s * (0.4 + 0.6 * ac.flaps), 0);
+    ctx.lineTo(-1.42 * s * (0.4 + 0.6 * ac.flaps), 0);
     ctx.stroke();
     ctx.restore();
   }
 
+  // Animated Upper-Wing Speedbrakes / Spoilers (cool sky-cyan, zero yellow)
   if (ac.spoilers > 0.04) {
     ctx.save();
-    ctx.translate(-0.2 * s, 0.12 * s);
+    ctx.translate(-0.25 * s, 0.14 * s);
     ctx.rotate(ac.spoilers * 0.78);
-    ctx.strokeStyle = PALETTE.caution;
+    ctx.strokeStyle = '#38BDF8';
     ctx.lineWidth = Math.max(1.4, 0.26 * s);
     ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.moveTo(0, 0);
-    ctx.lineTo(-1.25 * s, 0);
+    ctx.lineTo(-1.3 * s, 0);
     ctx.stroke();
     ctx.restore();
   }
 
-  // 8. Airflow separation visual indicator during stall
+  // 8. Authentic Nighttime Aviation Strobe & Anti-Collision Beacons
+  if (!ac.crashed) {
+    const strobeCycle = world.simTime % 1.35;
+    const strobeOn =
+      (strobeCycle >= 0 && strobeCycle < 0.07) ||
+      (strobeCycle >= 0.14 && strobeCycle < 0.21);
+    const beaconPulse = Math.sin(world.simTime * 4.4) > 0.68;
+
+    // Dorsal red anti-collision beacon
+    if (beaconPulse) {
+      ctx.fillStyle = 'rgba(239, 68, 68, 0.35)';
+      ctx.beginPath();
+      ctx.arc(0.4 * s, -1.16 * s, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#EF4444';
+      ctx.beginPath();
+      ctx.arc(0.4 * s, -1.16 * s, 1.35, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Crisp double-flash white tail/wingtip strobe
+    if (strobeOn) {
+      ctx.fillStyle = 'rgba(224, 242, 254, 0.42)';
+      ctx.beginPath();
+      ctx.arc(-8.1 * s, -0.20 * s, 4.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(-8.1 * s, -0.20 * s, 1.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // 9. Airflow separation visual indicator during stall
   if (sep > 0.12 && !ac.crashed) {
-    ctx.strokeStyle = PALETTE.alert;
-    ctx.globalAlpha = clamp(sep * 0.75, 0.18, 0.78);
-    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = '#FB7185';
+    ctx.globalAlpha = clamp(sep * 0.85, 0.22, 0.85);
+    ctx.lineWidth = 1.25;
     ctx.beginPath();
     for (let k = 0; k < 2; k += 1) {
-      const yOff = (-1.35 - k * 0.55) * s;
+      const yOff = (-1.45 - k * 0.55) * s;
       ctx.moveTo(1.2 * s, yOff);
       ctx.quadraticCurveTo(
         -0.5 * s,
         yOff + Math.sin(world.simTime * 28 + k * 2) * 0.45 * s,
-        -2.8 * s,
+        -2.9 * s,
         yOff - 0.3 * s
       );
     }
@@ -991,7 +1733,7 @@ function drawAircraft(
 
   ctx.restore();
 
-  // 9. Subtle Flight Director (FD) pitch command caret ahead of aircraft nose when FD is active
+  // 10. Subtle Flight Director (FD) pitch command caret ahead of nose when AP/FD is active
   if (
     world.autopilot.flightDirector &&
     (world.autopilot.engaged || world.autopilot.autoThrottle) &&
@@ -1002,10 +1744,10 @@ function drawAircraft(
     ctx.save();
     ctx.translate(sx, sy + buffetY - groundLiftPx);
     ctx.rotate(-world.autopilot.fdPitchRad);
-    const fdDist = Math.max(26, 10.5 * s);
-    ctx.strokeStyle = PALETTE.accent;
-    ctx.globalAlpha = 0.72;
-    ctx.lineWidth = 1.5;
+    const fdDist = Math.max(28, 10.8 * s);
+    ctx.strokeStyle = '#38BDF8';
+    ctx.globalAlpha = 0.82;
+    ctx.lineWidth = 1.6;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.beginPath();
@@ -1045,7 +1787,7 @@ function drawDebugOverlay(
   };
 
   drawVector(ac.forces.lift.x, ac.forces.lift.y, PALETTE.accent, 'L');
-  drawVector(ac.forces.drag.x, ac.forces.drag.y, PALETTE.caution, 'D');
+  drawVector(ac.forces.drag.x, ac.forces.drag.y, PALETTE.advisory, 'D');
   drawVector(ac.forces.thrust.x, ac.forces.thrust.y, '#059669', 'T');
   drawVector(ac.forces.gravity.x, ac.forces.gravity.y, PALETTE.muted, 'G');
 
@@ -1137,11 +1879,10 @@ function drawWhiteModalCard(
   y: number,
   w: number,
   h: number,
-  accentColor: string,
   borderColor: string = PALETTE.border
 ): void {
   ctx.save();
-  ctx.shadowColor = 'rgba(15, 23, 42, 0.12)';
+  ctx.shadowColor = 'rgba(15, 23, 42, 0.11)';
   ctx.shadowBlur = 14;
   ctx.shadowOffsetX = 0;
   ctx.shadowOffsetY = 4;
@@ -1157,12 +1898,6 @@ function drawWhiteModalCard(
   ctx.beginPath();
   ctx.roundRect(x, y, w, h, 10);
   ctx.stroke();
-
-  // Crisp left priority bar (no circular dots)
-  ctx.fillStyle = accentColor;
-  ctx.beginPath();
-  ctx.roundRect(x + 4, y + 6, 3, h - 12, 1.5);
-  ctx.fill();
   ctx.restore();
 }
 
@@ -1251,10 +1986,10 @@ function drawInstrumentationHud(
     const cardH = 38;
     const cardX = (width - cardW) * 0.5;
     const cardY = topH + 9;
-    const textColor = isCritical ? PALETTE.alert : '#B45309';
-    const borderColor = isCritical ? 'rgba(220, 38, 38, 0.34)' : 'rgba(217, 119, 6, 0.32)';
+    const textColor = isCritical ? PALETTE.alert : PALETTE.advisory;
+    const borderColor = isCritical ? 'rgba(220, 38, 38, 0.34)' : 'rgba(190, 18, 60, 0.28)';
 
-    drawWhiteModalCard(ctx, cardX, cardY, cardW, cardH, textColor, borderColor);
+    drawWhiteModalCard(ctx, cardX, cardY, cardW, cardH, borderColor);
 
     ctx.save();
     ctx.globalAlpha = isCritical ? pulse : 1;
@@ -1267,7 +2002,7 @@ function drawInstrumentationHud(
     ctx.textAlign = 'center';
     ctx.fillStyle = textColor;
     ctx.font = `800 11.5px ${FONT_MONO}`;
-    ctx.fillText(def.text, width * 0.5, cardY + 29, cardW - 22);
+    ctx.fillText(def.text, width * 0.5, cardY + 29, cardW - 20);
   } else if (world.hudNotice) {
     const notice = world.hudNotice;
     const fadeAlpha = clamp(notice.timer / 0.35, 0, 1);
@@ -1280,23 +2015,23 @@ function drawInstrumentationHud(
       notice.severity === 'critical'
         ? PALETTE.alert
         : notice.severity === 'caution'
-          ? '#B45309'
+          ? PALETTE.advisory
           : notice.severity === 'cleared'
             ? PALETTE.cleared
             : PALETTE.accent;
 
     ctx.save();
     ctx.globalAlpha = fadeAlpha;
-    drawWhiteModalCard(ctx, cardX, cardY, cardW, cardH, priorityColor, PALETTE.border);
+    drawWhiteModalCard(ctx, cardX, cardY, cardW, cardH, PALETTE.border);
 
-    ctx.textAlign = 'left';
+    ctx.textAlign = 'center';
     ctx.fillStyle = priorityColor;
     ctx.font = `800 9px ${FONT_MONO}`;
-    ctx.fillText(notice.title, cardX + 14, cardY + 15, cardW - 22);
+    ctx.fillText(notice.title, width * 0.5, cardY + 15, cardW - 20);
 
     ctx.fillStyle = PALETTE.graphite;
     ctx.font = `600 8px ${FONT_MONO}`;
-    ctx.fillText(notice.detail, cardX + 14, cardY + 28.5, cardW - 22);
+    ctx.fillText(notice.detail, width * 0.5, cardY + 28.5, cardW - 20);
     ctx.restore();
   } else if (world.phase === 'ground-prep') {
     const cardW = Math.min(innerW, 248);
@@ -1304,27 +2039,27 @@ function drawInstrumentationHud(
     const cardX = (width - cardW) * 0.5;
     const cardY = topH + 9;
 
-    drawWhiteModalCard(ctx, cardX, cardY, cardW, cardH, PALETTE.accent, PALETTE.border);
+    drawWhiteModalCard(ctx, cardX, cardY, cardW, cardH, PALETTE.border);
 
     ctx.textAlign = 'left';
     ctx.fillStyle = PALETTE.muted;
     ctx.font = `700 7px ${FONT_MONO}`;
-    ctx.fillText('ROUTE', cardX + 14, cardY + 12.5);
+    ctx.fillText('ROUTE', cardX + 12, cardY + 12.5);
 
     ctx.fillStyle = PALETTE.ink;
     ctx.font = `700 9.5px ${FONT_MONO}`;
-    ctx.fillText(world.scenario.name, cardX + 14, cardY + 26.5, cardW - 92);
+    ctx.fillText(world.scenario.name, cardX + 12, cardY + 26.5, cardW - 92);
 
     ctx.textAlign = 'right';
     ctx.fillStyle = PALETTE.accent;
     ctx.font = `700 8.5px ${FONT_MONO}`;
     ctx.fillText(
       `${(world.scenario.routeDistance / 1000).toFixed(1)}KM | NEXT`,
-      cardX + cardW - 10,
+      cardX + cardW - 12,
       cardY + 21.5
     );
   } else if (world.approach.activeAtcMessage) {
-    // Clean White Floating ATC Tower Radio Card (no circular TX dot!)
+    // Clean White Floating ATC Tower Radio Card (no vertical stripe, no circular dots)
     const msg = world.approach.activeAtcMessage;
     const fadeAlpha = clamp(world.approach.activeAtcTimer / 0.45, 0, 1);
     const cardW = Math.min(innerW, 286);
@@ -1337,26 +2072,26 @@ function drawInstrumentationHud(
       msg.severity === 'cleared'
         ? PALETTE.cleared
         : msg.severity === 'advisory'
-          ? '#B45309'
+          ? PALETTE.advisory
           : PALETTE.accent;
 
     ctx.save();
     ctx.globalAlpha = fadeAlpha;
-    drawWhiteModalCard(ctx, cardX, cardY, cardW, cardH, accentColor, PALETTE.border);
+    drawWhiteModalCard(ctx, cardX, cardY, cardW, cardH, PALETTE.border);
 
     ctx.textAlign = 'left';
     ctx.fillStyle = accentColor;
     ctx.font = `700 7.5px ${FONT_MONO}`;
     ctx.fillText(
       `${msg.station} | VHF ${msg.frequency}${isTx ? ' | TX' : ''}`,
-      cardX + 14,
+      cardX + 12,
       cardY + 13.5,
-      cardW - 22
+      cardW - 24
     );
 
-    ctx.fillStyle = msg.severity === 'cleared' ? '#065F46' : msg.severity === 'advisory' ? '#92400E' : PALETTE.ink;
+    ctx.fillStyle = msg.severity === 'cleared' ? '#065F46' : msg.severity === 'advisory' ? '#9F1239' : PALETTE.ink;
     ctx.font = `600 8.8px ${FONT_SANS}`;
-    ctx.fillText(msg.bannerText, cardX + 14, cardY + 28, cardW - 22);
+    ctx.fillText(msg.bannerText, cardX + 12, cardY + 28, cardW - 24);
     ctx.restore();
   }
 
@@ -1376,16 +2111,19 @@ function drawInstrumentationHud(
   const availW = innerW - cabColW - gaugeGap * 3;
   const segW = Math.max(40, availW / 3);
 
-  // 3a. Thrust / Reverse bar
+  // 3a. Thrust / Reverse bar (unified cobalt/sky-cyan color matching the THR lever directly below)
+  const thrLiveFill = ac.reverseThrust
+    ? ac.rpm
+    : clamp((ac.rpm - 0.06) / 0.94, 0, 1);
   drawLabeledMicroGauge(
     ctx,
     edge,
     barY + 5,
     segW,
     ac.reverseThrust ? 'REV' : 'THR',
-    ac.reverseThrust ? ac.rpm : ac.throttle,
-    ac.reverseThrust ? '#B45309' : PALETTE.ink,
-    ac.rpm
+    thrLiveFill,
+    ac.reverseThrust ? PALETTE.transit : PALETTE.accent,
+    ac.reverseThrust ? undefined : ac.throttle
   );
 
   // 3b. Fuel bar
@@ -1423,37 +2161,11 @@ function drawInstrumentationHud(
   ctx.font = `700 6.5px ${FONT_MONO}`;
   ctx.fillText('CAB', cabX, barY + 11.5);
 
-  ctx.fillStyle = cabSevere ? PALETTE.alert : cabTense ? '#B45309' : PALETTE.cleared;
+  ctx.fillStyle = cabSevere ? PALETTE.alert : cabTense ? PALETTE.advisory : PALETTE.cleared;
   ctx.font = `800 8.5px ${FONT_MONO}`;
   ctx.fillText(cabSevere ? 'ALT' : cabTense ? 'TNS' : 'OK', cabX, barY + 23.5);
 
-  // 4. Lower-Left Clean White FMA Status Chip (MILTRON or AP / A/THR active — never overlaps center RA pill)
-  const showMiltronChip = world.miltron.enabled;
-  const showApChip = !showMiltronChip && (world.autopilot.engaged || world.autopilot.autoThrottle);
-  if (showMiltronChip || showApChip) {
-    const chipText = showMiltronChip ? world.miltron.statusLabel : world.autopilot.statusText;
-    const chipColor = showMiltronChip
-      ? world.miltron.recoverable
-        ? PALETTE.cleared
-        : PALETTE.alert
-      : PALETTE.accent;
-
-    ctx.save();
-    ctx.font = `700 7.8px ${FONT_MONO}`;
-    const maxChipW = Math.min(168, width * 0.52);
-    const chipW = Math.min(maxChipW, ctx.measureText(chipText).width + 20);
-    const chipH = 22;
-    const chipX = edge;
-    const chipY = barY - chipH - 7;
-
-    drawWhiteModalCard(ctx, chipX, chipY, chipW, chipH, chipColor, PALETTE.border);
-    ctx.fillStyle = chipColor;
-    ctx.textAlign = 'left';
-    ctx.fillText(chipText, chipX + 11, chipY + 14, chipW - 16);
-    ctx.restore();
-  }
-
-  // 5. Clean White Floating GPWS Radio Altimeter Callout Card (right-aligned when FMA chip is present, else centered)
+  // 4. Clean White Floating GPWS Radio Altimeter Callout Card (centered cleanly above bottom strip)
   if (world.approach.activeRaCallout && !ac.onGround && !ac.crashed) {
     const calloutId = world.approach.activeRaCallout;
     const isAdvisory = calloutId === 'RETARD' || calloutId === '200';
@@ -1466,18 +2178,15 @@ function drawInstrumentationHud(
     const textW = ctx.measureText(labelText).width;
     const pillW = Math.max(54, textW + 20);
     const pillH = 22;
-    const pillX =
-      showMiltronChip || showApChip
-        ? width - edge - pillW
-        : (width - pillW) * 0.5;
+    const pillX = (width - pillW) * 0.5;
     const pillY = barY - pillH - 7;
-    const accentColor = isAdvisory ? '#B45309' : PALETTE.ink;
+    const textColor = isAdvisory ? PALETTE.advisory : PALETTE.ink;
 
-    drawWhiteModalCard(ctx, pillX, pillY, pillW, pillH, accentColor, PALETTE.border);
+    drawWhiteModalCard(ctx, pillX, pillY, pillW, pillH, PALETTE.border);
 
-    ctx.fillStyle = accentColor;
+    ctx.fillStyle = textColor;
     ctx.textAlign = 'center';
-    ctx.fillText(labelText, pillX + pillW * 0.5 + 2, pillY + 14.2);
+    ctx.fillText(labelText, pillX + pillW * 0.5, pillY + 14.2);
     ctx.restore();
   }
 
@@ -1490,11 +2199,12 @@ function drawLabeledMicroGauge(
   y: number,
   w: number,
   label: string,
-  ratio: number,
+  actualRatio: number,
   color: string,
-  markerRatio?: number
+  commandedRatio?: number
 ): void {
-  const clamped = clamp(ratio, 0, 1);
+  const actual = clamp(actualRatio, 0, 1);
+  const displayPct = commandedRatio !== undefined ? clamp(commandedRatio, 0, 1) : actual;
   ctx.save();
   ctx.font = `700 6.8px ${FONT_MONO}`;
   ctx.fillStyle = PALETTE.muted;
@@ -1503,7 +2213,7 @@ function drawLabeledMicroGauge(
 
   ctx.fillStyle = color;
   ctx.textAlign = 'right';
-  ctx.fillText(`${Math.round(clamped * 100)}%`, x + w, y + 6.5);
+  ctx.fillText(`${Math.round(displayPct * 100)}%`, x + w, y + 6.5);
 
   const trackY = y + 12.5;
   const trackH = 4;
@@ -1512,17 +2222,22 @@ function drawLabeledMicroGauge(
   ctx.roundRect(x, trackY, w, trackH, 2);
   ctx.fill();
 
-  if (clamped > 0.005) {
-    ctx.fillStyle = color;
-    ctx.beginPath();
-    ctx.roundRect(x, trackY, Math.max(3, w * clamped), trackH, 2);
-    ctx.fill();
+  // Subtle target preview when engine is still spooling toward commanded lever position
+  if (commandedRatio !== undefined) {
+    const cmd = clamp(commandedRatio, 0, 1);
+    if (cmd > 0.005) {
+      ctx.fillStyle = '#BFDBFE';
+      ctx.beginPath();
+      ctx.roundRect(x, trackY, Math.max(3, w * cmd), trackH, 2);
+      ctx.fill();
+    }
   }
 
-  if (markerRatio !== undefined) {
-    const mx = x + w * clamp(markerRatio, 0, 1);
-    ctx.fillStyle = PALETTE.accent;
-    ctx.fillRect(mx - 1, trackY - 1.5, 2, trackH + 3);
+  if (actual > 0.005) {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.roundRect(x, trackY, Math.max(3, w * actual), trackH, 2);
+    ctx.fill();
   }
   ctx.restore();
 }
@@ -1699,9 +2414,12 @@ function drawPostFlightReport(
 
     const quoteBoxH = Math.min(46, Math.max(32, height - curY - 36));
     ctx.fillStyle = report.safetyFailed ? '#FEF2F2' : PALETTE.alabaster;
-    ctx.fillRect(pad, curY, innerW, quoteBoxH);
-    ctx.fillStyle = report.safetyFailed ? PALETTE.alert : PALETTE.ink;
-    ctx.fillRect(pad, curY, 2.5, quoteBoxH);
+    ctx.strokeStyle = report.safetyFailed ? 'rgba(220, 38, 38, 0.28)' : PALETTE.border;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(pad, curY, innerW, quoteBoxH, 7);
+    ctx.fill();
+    ctx.stroke();
 
     ctx.fillStyle = report.safetyFailed ? '#991B1B' : PALETTE.ink;
     ctx.font = `${report.safetyFailed ? '600' : 'italic 500'} 9.5px ${FONT_SANS}`;
@@ -1709,7 +2427,7 @@ function drawPostFlightReport(
     const quoteText = report.safetyFailed
       ? report.feedbackComment
       : `"${report.feedbackComment}"`;
-    drawWrappedText(ctx, quoteText, pad + 10, curY + 15, innerW - 18, 13, 3);
+    drawWrappedText(ctx, quoteText, pad + 10, curY + 15, innerW - 20, 13, 3);
 
     if (report.newlyUnlockedAchievements.length > 0 && curY + quoteBoxH + 14 < height - 20) {
       const firstId = report.newlyUnlockedAchievements[0];
@@ -1735,20 +2453,20 @@ function drawPostFlightReport(
     ctx.fillStyle = PALETTE.alabaster;
     ctx.strokeStyle = PALETTE.border;
     ctx.lineWidth = 1;
-    ctx.fillRect(pad, 48, innerW, 24);
-    ctx.strokeRect(pad, 48, innerW, 24);
-    ctx.fillStyle = PALETTE.accent;
-    ctx.fillRect(pad, 48, 2.5, 24);
+    ctx.beginPath();
+    ctx.roundRect(pad, 48, innerW, 24, 6);
+    ctx.fill();
+    ctx.stroke();
 
     ctx.fillStyle = PALETTE.ink;
     ctx.font = `700 9.5px ${FONT_MONO}`;
-    ctx.fillText(preset.name, pad + 9, 63);
+    ctx.fillText(preset.name, pad + 10, 63);
     ctx.fillStyle = PALETTE.muted;
     ctx.font = `500 8px ${FONT_MONO}`;
     ctx.textAlign = 'right';
     ctx.fillText(
       `${preset.passengerCount} PAX | WIND ${preset.baseWindX > 0 ? '+' : ''}${preset.baseWindX}m/s`,
-      width - pad - 8,
+      width - pad - 10,
       63
     );
 
@@ -1802,7 +2520,7 @@ export function renderFlightCanvas(
   const vp = computeViewportCamera(world, width, height);
 
   ctx.save();
-  drawCleanWhiteSky(ctx, world, width, height);
+  drawNocturnalSky(ctx, world, width, height);
   drawAirflowLines(ctx, world, vp, width, height);
   drawTerrainAndRunways(ctx, world, vp, width, height);
   drawAircraft(ctx, world, vp);

@@ -27,6 +27,7 @@ import {
   createFlightWorld,
   setMiltronEnabled,
 } from './engine';
+import { formatMiltronShortMode } from './miltron';
 import { renderFlightCanvas } from './renderer';
 import {
   createDefaultFlightSave,
@@ -1034,9 +1035,8 @@ const FlightDeckView: FC<AmcDeckViewProps> = ({
       w.autopilot.autoThrottle = false;
       w.autopilot.statusText = formatAutopilotStatus(w.autopilot);
     }
-    const padTop = 18;
-    const revLineY = rect.top + rect.height * 0.81;
-    const topY = rect.top + padTop;
+    const topY = rect.top + rect.height * 0.20;
+    const revLineY = rect.top + rect.height * 0.76;
     const onGround = w?.aircraft.onGround ?? true;
 
     if (clientY > revLineY + 4 && onGround) {
@@ -1262,9 +1262,17 @@ const FlightDeckView: FC<AmcDeckViewProps> = ({
     setUi((prev) => ({ ...prev, brakeActive: false }));
   };
 
-  // Visual coordinates
-  const thrustKnobTopPct = ui.reverseThrust ? 89 : 16 + (1 - ui.throttle) * 62;
-  const thrustFillHeightPct = ui.reverseThrust ? 15 : ui.throttle * 78;
+  // Visual coordinates (shared exact percentage frame: 20% TOGA, 76% IDLE, 88% REV)
+  const THR_TOGA_PCT = 20;
+  const THR_IDLE_PCT = 76;
+  const THR_REV_PCT = 88;
+  const thrustKnobTopPct = ui.reverseThrust
+    ? THR_REV_PCT
+    : THR_TOGA_PCT + (1 - ui.throttle) * (THR_IDLE_PCT - THR_TOGA_PCT);
+  const thrustFillTopPct = ui.reverseThrust ? THR_IDLE_PCT : thrustKnobTopPct;
+  const thrustFillHeightPct = ui.reverseThrust
+    ? Math.max(0, THR_REV_PCT - THR_IDLE_PCT)
+    : Math.max(0, THR_IDLE_PCT - thrustKnobTopPct);
   const pitchKnobTopPct = 52 - ui.pitchAxis * 32;
   const trimMarkerTopPct = 52 - ui.pitchTrim * 35;
   const trimRibOffsetPx = ui.pitchTrim * 24;
@@ -1348,7 +1356,7 @@ const FlightDeckView: FC<AmcDeckViewProps> = ({
               {ui.miltronEnabled ? 'MILTRON' : 'AUTO PILOT'}
             </span>
             <span className="flt-ap-status">
-              {ui.miltronEnabled ? ui.miltronMode : ui.apStatusText}
+              {ui.miltronEnabled ? formatMiltronShortMode(ui.miltronMode) : ui.apStatusText}
             </span>
           </button>
 
@@ -1409,19 +1417,24 @@ const FlightDeckView: FC<AmcDeckViewProps> = ({
             <span className="flt-legend flt-legend-top" aria-hidden="true">THR</span>
             <div className="flt-rev-zone" aria-hidden="true" />
             <span className="flt-legend flt-legend-rev" aria-hidden="true">REV</span>
-            <span className="flt-tick" data-major="true" style={{ top: '16%' }} />
-            <span className="flt-tick" data-accent="true" style={{ top: '30%' }} />
+            <span className="flt-tick" data-major="true" style={{ top: '20%' }} />
+            <span className="flt-tick" data-accent="true" style={{ top: '32.3%' }} />
             <span className="flt-tick" style={{ top: '48%' }} />
-            <span className="flt-tick" style={{ top: '64%' }} />
-            <span className="flt-tick" data-major="true" style={{ top: '79%' }} />
+            <span className="flt-tick" style={{ top: '62%' }} />
+            <span className="flt-tick" data-major="true" style={{ top: '76%' }} />
 
-            <div className="flt-slot" aria-hidden="true">
+            <div className="flt-slot" aria-hidden="true" />
+            {thrustFillHeightPct > 0.2 && (
               <div
                 className="flt-slot-fill"
                 data-reverse={ui.reverseThrust ? 'true' : 'false'}
-                style={{ height: `${thrustFillHeightPct}%` }}
+                aria-hidden="true"
+                style={{
+                  top: `${thrustFillTopPct}%`,
+                  height: `${thrustFillHeightPct}%`,
+                }}
               />
-            </div>
+            )}
 
             <div
               className="flt-thrust-knob"
@@ -1493,14 +1506,14 @@ const FlightDeckView: FC<AmcDeckViewProps> = ({
                   <span
                     key={idx}
                     className="flt-seg"
-                    data-on={gearInTransit ? 'amber' : gearDownLocked ? 'green' : undefined}
+                    data-on={gearInTransit ? 'cyan' : gearDownLocked ? 'green' : undefined}
                   />
                 ))}
               </div>
             </button>
           </div>
 
-          {/* 3. Spoilers & Hydraulic Wheel Brake (Rectangular segment bars — ZERO dots!) */}
+          {/* 3. Spoilers & Hydraulic Wheel Brake (Rectangular segment bars, ZERO dots) */}
           <div className="flt-stack">
             <button
               type="button"
@@ -1533,7 +1546,7 @@ const FlightDeckView: FC<AmcDeckViewProps> = ({
                     d="M0 0 L-9.5 -0.8"
                     stroke={
                       ui.spoilersTarget === 2 || ui.spoilersDeployed
-                        ? '#D97706'
+                        ? '#0284C7'
                         : ui.spoilersTarget === 1
                           ? '#059669'
                           : 'currentColor'
@@ -1557,7 +1570,7 @@ const FlightDeckView: FC<AmcDeckViewProps> = ({
                 />
                 <span
                   className="flt-seg"
-                  data-on={ui.spoilersTarget === 2 || ui.spoilersDeployed ? 'amber' : undefined}
+                  data-on={ui.spoilersTarget === 2 || ui.spoilersDeployed ? 'cyan' : undefined}
                 />
               </div>
             </button>

@@ -227,9 +227,10 @@
 }
 
 .flt-legend-rev {
-  bottom: 4px;
-  color: #b45309;
+  bottom: 3px;
+  color: #0369a1;
   font-size: 7px;
+  z-index: 2;
 }
 
 .flt-tile-label {
@@ -262,28 +263,30 @@
 .flt-slot {
   position: absolute;
   left: 50%;
-  top: 15px;
-  bottom: 14px;
+  top: 20%;
+  bottom: 12%;
   width: 5px;
   transform: translateX(-50%);
   border-radius: 999px;
   background: #cbd5e1;
-  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.25);
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.22);
   pointer-events: none;
+  z-index: 1;
 }
 
 .flt-slot-fill {
   position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
+  left: 50%;
+  width: 5px;
+  transform: translateX(-50%);
   border-radius: 999px;
   background: #2563eb;
   pointer-events: none;
+  z-index: 2;
 }
 
 .flt-slot-fill[data-reverse="true"] {
-  background: #d97706;
+  background: #0284c7;
 }
 
 .flt-tick {
@@ -293,6 +296,7 @@
   height: 1px;
   background: rgba(100, 116, 139, 0.32);
   pointer-events: none;
+  z-index: 1;
 }
 
 .flt-tick[data-major="true"] {
@@ -307,32 +311,27 @@
 
 .flt-tick[data-rev="true"] {
   height: 1.5px;
-  background: rgba(217, 119, 6, 0.72);
+  background: rgba(2, 132, 199, 0.62);
 }
 
 .flt-rev-zone {
   position: absolute;
   left: 3px;
   right: 3px;
+  top: 76%;
   bottom: 3px;
-  height: 18%;
   border-radius: 0 0 9px 9px;
-  background: repeating-linear-gradient(
-    -45deg,
-    rgba(217, 119, 6, 0.14),
-    rgba(217, 119, 6, 0.14) 4px,
-    transparent 4px,
-    transparent 8px
-  );
-  border-top: 1px solid rgba(217, 119, 6, 0.42);
+  background: linear-gradient(180deg, rgba(14, 165, 233, 0.12) 0%, rgba(2, 132, 199, 0.06) 100%);
+  border-top: 1px solid rgba(2, 132, 199, 0.34);
   pointer-events: none;
+  z-index: 0;
 }
 
 .flt-thrust-knob {
   position: absolute;
   left: 5px;
   right: 5px;
-  height: 26px;
+  height: 24px;
   transform: translateY(-50%);
   border-radius: 8px;
   border: 1px solid #94a3b8;
@@ -347,6 +346,7 @@
   justify-content: center;
   gap: 2.5px;
   pointer-events: none;
+  z-index: 3;
 }
 
 .flt-thrust-knob[data-active="true"] {
@@ -358,11 +358,11 @@
 }
 
 .flt-thrust-knob[data-reverse="true"] {
-  border-color: #d97706;
-  background: linear-gradient(180deg, #fef3c7 0%, #fde68a 100%);
+  border-color: #0284c7;
+  background: linear-gradient(180deg, #f0f9ff 0%, #e0f2fe 100%);
   box-shadow:
-    0 2px 0 #b45309,
-    0 4px 9px -3px rgba(217, 119, 6, 0.34);
+    0 2px 0 #0369a1,
+    0 4px 9px -3px rgba(2, 132, 199, 0.32);
 }
 
 .flt-grip-line {
@@ -397,6 +397,7 @@
   justify-content: center;
   gap: 2.5px;
   pointer-events: none;
+  z-index: 3;
 }
 
 .flt-pitch-knob[data-spring="true"] {
@@ -482,9 +483,9 @@
 }
 
 .flt-tile[data-tone="caution"] {
-  border-color: #fcd34d;
-  background: linear-gradient(180deg, #fffbeb 0%, #fef3c7 100%);
-  color: #b45309;
+  border-color: #7dd3fc;
+  background: linear-gradient(180deg, #f0f9ff 0%, #e0f2fe 100%);
+  color: #0369a1;
 }
 
 .flt-tile[data-tone="brake-active"] {
@@ -522,8 +523,8 @@
   background: #059669;
 }
 
-.flt-seg[data-on="amber"] {
-  background: #d97706;
+.flt-seg[data-on="cyan"] {
+  background: #0284c7;
 }
 
 /* Knurled Stabilizer Pitch Trim Wheel */
@@ -1023,7 +1024,8 @@
 }
 
 .flt-notice-box[data-tone="caution"] {
-  border-color: #fcd34d;
+  background: #f8fafc;
+  border-color: #cbd5e1;
 }
 
 .flt-notice-text {
@@ -1034,7 +1036,7 @@
 }
 
 .flt-notice-box[data-tone="caution"] .flt-notice-text {
-  color: #b45309;
+  color: #be123c;
   font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
   font-size: 10px;
   font-weight: 700;

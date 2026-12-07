@@ -881,7 +881,7 @@ test('26. Aircraft remains strictly inside visible mobile viewport across takeof
         station: 'TWR',
         frequency: '118.7',
         bannerText: 'Cleared to land RWY 27 · WIND 04KT HD',
-        spokenText: 'Lunarica twelve, runway two seven, cleared to land, headwind four knots.',
+        spokenText: 'Lunarica one two, runway two seven, cleared to land, headwind four knots.',
         severity: 'cleared',
         duration: 6.5,
       },
