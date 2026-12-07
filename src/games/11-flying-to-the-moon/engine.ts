@@ -18,6 +18,8 @@ import {
 import { createInitialAircraftState, stepAircraftPhysics } from './physics';
 import { createDefaultFlightSave } from './save';
 import { createApproachGuidanceState, updateApproachGuidance } from './atc';
+import { applyAutopilotToInputs, createInitialAutopilotState } from './autopilot';
+import { computeMiltronInputs, createInitialMiltronState } from './miltron';
 import { createInitialTelemetry, recordTelemetryStep } from './telemetry';
 import {
   WARNING_DEFINITIONS,
@@ -31,6 +33,7 @@ import type {
   FlightControlInputs,
   FlightOutcome,
   FlightWorld,
+  HudNoticeSeverity,
   PhysicsStepEvents,
   ScenarioPreset,
 } from './types';
@@ -41,7 +44,50 @@ export type CreateFlightWorldOptions = {
   debugOverrides?: DebugOverrides;
   savedData?: ReturnType<typeof createDefaultFlightSave>;
   debugEnabled?: boolean;
+  miltronEnabled?: boolean;
 };
+
+export function pushHudNotice(
+  world: FlightWorld,
+  title: string,
+  detail: string,
+  severity: HudNoticeSeverity = 'info',
+  duration: number = 3.2
+): void {
+  world.hudNotice = {
+    title,
+    detail,
+    severity,
+    timer: duration,
+    duration,
+  };
+}
+
+export function setMiltronEnabled(world: FlightWorld, enabled: boolean): void {
+  world.miltron.enabled = enabled;
+  if (enabled) {
+    world.miltronAssisted = true;
+    world.autopilot.engaged = false;
+    world.autopilot.autoThrottle = false;
+    world.miltron.mode = world.aircraft.onGround ? 'TAKEOFF' : 'CRUISE';
+    world.miltron.statusLabel = world.aircraft.onGround ? 'MILTRON | READY' : 'MILTRON | ACTIVE';
+    world.miltron.lastThrottle = world.aircraft.throttle;
+    world.miltron.lastPitch = world.aircraft.elevator;
+    world.miltron.lastBrake = world.aircraft.brakeInput;
+    world.miltron.unrecoverableAnnounced = false;
+    pushHudNotice(
+      world,
+      'MILTRON ENGAGED',
+      'AI PILOT IN COMMAND | ACHIEVEMENTS DISABLED',
+      'cleared',
+      3.6
+    );
+  } else {
+    world.miltron.mode = 'OFF';
+    world.miltron.statusLabel = 'MILTRON OFF';
+    pushHudNotice(world, 'MILTRON DISENGAGED', 'MANUAL FLIGHT CONTROL ACTIVE', 'info', 2.6);
+  }
+}
 
 export function createFlightWorld(options: CreateFlightWorldOptions = {}): FlightWorld {
   const saveData = options.savedData
@@ -99,6 +145,9 @@ export function createFlightWorld(options: CreateFlightWorldOptions = {}): Fligh
   const passengerSummary = createInitialPassengerSummary(passengers);
   const warnings = createWarningSystemState();
   const approach = createApproachGuidanceState();
+  const autopilot = createInitialAutopilotState(terrain.maxTerrainHeight);
+  const miltronEnabled = Boolean(options.miltronEnabled);
+  const miltron = createInitialMiltronState(miltronEnabled);
   const telemetry = createInitialTelemetry(scenario, config, terrain);
 
   return {
@@ -111,6 +160,10 @@ export function createFlightWorld(options: CreateFlightWorldOptions = {}): Fligh
     passengerSummary,
     warnings,
     approach,
+    autopilot,
+    miltron,
+    miltronAssisted: miltronEnabled,
+    hudNotice: null,
     telemetry,
     phase: 'ground-prep',
     simTime: 0,
@@ -181,10 +234,18 @@ function concludeFlight(world: FlightWorld, outcome: FlightOutcome): void {
     world.passengerSummary,
     outcome,
     world.scenario.seed,
-    world.saveData.achievements
+    world.saveData.achievements,
+    undefined,
+    world.miltronAssisted
   );
 
   world.report = report;
+
+  // Miltron-assisted bot runs never alter player career records or unlock achievements
+  if (world.miltronAssisted) {
+    return;
+  }
+
   world.saveData.flightsCompleted += 1;
   if (outcome === 'normal_landing' && !report.safetyFailed) {
     world.saveData.successfulLandings += 1;
@@ -301,12 +362,44 @@ export function stepFlightFixed(
 
   world.simTime += dt;
 
+  // Tick transient white-card HUD notice
+  if (world.hudNotice) {
+    world.hudNotice.timer -= dt;
+    if (world.hudNotice.timer <= 0) {
+      world.hudNotice = null;
+    }
+  }
+
+  // Resolve control authority: Miltron AI Bot > Commercial Autopilot > Manual Pilot
+  let effectiveInputs = inputs;
+  if (world.miltron.enabled) {
+    world.miltronAssisted = true;
+    world.autopilot.engaged = false;
+    effectiveInputs = computeMiltronInputs(world, dt);
+    if (!world.miltron.recoverable && !world.miltron.unrecoverableAnnounced) {
+      world.miltron.unrecoverableAnnounced = true;
+      pushHudNotice(
+        world,
+        'MILTRON LIMIT',
+        'IMPACT UNAVOIDABLE | MITIGATING ATTITUDE',
+        'critical',
+        4.0
+      );
+    }
+  } else if (
+    world.autopilot.engaged ||
+    world.autopilot.autoThrottle ||
+    world.autopilot.flightDirector
+  ) {
+    effectiveInputs = applyAutopilotToInputs(world, inputs, dt);
+  }
+
   // 1. Physics integration
   const events = stepAircraftPhysics(
     world.aircraft,
     world.config,
     world.terrain,
-    inputs,
+    effectiveInputs,
     dt,
     world.simTime
   );

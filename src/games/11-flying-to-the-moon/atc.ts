@@ -220,7 +220,10 @@ export function updateApproachGuidance(
   // 1. ATC Tower Landing & Approach Notifications
   if (!ac.onGround && !state.atcApproachNotified && distToThreshold <= 2400 && distToThreshold > 1420) {
     state.atcApproachNotified = true;
-    const elevNote = terrain.arrivalElevation >= 15 ? ` · ELEV ${Math.round(terrain.arrivalElevation)}M` : '';
+    const elevNote =
+      terrain.arrivalElevation >= 15
+        ? ` | ELEV ${Math.round(terrain.arrivalElevation)}M`
+        : '';
     const spokenElev =
       terrain.arrivalElevation >= 15
         ? ` Field elevation ${Math.round(terrain.arrivalElevation)} meters.`
@@ -231,7 +234,7 @@ export function updateApproachGuidance(
         id: 'APPROACH_DESCENT',
         station: 'TWR',
         frequency: '118.7',
-        bannerText: `Approach RWY 27 — Begin descent${elevNote}`,
+        bannerText: `Approach RWY 27 | Begin descent${elevNote}`,
         spokenText: `Lunarica twelve, approach runway two seven, begin descent.${spokenElev}`,
         severity: 'info',
         duration: 5.5,
@@ -250,7 +253,7 @@ export function updateApproachGuidance(
         id: 'CLEARED_TO_LAND',
         station: 'TWR',
         frequency: '118.7',
-        bannerText: `Cleared to land RWY 27 · ${wind.banner}`,
+        bannerText: `Cleared to land RWY 27 | ${wind.banner}`,
         spokenText: `Lunarica twelve, runway two seven, cleared to land, ${wind.spoken}.`,
         severity: 'cleared',
         duration: 6.5,

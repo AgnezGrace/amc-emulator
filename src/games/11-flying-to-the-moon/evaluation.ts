@@ -400,7 +400,8 @@ export function evaluateFlightPerformance(
   outcome: FlightOutcome,
   seed: number,
   existingAchievements: readonly AchievementId[],
-  weights: EvaluationWeights = EVALUATION_WEIGHTS
+  weights: EvaluationWeights = EVALUATION_WEIGHTS,
+  miltronAssisted: boolean = false
 ): FlightEvaluationReport {
   const safetyFailed = outcome === 'catastrophic_crash' || summary.deceased > 0;
 
@@ -442,14 +443,16 @@ export function evaluateFlightPerformance(
 
   const grade = assignPerformanceGrade(overallRating, safetyFailed);
   const feedbackComment = selectFeedbackComment(outcome, overallRating, summary, t, seed);
-  const newlyUnlockedAchievements = evaluateAchievements(
-    outcome,
-    overallRating,
-    categories,
-    t,
-    summary,
-    existingAchievements
-  );
+  const newlyUnlockedAchievements = miltronAssisted
+    ? []
+    : evaluateAchievements(
+        outcome,
+        overallRating,
+        categories,
+        t,
+        summary,
+        existingAchievements
+      );
 
   const remainingFuelPercent =
     t.initialFuelMass > 0 ? clamp(round2((ac.fuelMass / t.initialFuelMass) * 100), 0, 100) : 0;
@@ -459,6 +462,7 @@ export function evaluateFlightPerformance(
     grade,
     outcome,
     safetyFailed,
+    miltronAssisted,
     categories,
     passengersAlive: summary.alive,
     passengersTotal: summary.total,

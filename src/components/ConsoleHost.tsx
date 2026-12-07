@@ -567,7 +567,9 @@ const PlayingConsole: FC<ConsoleHostProps & { loaded: LoadedMemory }> =
   });
 
   const model = game.consoleModel;
-  const usesTouchSettingsModal = model === 'touch-direct' && Boolean(game.TouchView);
+  const usesTouchSettingsModal =
+    (model === 'touch-direct' && Boolean(game.TouchView)) ||
+    (Boolean(game.DeckView) && Boolean(game.customSettingsModal));
   const deckHeightPercent = activeLayout.deckHeightPercent ?? getDefaultDeckHeightPercent(model);
   const hudHeightPercent = activeLayout.hudHeightPercent ?? getDefaultHudHeightPercent(model);
   const collidingSet = new Set(collidingClusters);
@@ -1402,8 +1404,27 @@ const PlayingConsole: FC<ConsoleHostProps & { loaded: LoadedMemory }> =
         <DeckView
           initialSavedState={initialSavedState}
           bridgeRef={viewBridgeRef}
-          paused={editMode || isExiting}
+          paused={editMode || isExiting || (usesTouchSettingsModal && touchSettingsOpen)}
           mirrored={activeLayout.mirrored}
+          settingsOpen={usesTouchSettingsModal ? touchSettingsOpen : false}
+          onCloseSettings={() => setTouchSettingsOpen(false)}
+          onToggleMirror={() => {
+            const next = clampLayout({
+              ...savedLayoutRef.current,
+              mirrored: !savedLayoutRef.current.mirrored,
+            });
+            setSavedLayout(next);
+            setDraftLayout(next);
+            if (!loaded.temporary) {
+              void saveCheckpoint(layoutSlot(game.consoleModel), next, layoutRevision.current)
+                .then((rev) => {
+                  layoutRevision.current = rev;
+                })
+                .catch(() => {
+                  // Ignore background mirror persistence failure.
+                });
+            }
+          }}
           renderModules={renderModules}
         />
       );

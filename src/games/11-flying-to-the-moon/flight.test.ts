@@ -18,7 +18,13 @@ import { computeAeroCoefficients, createInitialAircraftState, stepAircraftPhysic
 import { createInitialPassengerSummary, createPassengers, stepPassengers } from './passengers';
 import { WARNING_DEFINITIONS, createWarningSystemState, updateWarningSystem } from './warnings';
 import { evaluateFlightPerformance } from './evaluation';
-import { createFixedFlightRunner, createFlightWorld, stepFlightFixed } from './engine';
+import { createFixedFlightRunner, createFlightWorld, setMiltronEnabled, stepFlightFixed } from './engine';
+import {
+  checkAutolandEligibility,
+  checkAutopilotEngageEligibility,
+  setAutopilotVerticalMode,
+  tryEngageAutopilot,
+} from './autopilot';
 import { getAircraftScreenPosition } from './renderer';
 import { FlightAudioSystem } from './audio';
 import { acceptsFlightSave, deserializeFlightSave, serializeFlightSave } from './save';
@@ -1143,6 +1149,315 @@ test('29. Professional cockpit controls drive real aerodynamic & mechanical phys
     revWorld.aircraft.vx < coastWorld.aircraft.vx - 3.5,
     `Reverse thrust + autospoilers must decelerate significantly faster (rev=${revWorld.aircraft.vx.toFixed(1)}, coast=${coastWorld.aircraft.vx.toFixed(1)})`
   );
+});
+
+test('30. Commercial Autopilot (ALT_HOLD, FLCH, A/THR, AUTOLAND) flies via real aerodynamics', () => {
+  const world = createFlightWorld({
+    scenarioIndex: 0,
+    debugOverrides: { baseWindX: 0, baseWindY: 0, turbulenceIntensity: 0 },
+  });
+  world.telemetry.takeoffCompleted = true;
+  world.phase = 'en-route';
+  world.aircraft.onGround = false;
+  world.aircraft.x = 1800;
+  world.aircraft.y = 260;
+  world.aircraft.altitude = 260;
+  world.aircraft.agl = 210;
+  world.aircraft.vx = 72;
+  world.aircraft.airspeed = 72;
+  world.aircraft.vy = 0;
+  world.aircraft.theta = 2.5 * DEG_TO_RAD;
+  world.aircraft.throttle = 0.5;
+  world.aircraft.rpm = 0.5;
+  world.aircraft.gearCommand = false;
+  world.aircraft.gearDeploy = 0;
+
+  world.autopilot.targetAltitudeM = 320;
+  world.autopilot.targetSpeedKt = 155;
+  world.autopilot.autoThrottle = true;
+  setAutopilotVerticalMode(world, 'FLCH', true);
+
+  for (let i = 0; i < 120 * 24; i += 1) {
+    stepFlightFixed(world, IDLE_CONTROLS, FIXED_DT);
+  }
+  assert.equal(world.autopilot.verticalMode, 'ALT_HOLD', 'FLCH should capture ALT_HOLD upon reaching target altitude');
+  assert.ok(
+    Math.abs(world.aircraft.altitude - 320) < 18,
+    `AP should hold ~320m altitude, got ${world.aircraft.altitude.toFixed(1)}m`
+  );
+  assert.ok(
+    Math.abs(world.aircraft.airspeed - 79.7) < 8,
+    `A/THR should hold ~79.7 m/s, got ${world.aircraft.airspeed.toFixed(1)} m/s`
+  );
+
+  const landWorld = createFlightWorld({
+    scenarioIndex: 0,
+    debugOverrides: { baseWindX: 0, baseWindY: 0, turbulenceIntensity: 0 },
+  });
+  landWorld.telemetry.takeoffCompleted = true;
+  landWorld.phase = 'approach';
+  landWorld.aircraft.onGround = false;
+  landWorld.aircraft.x = landWorld.terrain.arrivalStart - 1900;
+  landWorld.aircraft.y = landWorld.terrain.arrivalElevation + 108;
+  landWorld.aircraft.altitude = landWorld.aircraft.y;
+  landWorld.aircraft.agl = 108;
+  landWorld.aircraft.vx = 60;
+  landWorld.aircraft.airspeed = 60;
+  landWorld.aircraft.vy = -2.5;
+  landWorld.aircraft.theta = 1.5 * DEG_TO_RAD;
+  landWorld.aircraft.throttle = 0.45;
+  landWorld.aircraft.rpm = 0.45;
+  landWorld.aircraft.gearCommand = true;
+  landWorld.aircraft.gearDeploy = 1;
+  landWorld.aircraft.flapsTarget = 2;
+  landWorld.aircraft.flaps = 0.67;
+  const landRes = setAutopilotVerticalMode(landWorld, 'AUTOLAND', true);
+  assert.equal(landRes.eligible, true, `Expected AUTOLAND eligible on stabilized approach, got ${landRes.reason}`);
+
+  let sawGsCapture = false;
+  let sawFlare = false;
+  for (let i = 0; i < 120 * 90 && !landWorld.report; i += 1) {
+    stepFlightFixed(landWorld, {
+      pitchInput: 0,
+      throttleDelta: 0,
+      brake: false,
+      flapsTarget: 2,
+      gearCommand: true,
+    }, FIXED_DT);
+    if (landWorld.autopilot.glideslopeCaptured) sawGsCapture = true;
+    if (landWorld.autopilot.flareActive) sawFlare = true;
+  }
+  assert.equal(sawGsCapture, true, 'AUTOLAND must capture ILS glideslope');
+  assert.equal(sawFlare, true, 'AUTOLAND must execute automatic flare');
+  assert.equal(landWorld.phase, 'complete', 'AUTOLAND must bring aircraft to full stop');
+  assert.equal(landWorld.report?.outcome, 'normal_landing', 'AUTOLAND must land on arrival runway');
+});
+
+test('31. Miltron AI Pilot completes normal Grade S landings across all 5 scenarios without affecting player achievements or records', () => {
+  for (let i = 0; i < SCENARIO_PRESETS.length; i += 1) {
+    const w = createFlightWorld({ scenarioIndex: i, miltronEnabled: true });
+    assert.equal(w.saveData.achievements.length, 0);
+    assert.equal(w.saveData.flightsCompleted, 0);
+    assert.equal(w.saveData.bestRating, 0);
+
+    for (let step = 0; step < 120 * 240 && !w.report; step += 1) {
+      stepFlightFixed(w, IDLE_CONTROLS, FIXED_DT);
+    }
+
+    assert.equal(w.phase, 'complete', `${SCENARIO_PRESETS[i].name}: Miltron must complete flight`);
+    assert.equal(
+      w.report?.outcome,
+      'normal_landing',
+      `${SCENARIO_PRESETS[i].name}: Miltron must achieve normal_landing`
+    );
+    assert.equal(w.report?.miltronAssisted, true, 'Report must flag miltronAssisted=true');
+    assert.ok(
+      (w.report?.overallRating ?? 0) >= 95,
+      `${SCENARIO_PRESETS[i].name}: expected trained Miltron rating >= 95%, got ${w.report?.overallRating}`
+    );
+
+    assert.equal(
+      w.report?.newlyUnlockedAchievements.length,
+      0,
+      'Miltron-assisted flight must never unlock player achievements'
+    );
+    assert.equal(w.saveData.achievements.length, 0, 'saveData.achievements must remain untouched');
+    assert.equal(w.saveData.flightsCompleted, 0, 'saveData.flightsCompleted must remain untouched');
+    assert.equal(w.saveData.successfulLandings, 0, 'saveData.successfulLandings must remain untouched');
+    assert.equal(w.saveData.bestRating, 0, 'saveData.bestRating must remain untouched');
+  }
+});
+
+test('32. Miltron mid-air upset recovery salvages stall & dive, and honestly reports unrecoverable terrain plunges', () => {
+  const stallWorld = createFlightWorld({ scenarioIndex: 0 });
+  stallWorld.aircraft.x = 2600;
+  stallWorld.aircraft.y = 420;
+  stallWorld.aircraft.vx = 36;
+  stallWorld.aircraft.vy = -5;
+  stallWorld.aircraft.theta = 20 * DEG_TO_RAD;
+  stallWorld.aircraft.onGround = false;
+  stallWorld.aircraft.throttle = 0.2;
+  stallWorld.aircraft.rpm = 0.2;
+  stallWorld.phase = 'en-route';
+  stallWorld.telemetry.takeoffCompleted = true;
+  setMiltronEnabled(stallWorld, true);
+
+  let enteredRecovery = false;
+  for (let step = 0; step < 120 * 210 && !stallWorld.report; step += 1) {
+    stepFlightFixed(stallWorld, IDLE_CONTROLS, FIXED_DT);
+    if (stallWorld.miltron.mode === 'UPSET_RECOVERY') enteredRecovery = true;
+  }
+  assert.equal(enteredRecovery, true, 'Miltron must enter UPSET_RECOVERY on mid-air stall');
+  assert.equal(stallWorld.phase, 'complete', 'Miltron must complete flight after mid-air stall recovery');
+  assert.equal(stallWorld.report?.outcome, 'normal_landing', 'Miltron must land safely on arrival runway after stall');
+  assert.equal(stallWorld.report?.newlyUnlockedAchievements.length, 0);
+
+  const diveWorld = createFlightWorld({ scenarioIndex: 0 });
+  diveWorld.aircraft.x = 2600;
+  diveWorld.aircraft.y = 520;
+  diveWorld.aircraft.vx = 108;
+  diveWorld.aircraft.vy = -26;
+  diveWorld.aircraft.theta = -22 * DEG_TO_RAD;
+  diveWorld.aircraft.onGround = false;
+  diveWorld.aircraft.throttle = 1.0;
+  diveWorld.aircraft.rpm = 1.0;
+  diveWorld.phase = 'en-route';
+  diveWorld.telemetry.takeoffCompleted = true;
+  setMiltronEnabled(diveWorld, true);
+
+  for (let step = 0; step < 120 * 210 && !diveWorld.report; step += 1) {
+    stepFlightFixed(diveWorld, IDLE_CONTROLS, FIXED_DT);
+  }
+  assert.equal(diveWorld.phase, 'complete', 'Miltron must finish after recovering from steep dive');
+  assert.notEqual(
+    diveWorld.report?.outcome,
+    'catastrophic_crash',
+    'Miltron must recover from steep dive without crashing'
+  );
+
+  const plungeWorld = createFlightWorld({ scenarioIndex: 0 });
+  const groundH = sampleTerrainHeight(plungeWorld.terrain, 2400);
+  plungeWorld.aircraft.x = 2400;
+  plungeWorld.aircraft.y = groundH + 20;
+  plungeWorld.aircraft.vx = 70;
+  plungeWorld.aircraft.vy = -34;
+  plungeWorld.aircraft.theta = -35 * DEG_TO_RAD;
+  plungeWorld.aircraft.onGround = false;
+  plungeWorld.phase = 'en-route';
+  plungeWorld.telemetry.takeoffCompleted = true;
+  setMiltronEnabled(plungeWorld, true);
+
+  let flaggedUnrecoverable = false;
+  for (let step = 0; step < 120 * 15 && !plungeWorld.report; step += 1) {
+    stepFlightFixed(plungeWorld, IDLE_CONTROLS, FIXED_DT);
+    if (!plungeWorld.miltron.recoverable || plungeWorld.miltron.mode === 'UNRECOVERABLE') {
+      flaggedUnrecoverable = true;
+    }
+  }
+  assert.equal(flaggedUnrecoverable, true, 'Miltron must recognize physically unrecoverable plunge');
+  assert.equal(
+    plungeWorld.report?.outcome,
+    'catastrophic_crash',
+    'Miltron must never cheat physics to prevent an unavoidable crash'
+  );
+});
+
+test('33. Autopilot enforces certification limits, disconnects on stall/engine failure/pilot override with cue, gates Autoland, and preserves all GPWS warnings', () => {
+  // 1. Cannot engage on ground or below 35m AGL
+  const groundWorld = createFlightWorld({ scenarioIndex: 0 });
+  const gndCheck = checkAutopilotEngageEligibility(groundWorld);
+  assert.equal(gndCheck.eligible, false, 'AP must not be eligible on departure runway');
+  const gndTry = tryEngageAutopilot(groundWorld);
+  assert.equal(gndTry.eligible, false);
+  assert.equal(groundWorld.autopilot.engaged, false, 'AP must remain OFF on ground');
+
+  // Helper to spawn clean airborne cruise aircraft
+  const makeCruiseWorld = (turbulenceIntensity = 0) => {
+    const w = createFlightWorld({
+      scenarioIndex: 0,
+      debugOverrides: { baseWindX: 0, baseWindY: 0, turbulenceIntensity },
+    });
+    w.telemetry.takeoffCompleted = true;
+    w.phase = 'en-route';
+    w.aircraft.onGround = false;
+    w.aircraft.x = 2200;
+    w.aircraft.y = 320;
+    w.aircraft.altitude = 320;
+    w.aircraft.agl = 260;
+    w.aircraft.vx = 76;
+    w.aircraft.airspeed = 76;
+    w.aircraft.vy = 0;
+    w.aircraft.theta = 2.5 * DEG_TO_RAD;
+    w.aircraft.throttle = 0.5;
+    w.aircraft.rpm = 0.5;
+    w.aircraft.gearCommand = false;
+    w.aircraft.gearDeploy = 0;
+    return w;
+  };
+
+  // 2. Autoland rejected far from ILS / without gear down & flaps 2+
+  const cruiseW = makeCruiseWorld(0);
+  const farLand = checkAutolandEligibility(cruiseW);
+  assert.equal(farLand.eligible, false, 'AUTOLAND must be inhibited outside ILS corridor');
+  const farSet = setAutopilotVerticalMode(cruiseW, 'AUTOLAND', true);
+  assert.equal(farSet.eligible, false);
+  assert.equal(cruiseW.autopilot.engaged, false);
+
+  // Near ILS without gear/flaps -> still rejected
+  cruiseW.aircraft.x = cruiseW.terrain.arrivalStart - 1600;
+  cruiseW.aircraft.y = cruiseW.terrain.arrivalElevation + 92;
+  cruiseW.aircraft.altitude = cruiseW.aircraft.y;
+  cruiseW.aircraft.agl = 92;
+  cruiseW.aircraft.vx = 60;
+  cruiseW.aircraft.airspeed = 60;
+  assert.equal(checkAutolandEligibility(cruiseW).eligible, false, 'AUTOLAND must require gear down & flaps 2+');
+
+  // 3. Player can immediately override AP anytime via pitch stick -> disconnects + latches disconnect cue
+  const ovWorld = makeCruiseWorld(0);
+  assert.equal(setAutopilotVerticalMode(ovWorld, 'ALT_HOLD', true).eligible, true);
+  assert.equal(ovWorld.autopilot.engaged, true);
+  stepFlightFixed(ovWorld, { pitchInput: 0.55, throttleDelta: 0, brake: false }, FIXED_DT);
+  assert.equal(ovWorld.autopilot.engaged, false, 'Manual stick input must disconnect AP immediately');
+  assert.equal(ovWorld.autopilot.pendingDisconnectCue, true, 'Manual AP disconnect must latch audio cue');
+
+  // 4. Not immune to Engine Failure -> disconnects AP & A/THR + latches disconnect cue
+  const engWorld = makeCruiseWorld(0);
+  assert.equal(setAutopilotVerticalMode(engWorld, 'ALT_HOLD', true).eligible, true);
+  engWorld.autopilot.autoThrottle = true;
+  engWorld.aircraft.engineRunning = false;
+  engWorld.aircraft.fuelMass = 0;
+  stepFlightFixed(engWorld, IDLE_CONTROLS, FIXED_DT);
+  assert.equal(engWorld.autopilot.engaged, false, 'Engine failure must disconnect AP');
+  assert.equal(engWorld.autopilot.autoThrottle, false, 'Engine failure must disconnect A/THR');
+  assert.equal(engWorld.autopilot.pendingDisconnectCue, true, 'Engine failure AP disconnect must latch audio cue');
+  assert.equal(tryEngageAutopilot(engWorld).eligible, false, 'AP cannot re-engage while engine is failed');
+
+  // 5. Not immune to Stall -> disconnects AP + latches disconnect cue
+  const stallAp = makeCruiseWorld(0);
+  assert.equal(setAutopilotVerticalMode(stallAp, 'ALT_HOLD', true).eligible, true);
+  stallAp.aircraft.vx = 35;
+  stallAp.aircraft.airspeed = 35;
+  stallAp.aircraft.theta = 19 * DEG_TO_RAD;
+  stallAp.aircraft.angleOfAttack = 18 * DEG_TO_RAD;
+  stallAp.aircraft.stalled = true;
+  stepFlightFixed(stallAp, IDLE_CONTROLS, FIXED_DT);
+  assert.equal(stallAp.autopilot.engaged, false, 'Stall must disconnect AP');
+  assert.equal(stallAp.autopilot.pendingDisconnectCue, true, 'Stall AP disconnect must latch audio cue');
+
+  // 6. Not immune to strong turbulence (turbulence still perturbs vertical speed & load factor while AP active)
+  const turbAp = makeCruiseWorld(0.95);
+  assert.equal(setAutopilotVerticalMode(turbAp, 'ALT_HOLD', true).eligible, true);
+  let maxGDev = 0;
+  for (let i = 0; i < 120 * 5; i += 1) {
+    stepFlightFixed(turbAp, IDLE_CONTROLS, FIXED_DT);
+    maxGDev = Math.max(maxGDev, Math.abs(turbAp.aircraft.loadFactor - 1.0));
+  }
+  assert.ok(maxGDev > 0.08, `Turbulence must still physically perturb aircraft under AP (maxGDev=${maxGDev.toFixed(3)})`);
+
+  // 7. All GPWS warnings remain active while Autopilot is engaged (e.g., TOO_LOW_GEAR & SINK_RATE during low descent)
+  const gpwsAp = makeCruiseWorld(0);
+  gpwsAp.aircraft.x = gpwsAp.terrain.arrivalStart - 950;
+  gpwsAp.aircraft.y = gpwsAp.terrain.arrivalElevation + 68;
+  gpwsAp.aircraft.altitude = gpwsAp.aircraft.y;
+  gpwsAp.aircraft.agl = 68;
+  gpwsAp.aircraft.vy = -6.0;
+  gpwsAp.aircraft.gearCommand = false;
+  gpwsAp.aircraft.gearDeploy = 0;
+  assert.equal(setAutopilotVerticalMode(gpwsAp, 'VS', true).eligible, true);
+  gpwsAp.autopilot.targetVsMps = -6.0;
+  let sawGpwsUnderAp = false;
+  for (let i = 0; i < 120 * 3 && gpwsAp.autopilot.engaged; i += 1) {
+    stepFlightFixed(gpwsAp, { pitchInput: 0, throttleDelta: 0, brake: false, gearCommand: false }, FIXED_DT);
+    if (gpwsAp.warnings.active.TOO_LOW_GEAR || gpwsAp.warnings.active.SINK_RATE) {
+      sawGpwsUnderAp = true;
+    }
+  }
+  assert.equal(sawGpwsUnderAp, true, 'GPWS warnings (TOO_LOW_GEAR / SINK_RATE) must stay fully functional while AP is active');
+
+  // 8. Audio disconnect alarm method executes cleanly offline
+  const audio = new FlightAudioSystem();
+  audio.playAutopilotDisconnect();
+  audio.dispose();
 });
 
 

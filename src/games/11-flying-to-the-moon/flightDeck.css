@@ -1,16 +1,16 @@
 /* Scoped strictly to Flying to the Moon's FlightDeckView inside AMC's ceramic shell.
    Never alters layout or styling of other dpad-action cartridges (e.g. Serpent Grid). */
 
-.amc-ceramic-shell:has(.flt-deck) {
+.amc-ceramic-shell:has(.flt-deck-wrap) {
   gap: 8px;
 }
 
-.amc-ceramic-shell:has(.flt-deck) .amc-control-deck {
-  padding: 8px 10px;
-  min-height: 176px;
+.amc-ceramic-shell:has(.flt-deck-wrap) .amc-control-deck {
+  padding: 7px 9px;
+  min-height: 184px;
 }
 
-.amc-ceramic-shell:has(.flt-deck) .amc-system-nav {
+.amc-ceramic-shell:has(.flt-deck-wrap) .amc-system-nav {
   flex: none;
   display: flex;
   align-items: center;
@@ -24,22 +24,163 @@
     inset 0 1px 0 rgba(255, 255, 255, 0.95);
 }
 
-.amc-ceramic-shell:has(.flt-deck) .amc-system-nav .amc-settings-capsule,
-.amc-ceramic-shell:has(.flt-deck) .amc-system-nav .amc-keycap {
+.amc-ceramic-shell:has(.flt-deck-wrap) .amc-system-nav .amc-settings-capsule,
+.amc-ceramic-shell:has(.flt-deck-wrap) .amc-system-nav .amc-keycap {
   background: linear-gradient(180deg, #ffffff 0%, #f1f5f9 100%);
+}
+
+/* Outer Pedestal Shell: Top Glare-Shield MCP Strip + 5-Column Machined Pedestal */
+.flt-deck-wrap {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Integrated Aircraft MCP / Auto Pilot Glare-Shield Bar */
+.flt-mcp-bar {
+  flex: none;
+  height: 30px;
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  min-width: 0;
+}
+
+.flt-ap-trigger {
+  flex: 1;
+  min-width: 0;
+  border-radius: 10px;
+  border: 1px solid #cbd5e1;
+  background: linear-gradient(180deg, #ffffff 0%, #f1f5f9 100%);
+  box-shadow:
+    0 2px 0 #cbd5e1,
+    0 3px 8px -4px rgba(15, 23, 42, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 0 9px;
+  color: #1e293b;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    transform 80ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 120ms ease,
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.flt-ap-trigger:active {
+  transform: translateY(1.5px) scale(0.985);
+}
+
+.flt-ap-trigger[data-state="engaged"] {
+  border-color: #93c5fd;
+  background: linear-gradient(180deg, #eff6ff 0%, #dbeafe 100%);
+  color: #1d4ed8;
+  box-shadow:
+    0 2px 0 #93c5fd,
+    0 3px 8px -4px rgba(37, 99, 235, 0.25);
+}
+
+.flt-ap-trigger[data-state="miltron"] {
+  border-color: #6ee7b7;
+  background: linear-gradient(180deg, #ecfdf5 0%, #d1fae5 100%);
+  color: #047857;
+  box-shadow:
+    0 2px 0 #6ee7b7,
+    0 3px 8px -4px rgba(5, 150, 105, 0.24);
+}
+
+.flt-ap-trigger[data-state="alert"] {
+  border-color: #fca5a5;
+  background: linear-gradient(180deg, #fef2f2 0%, #fee2e2 100%);
+  color: #dc2626;
+}
+
+.flt-ap-badge {
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  flex-shrink: 0;
+}
+
+.flt-ap-status {
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  opacity: 0.88;
+}
+
+.flt-ap-quick {
+  flex: none;
+  min-width: 54px;
+  padding: 0 8px;
+  border-radius: 10px;
+  border: 1px solid #cbd5e1;
+  background: linear-gradient(180deg, #ffffff 0%, #f1f5f9 100%);
+  box-shadow:
+    0 2px 0 #cbd5e1,
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  color: #334155;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    transform 80ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 120ms ease,
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.flt-ap-quick:active {
+  transform: translateY(1.5px) scale(0.97);
+}
+
+.flt-ap-quick[data-active="true"] {
+  border-color: #2563eb;
+  background: linear-gradient(180deg, #3b82f6 0%, #2563eb 100%);
+  color: #ffffff;
+  box-shadow: 0 2px 0 #1d4ed8;
+}
+
+.flt-ap-quick[data-active="miltron"] {
+  border-color: #059669;
+  background: linear-gradient(180deg, #10b981 0%, #059669 100%);
+  color: #ffffff;
+  box-shadow: 0 2px 0 #047857;
 }
 
 /* Main 5-column machined cockpit pedestal grid */
 .flt-deck {
+  flex: 1;
+  min-height: 0;
   width: 100%;
-  height: 100%;
   display: grid;
-  grid-template-columns: 1.18fr 0.94fr 0.94fr 0.62fr 1.18fr;
-  gap: 7px;
+  grid-template-columns: 1.16fr 0.96fr 0.96fr 0.6fr 1.16fr;
+  gap: 6px;
   align-items: stretch;
   touch-action: none;
-  user-select: none;
-  -webkit-user-select: none;
 }
 
 .flt-deck[data-mirrored="true"] {
@@ -50,12 +191,64 @@
   direction: ltr;
 }
 
-/* Recessed precision track well (matches AMC slate-white industrial shell) */
+.flt-deck[data-bot="true"] .flt-well,
+.flt-deck[data-bot="true"] .flt-trim-well {
+  border-color: #a7f3d0;
+}
+
+/* Micro abbreviated legends on pedestal columns & switches */
+.flt-legend {
+  position: absolute;
+  left: 0;
+  right: 0;
+  text-align: center;
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 7.5px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  color: #475569;
+  pointer-events: none;
+  z-index: 2;
+  line-height: 1;
+}
+
+.flt-legend-top {
+  top: 4px;
+}
+
+.flt-trim-well .flt-legend-top {
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+  padding: 1.5px 4px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.88);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+
+.flt-legend-rev {
+  bottom: 4px;
+  color: #b45309;
+  font-size: 7px;
+}
+
+.flt-tile-label {
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 7.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  line-height: 1;
+  margin-top: 2px;
+  opacity: 0.86;
+  pointer-events: none;
+}
+
+/* Recessed precision track well */
 .flt-well {
   position: relative;
   height: 100%;
-  min-height: 138px;
-  border-radius: 14px;
+  min-height: 118px;
+  border-radius: 13px;
   border: 1px solid #cbd5e1;
   background: linear-gradient(180deg, #e2e8f0 0%, #edf2f7 50%, #e2e8f0 100%);
   box-shadow:
@@ -66,12 +259,11 @@
   cursor: ns-resize;
 }
 
-/* Center mechanical rail slot */
 .flt-slot {
   position: absolute;
   left: 50%;
-  top: 12px;
-  bottom: 12px;
+  top: 15px;
+  bottom: 14px;
   width: 5px;
   transform: translateX(-50%);
   border-radius: 999px;
@@ -94,13 +286,12 @@
   background: #d97706;
 }
 
-/* Precision detent ticks along quadrant walls */
 .flt-tick {
   position: absolute;
   left: 7px;
   right: 7px;
   height: 1px;
-  background: rgba(100, 116, 139, 0.34);
+  background: rgba(100, 116, 139, 0.32);
   pointer-events: none;
 }
 
@@ -119,14 +310,13 @@
   background: rgba(217, 119, 6, 0.72);
 }
 
-/* Reverse thrust guarded pocket at bottom of thrust quadrant */
 .flt-rev-zone {
   position: absolute;
   left: 3px;
   right: 3px;
   bottom: 3px;
-  height: 17%;
-  border-radius: 0 0 10px 10px;
+  height: 18%;
+  border-radius: 0 0 9px 9px;
   background: repeating-linear-gradient(
     -45deg,
     rgba(217, 119, 6, 0.14),
@@ -138,25 +328,24 @@
   pointer-events: none;
 }
 
-/* Machined Thrust Quadrant Handle */
 .flt-thrust-knob {
   position: absolute;
   left: 5px;
   right: 5px;
-  height: 30px;
+  height: 26px;
   transform: translateY(-50%);
-  border-radius: 9px;
+  border-radius: 8px;
   border: 1px solid #94a3b8;
   background: linear-gradient(180deg, #ffffff 0%, #e2e8f0 100%);
   box-shadow:
-    0 3px 0 #94a3b8,
-    0 5px 10px -4px rgba(15, 23, 42, 0.25),
+    0 2.5px 0 #94a3b8,
+    0 4px 8px -3px rgba(15, 23, 42, 0.24),
     inset 0 1px 0 rgba(255, 255, 255, 0.95);
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 3px;
+  gap: 2.5px;
   pointer-events: none;
 }
 
@@ -164,7 +353,7 @@
   border-color: #2563eb;
   box-shadow:
     0 2px 0 #1d4ed8,
-    0 4px 10px -3px rgba(37, 99, 235, 0.35),
+    0 4px 9px -3px rgba(37, 99, 235, 0.34),
     inset 0 1px 0 rgba(255, 255, 255, 0.95);
 }
 
@@ -173,11 +362,11 @@
   background: linear-gradient(180deg, #fef3c7 0%, #fde68a 100%);
   box-shadow:
     0 2px 0 #b45309,
-    0 4px 10px -3px rgba(217, 119, 6, 0.35);
+    0 4px 9px -3px rgba(217, 119, 6, 0.34);
 }
 
 .flt-grip-line {
-  width: 62%;
+  width: 60%;
   height: 2px;
   border-radius: 999px;
   background: #475569;
@@ -189,25 +378,24 @@
   opacity: 0.9;
 }
 
-/* Proportional Pitch Sidestick Grip */
 .flt-pitch-knob {
   position: absolute;
   left: 6px;
   right: 6px;
-  height: 36px;
+  height: 30px;
   transform: translateY(-50%);
-  border-radius: 12px;
+  border-radius: 10px;
   background: linear-gradient(180deg, #3b82f6 0%, #2563eb 100%);
   border: 1px solid #1d4ed8;
   box-shadow:
-    0 3px 0 #1d4ed8,
-    0 6px 12px -4px rgba(37, 99, 235, 0.42),
+    0 2.5px 0 #1d4ed8,
+    0 5px 10px -4px rgba(37, 99, 235, 0.4),
     inset 0 1px 0 rgba(255, 255, 255, 0.4);
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 3px;
+  gap: 2.5px;
   pointer-events: none;
 }
 
@@ -215,45 +403,45 @@
   transition: top 130ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.flt-pitch-bar {
-  width: 56%;
-  height: 2.5px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.88);
+.flt-pitch-knob[data-bot="true"] {
+  background: linear-gradient(180deg, #10b981 0%, #059669 100%);
+  border-color: #047857;
+  box-shadow:
+    0 2.5px 0 #047857,
+    0 5px 10px -4px rgba(5, 150, 105, 0.38);
 }
 
-.flt-pitch-chevron {
-  position: absolute;
-  left: 50%;
-  transform: translateX(-50%);
-  color: #64748b;
-  opacity: 0.55;
-  pointer-events: none;
+.flt-pitch-bar {
+  width: 54%;
+  height: 2px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.88);
 }
 
 /* Center Secondary Control Stacks (Flaps/Gear & Spoilers/Brake) */
 .flt-stack {
   display: grid;
-  grid-template-rows: 1.12fr 0.88fr;
-  gap: 7px;
+  grid-template-rows: 1fr 1fr;
+  gap: 6px;
   height: 100%;
-  min-height: 138px;
+  min-height: 118px;
 }
 
 .flt-tile {
   position: relative;
-  border-radius: 13px;
+  border-radius: 12px;
   border: 1px solid #cbd5e1;
   background: linear-gradient(180deg, #ffffff 0%, #f1f5f9 100%);
   box-shadow:
-    0 2.5px 0 #cbd5e1,
-    0 4px 10px -4px rgba(15, 23, 42, 0.14),
+    0 2px 0 #cbd5e1,
+    0 4px 8px -4px rgba(15, 23, 42, 0.14),
     inset 0 1px 0 rgba(255, 255, 255, 0.95);
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 5px;
+  gap: 2px;
+  padding: 4px 3px;
   color: #1e293b;
   touch-action: none;
   cursor: pointer;
@@ -261,19 +449,21 @@
     transform 80ms cubic-bezier(0.16, 1, 0.3, 1),
     box-shadow 80ms cubic-bezier(0.16, 1, 0.3, 1),
     border-color 120ms ease,
-    background 120ms ease;
+    background-color 120ms ease;
 }
 
 .flt-tile:focus-visible,
 .flt-well:focus-visible,
-.flt-trim-well:focus-visible {
+.flt-trim-well:focus-visible,
+.flt-ap-trigger:focus-visible,
+.flt-ap-quick:focus-visible {
   outline: 2px solid #2563eb;
   outline-offset: 2px;
 }
 
 .flt-tile[data-pressed="true"],
 .flt-tile:active {
-  transform: translateY(2px) scale(0.97);
+  transform: translateY(1.5px) scale(0.97);
   box-shadow:
     0 1px 0 #cbd5e1,
     0 2px 4px -2px rgba(15, 23, 42, 0.14);
@@ -306,34 +496,33 @@
     0 3px 8px -2px rgba(37, 99, 235, 0.4);
 }
 
-/* Micro detent pips inside Flaps & Spoiler modules */
-.flt-pips {
+/* Crisp Rectangular Segment Bars (ZERO circular dots!) */
+.flt-segs {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 3.5px;
-  margin-top: 5px;
+  gap: 3px;
+  margin-top: 2px;
   pointer-events: none;
 }
 
-.flt-pip {
-  width: 5px;
-  height: 5px;
-  border-radius: 999px;
+.flt-seg {
+  width: 9px;
+  height: 3px;
+  border-radius: 1.5px;
   background: #cbd5e1;
-  transition: background-color 120ms ease, transform 120ms ease;
+  transition: background-color 120ms ease;
 }
 
-.flt-pip[data-on="accent"] {
+.flt-seg[data-on="accent"] {
   background: #2563eb;
-  transform: scale(1.1);
 }
 
-.flt-pip[data-on="green"] {
+.flt-seg[data-on="green"] {
   background: #059669;
 }
 
-.flt-pip[data-on="amber"] {
+.flt-seg[data-on="amber"] {
   background: #d97706;
 }
 
@@ -341,8 +530,8 @@
 .flt-trim-well {
   position: relative;
   height: 100%;
-  min-height: 138px;
-  border-radius: 13px;
+  min-height: 118px;
+  border-radius: 12px;
   border: 1px solid #cbd5e1;
   background: linear-gradient(90deg, #cbd5e1 0%, #f8fafc 24%, #ffffff 50%, #f1f5f9 76%, #cbd5e1 100%);
   box-shadow:
@@ -383,13 +572,481 @@
   right: 2px;
   height: 5px;
   transform: translateY(-50%);
-  border-radius: 999px;
+  border-radius: 2px;
   background: #2563eb;
   box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.9);
   pointer-events: none;
 }
 
-/* Post-Flight Report Minimal Icon Controls */
+/* Clean-White Apple-Style Modals (Auto Pilot MCP & Flight Settings / Miltron) */
+.flt-dialog {
+  margin: auto;
+  width: min(334px, calc(100vw - 24px));
+  max-height: min(84vh, 580px);
+  padding: 0;
+  border: 1px solid #e2e8f0;
+  border-radius: 24px;
+  background: #ffffff;
+  color: #0f172a;
+  box-shadow: 0 18px 42px -12px rgba(15, 23, 42, 0.24);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+.flt-dialog::backdrop {
+  background: rgba(15, 23, 42, 0.28);
+  backdrop-filter: blur(4px);
+}
+
+.flt-dialog-inner {
+  display: flex;
+  flex-direction: column;
+  max-height: min(84vh, 580px);
+}
+
+.flt-dialog-header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 14px 16px 10px;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.flt-dialog-title {
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: #0f172a;
+  line-height: 1.2;
+}
+
+.flt-dialog-sub {
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #64748b;
+  margin-top: 2px;
+  letter-spacing: 0.02em;
+}
+
+.flt-dialog-close {
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  border: none;
+  background: #f1f5f9;
+  color: #475569;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  touch-action: manipulation;
+  flex-shrink: 0;
+  transition: background-color 120ms ease, color 120ms ease, transform 90ms ease;
+}
+
+.flt-dialog-close:hover {
+  background: #e2e8f0;
+  color: #0f172a;
+}
+
+.flt-dialog-close:active {
+  transform: scale(0.94);
+}
+
+.flt-dialog-close:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
+.flt-dialog-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 12px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.flt-section-label {
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #64748b;
+  padding: 0 2px;
+}
+
+.flt-master-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.flt-master-btn {
+  height: 44px;
+  border-radius: 13px;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+  color: #334155;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    transform 80ms ease,
+    border-color 120ms ease,
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.flt-master-btn:active {
+  transform: scale(0.97);
+}
+
+.flt-master-btn:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
+.flt-master-btn[data-on="true"] {
+  border-color: #2563eb;
+  background: #2563eb;
+  color: #ffffff;
+}
+
+.flt-master-btn[data-on="cleared"] {
+  border-color: #059669;
+  background: #059669;
+  color: #ffffff;
+}
+
+.flt-master-btn-code {
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+}
+
+.flt-master-btn-state {
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 8px;
+  font-weight: 700;
+  opacity: 0.85;
+}
+
+.flt-mode-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.flt-mode-btn {
+  min-height: 44px;
+  padding: 6px 10px;
+  border-radius: 12px;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+  color: #1e293b;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    transform 80ms ease,
+    border-color 120ms ease,
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.flt-mode-btn:active {
+  transform: scale(0.98);
+}
+
+.flt-mode-btn:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
+.flt-mode-btn[data-selected="true"] {
+  border-color: #2563eb;
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+.flt-mode-btn-span {
+  grid-column: span 2;
+}
+
+.flt-mode-name {
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+
+.flt-mode-desc {
+  font-size: 10px;
+  color: #64748b;
+  line-height: 1.2;
+}
+
+.flt-mode-btn[data-selected="true"] .flt-mode-desc {
+  color: #2563eb;
+}
+
+.flt-group-card {
+  border-radius: 16px;
+  background: #f5f7fa;
+  border: 1px solid #e6ecf3;
+  overflow: hidden;
+}
+
+.flt-stepper-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-top: 1px solid #e6ecf3;
+}
+
+.flt-stepper-row:first-child {
+  border-top: none;
+}
+
+.flt-stepper-label {
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 10px;
+  font-weight: 700;
+  color: #475569;
+  min-width: 58px;
+}
+
+.flt-stepper-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.flt-step-btn {
+  width: 32px;
+  height: 30px;
+  border-radius: 9px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #0f172a;
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 14px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.flt-step-btn:active {
+  transform: scale(0.94);
+  background: #f1f5f9;
+}
+
+.flt-step-val {
+  min-width: 66px;
+  text-align: center;
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #0f172a;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Settings Rows & Apple Switch */
+.flt-setting-row {
+  width: 100%;
+  padding: 11px 13px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: transparent;
+  border: none;
+  border-top: 1px solid #e6ecf3;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background-color 120ms ease;
+}
+
+.flt-setting-row:first-child {
+  border-top: none;
+}
+
+.flt-setting-row:hover {
+  background: #eef2f7;
+}
+
+.flt-setting-row:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: -2px;
+}
+
+.flt-setting-meta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.flt-setting-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #0f172a;
+  line-height: 1.25;
+}
+
+.flt-setting-desc {
+  font-size: 11px;
+  color: #64748b;
+  line-height: 1.3;
+}
+
+.flt-setting-pill {
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 9.5px;
+  font-weight: 800;
+  color: #047857;
+  margin-top: 2px;
+}
+
+.flt-setting-pill[data-alert="true"] {
+  color: #dc2626;
+}
+
+.flt-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 42px;
+  height: 24px;
+  border-radius: 999px;
+  padding: 2px;
+  background: #cbd5e1;
+  flex-shrink: 0;
+  transition: background-color 180ms ease;
+}
+
+.flt-switch[data-on="true"] {
+  background: #2563eb;
+}
+
+.flt-switch[data-on="miltron"] {
+  background: #059669;
+}
+
+.flt-switch-thumb {
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.22);
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.flt-switch[data-on="true"] .flt-switch-thumb,
+.flt-switch[data-on="miltron"] .flt-switch-thumb {
+  transform: translateX(18px);
+}
+
+.flt-dialog-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.flt-btn-secondary {
+  flex: 1;
+  height: 40px;
+  border-radius: 13px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #0f172a;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.flt-btn-secondary:active {
+  transform: scale(0.98);
+}
+
+.flt-btn-primary {
+  flex: 1;
+  height: 40px;
+  border-radius: 13px;
+  border: none;
+  background: #0f172a;
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.flt-btn-primary:hover {
+  background: #1e293b;
+}
+
+.flt-btn-primary:active {
+  transform: scale(0.985);
+}
+
+.flt-notice-box {
+  padding: 9px 11px;
+  border-radius: 12px;
+  background: #ffffff;
+  border: 1px solid #a7f3d0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.flt-notice-box[data-tone="caution"] {
+  border-color: #fcd34d;
+}
+
+.flt-notice-text {
+  font-size: 11px;
+  color: #047857;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.flt-notice-box[data-tone="caution"] .flt-notice-text {
+  color: #b45309;
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.flt-master-btn[data-locked="true"],
+.flt-mode-btn[data-locked="true"] {
+  opacity: 0.62;
+  border-style: dashed;
+}
+
+/* Post-Flight Report Controls */
 .flt-report-deck {
   width: 100%;
   height: 100%;
@@ -407,8 +1064,9 @@
 }
 
 .flt-report-btn {
-  width: 46px;
+  min-width: 52px;
   height: 46px;
+  padding: 0 12px;
   border-radius: 14px;
   border: 1px solid #cbd5e1;
   background: linear-gradient(180deg, #ffffff 0%, #f1f5f9 100%);
@@ -416,11 +1074,15 @@
     0 2.5px 0 #cbd5e1,
     0 4px 10px -4px rgba(15, 23, 42, 0.14);
   color: #1e293b;
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 10px;
+  font-weight: 800;
   display: flex;
   align-items: center;
   justify-content: center;
+  gap: 5px;
   cursor: pointer;
-  touch-action: none;
+  touch-action: manipulation;
 }
 
 .flt-report-btn:active {
@@ -429,8 +1091,8 @@
 }
 
 .flt-report-primary {
-  width: 60px;
-  height: 60px;
+  height: 52px;
+  padding: 0 20px;
   border-radius: 999px;
   border: 1px solid #1d4ed8;
   background: linear-gradient(180deg, #3b82f6 0%, #2563eb 100%);
@@ -439,11 +1101,16 @@
     0 6px 14px -4px rgba(37, 99, 235, 0.42),
     inset 0 1px 0 rgba(255, 255, 255, 0.4);
   color: #ffffff;
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
   display: flex;
   align-items: center;
   justify-content: center;
+  gap: 6px;
   cursor: pointer;
-  touch-action: none;
+  touch-action: manipulation;
 }
 
 .flt-report-primary:active {
@@ -454,7 +1121,13 @@
 @media (prefers-reduced-motion: reduce) {
   .flt-pitch-knob,
   .flt-tile,
-  .flt-pip {
+  .flt-seg,
+  .flt-switch,
+  .flt-switch-thumb,
+  .flt-ap-trigger,
+  .flt-ap-quick,
+  .flt-master-btn,
+  .flt-mode-btn {
     transition: none;
   }
 }
