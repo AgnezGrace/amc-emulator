@@ -30,9 +30,9 @@ from typing import Dict, List, Optional, Sequence, Tuple
 ARENA_W = 360.0
 ARENA_H = 640.0
 WALL_MARGIN = 12.0
-BODY_RADIUS = 9.8
+BODY_RADIUS = 6.8
 BODY_INSET = WALL_MARGIN + BODY_RADIUS
-GRID_CELL = 20.0
+GRID_CELL = 16.0
 TACTIC_COUNT = 9
 WEIGHT_COUNT = 16
 LEGACY_WEIGHT_COUNT = 12
@@ -58,13 +58,13 @@ BASELINE_WEIGHTS_V2: List[float] = [
     0.75,  # 15: wCorridorIntercept
 ]
 
-# Symmetric spawn pairs inside the White Labyrinth (180-deg rotational symmetry around (180, 320))
+# Symmetric spawn pairs inside White Labyrinth v2 (180-deg rotational symmetry around (180, 320))
 SPAWN_PAIRS: List[Tuple[Tuple[float, float], Tuple[float, float]]] = [
-    ((180.0, 154.0), (180.0, 486.0)),  # Standard duel chambers
-    ((52.0, 128.0), (308.0, 512.0)),   # Diagonal wing alcoves
-    ((308.0, 180.0), (52.0, 460.0)),   # Opposite flank corridors
-    ((136.0, 195.0), (224.0, 445.0)),  # Chokepoint approaches
-    ((54.0, 290.0), (306.0, 350.0)),   # Central island split
+    ((180.0, 110.0), (180.0, 530.0)),  # Standard duel chambers
+    ((36.0, 42.0), (324.0, 598.0)),    # Diagonal corner alcoves
+    ((324.0, 110.0), (36.0, 530.0)),   # Opposite wing corridors
+    ((96.0, 170.0), (264.0, 470.0)),   # Mid-labyrinth choke approaches
+    ((36.0, 290.0), (324.0, 350.0)),   # Central monolith flanks
 ]
 
 ARCHETYPE_NAMES: Dict[int, str] = {
@@ -133,7 +133,7 @@ class MazeEnv:
                 for c in range(self.cols):
                     cx = (c + 0.5) * GRID_CELL
                     d = self.obstacle_clearance(cx, cy)
-                    self.blocked[r * self.cols + c] = 1 if d < 9.0 else 0
+                    self.blocked[r * self.cols + c] = 1 if d < 6.2 else 0
 
             for r in range(self.rows):
                 for c in range(self.cols):
@@ -565,14 +565,14 @@ def evaluate_rollouts_v2(
                         ty = py + pvy * lead * 0.68 - by
                         tl = math.hypot(tx, ty)
                         if tl > 1e-4:
-                            b_des_x, b_des_y, b_drive = tx / tl, ty / tl, (1.0 if dist > 78.0 else 0.68)
+                            b_des_x, b_des_y, b_drive = tx / tl, ty / tl, (1.0 if dist > 62.0 else 0.68)
                         else:
                             b_des_x, b_des_y, b_drive = dir_x, dir_y, 0.72
                 elif tactic == 1:
-                    c1x = bx + (perp_x + dir_x * 0.2) * 84.0
-                    c1y = by + (perp_y + dir_y * 0.2) * 84.0
-                    c2x = bx + (-perp_x + dir_x * 0.2) * 84.0
-                    c2y = by + (-perp_y + dir_y * 0.2) * 84.0
+                    c1x = bx + (perp_x + dir_x * 0.2) * 68.0
+                    c1y = by + (perp_y + dir_y * 0.2) * 68.0
+                    c2x = bx + (-perp_x + dir_x * 0.2) * 68.0
+                    c2y = by + (-perp_y + dir_y * 0.2) * 68.0
                     w1 = maze.obstacle_clearance(c1x, c1y) + maze.sample_openness(c1x, c1y) * 32.0 + (16.0 if not maze.has_los(c1x, c1y, px, py, 2.0) else 0.0)
                     w2 = maze.obstacle_clearance(c2x, c2y) + maze.sample_openness(c2x, c2y) * 32.0 + (16.0 if not maze.has_los(c2x, c2y, px, py, 2.0) else 0.0)
                     side = 1.0 if w1 >= w2 else -1.0
@@ -587,8 +587,8 @@ def evaluate_rollouts_v2(
                     else:
                         rot_x = -dir_x * cos_flank + dir_y * sin_flank
                         rot_y = -dir_y * cos_flank - dir_x * sin_flank
-                        tx = px + pvx * 0.16 + rot_x * 72.0 - bx
-                        ty = py + pvy * 0.16 + rot_y * 72.0 - by
+                        tx = px + pvx * 0.16 + rot_x * 58.0 - bx
+                        ty = py + pvy * 0.16 + rot_y * 58.0 - by
                         tl = math.hypot(tx, ty)
                         b_des_x, b_des_y, b_drive = (tx / tl, ty / tl, 1.0) if tl > 1e-4 else (dir_x, dir_y, 0.8)
                 elif tactic == 3:
@@ -601,7 +601,7 @@ def evaluate_rollouts_v2(
                         vl = math.hypot(vx, vy)
                         b_des_x, b_des_y, b_drive = (vx / vl, vy / vl, 0.92) if vl > 1e-4 else (-dir_x, -dir_y, 0.9)
                 elif tactic == 4:
-                    desired_r = 96.0 if bot_venom else 120.0
+                    desired_r = 78.0 if bot_venom else 96.0
                     radial_err = clamp((dist - desired_r) / 60.0, -0.7, 0.7)
                     vx = perp_x * orbit_sign + dir_x * radial_err
                     vy = perp_y * orbit_sign + dir_y * radial_err
@@ -614,7 +614,7 @@ def evaluate_rollouts_v2(
                     vl = math.hypot(vx, vy)
                     b_des_x, b_des_y, b_drive = vx / vl, vy / vl, 0.94
                 elif tactic == 6:
-                    radial_err = clamp((dist - 146.0) / 55.0, -0.75, 0.75)
+                    radial_err = clamp((dist - 116.0) / 55.0, -0.75, 0.75)
                     vx = dir_x * radial_err + perp_x * orbit_sign * 0.38
                     vy = dir_y * radial_err + perp_y * orbit_sign * 0.38
                     vl = math.hypot(vx, vy)
@@ -638,7 +638,7 @@ def evaluate_rollouts_v2(
                     else:
                         p_des_x = -dir_x + perp_x * jitter_a * 0.25
                         p_des_y = -dir_y + perp_y * jitter_a * 0.25
-                        p_drive = 0.96 if dist > 68.0 else 0.65
+                        p_drive = 0.96 if dist > 54.0 else 0.65
                 elif p_mode == 1:
                     vx, vy = -perp_x - dir_x * 0.12, -perp_y - dir_y * 0.12
                     vl = math.hypot(vx, vy)
@@ -656,7 +656,7 @@ def evaluate_rollouts_v2(
                         vl = math.hypot(vx, vy)
                         p_des_x, p_des_y, p_drive = vx / vl, vy / vl, 0.90
                 else:
-                    radial_err = clamp((dist - 146.0) / 60.0, -0.6, 0.6)
+                    radial_err = clamp((dist - 116.0) / 60.0, -0.6, 0.6)
                     vx, vy = -dir_x * radial_err + perp_x * 0.3, -dir_y * radial_err + perp_y * 0.3
                     vl = math.hypot(vx, vy)
                     p_des_x, p_des_y, p_drive = vx / vl, vy / vl, 0.72
@@ -680,9 +680,9 @@ def evaluate_rollouts_v2(
                 sdx = px - bx
                 sdy = py - by
                 sdist = math.hypot(sdx, sdy)
-                if sdist < 27.0 and sdist > 1e-4:
+                if sdist < 20.5 and sdist > 1e-4:
                     snx, sny = sdx / sdist, sdy / sdist
-                    push = (27.0 - sdist) * 0.5
+                    push = (20.5 - sdist) * 0.5
                     bx -= snx * push
                     by -= sny * push
                     px += snx * push
@@ -696,17 +696,17 @@ def evaluate_rollouts_v2(
                 ndist = math.hypot(ndx, ndy)
                 post_los = maze.has_los(bx, by, px, py, 2.0)
 
-                if post_los and tactic in (0, 2) and b_cd <= 0.0 and ndist <= 136.0:
+                if post_los and tactic in (0, 2) and b_cd <= 0.0 and ndist <= 110.0:
                     p_lat = abs(pvx * (-dy * inv_d) + pvy * (dx * inv_d))
-                    hit_prob = clamp(0.82 - (ndist / 270.0) - (p_lat / 460.0) + (0.25 if pl_phase == 4 else 0.0), 0.15, 0.96)
+                    hit_prob = clamp(0.82 - (ndist / 240.0) - (p_lat / 460.0) + (0.25 if pl_phase == 4 else 0.0), 0.15, 0.96)
                     dmg = (0.14 + (0.05 if bot_venom else 0.0)) * hit_prob
                     bot_hits += dmg
                     pv = clamp(pv - dmg, 0.0, 1.0)
                     b_cd = 0.54
 
-                if post_los and (p_mode in (0, 5) or pl_phase in (2, 3)) and p_cd <= 0.0 and ndist <= 132.0:
+                if post_los and (p_mode in (0, 5) or pl_phase in (2, 3)) and p_cd <= 0.0 and ndist <= 106.0:
                     b_lat = abs(bvx * perp_x + bvy * perp_y)
-                    p_hit_prob = clamp(0.76 - (ndist / 270.0) - (b_lat / 400.0), 0.12, 0.92)
+                    p_hit_prob = clamp(0.76 - (ndist / 240.0) - (b_lat / 400.0), 0.12, 0.92)
                     p_dmg = (0.13 + (0.05 if pl_venom else 0.0)) * p_hit_prob
                     pl_hits += p_dmg
                     bv = clamp(bv - p_dmg, 0.0, 1.0)
@@ -717,9 +717,9 @@ def evaluate_rollouts_v2(
                 wall_acc += clamp(1.0 - p_wall / 54.0, 0.0, 1.0) - clamp(1.0 - b_wall / 46.0, 0.0, 1.0)
                 sin_rel = -ndy / ndist if ndist > 1e-4 else 0.0
                 flank_acc += max(0.0, sin_rel * flank_sign) * abs(pl_skew)
-                ideal_d = 98.0 if bot_venom else 114.0
-                sticky_pen = ((44.0 - ndist) / 44.0 * 0.45) if ndist < 44.0 else 0.0
-                spacing_acc += clamp(1.0 - abs(ndist - ideal_d) / 132.0 - sticky_pen, -0.4, 1.0)
+                ideal_d = 78.0 if bot_venom else 92.0
+                sticky_pen = ((34.0 - ndist) / 34.0 * 0.45) if ndist < 34.0 else 0.0
+                spacing_acc += clamp(1.0 - abs(ndist - ideal_d) / 110.0 - sticky_pen, -0.4, 1.0)
                 if post_los and pl_phase == 4 and tactic in (0, 2):
                     rec_punish_acc += 1.0
 
@@ -727,7 +727,7 @@ def evaluate_rollouts_v2(
                 if wall_count > 0:
                     if want_cover:
                         los_ctrl_acc += -0.45 if post_los else 0.75
-                    elif post_los and ndist <= 160.0:
+                    elif post_los and ndist <= 135.0:
                         los_ctrl_acc += 0.55
 
                 b_open = maze.sample_openness(bx, by)

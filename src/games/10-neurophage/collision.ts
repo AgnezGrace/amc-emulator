@@ -130,14 +130,14 @@ export function resolveStrikeCollision(
   const tipX = attacker.attack.tipWorld.x;
   const tipY = attacker.attack.tipWorld.y;
 
-  const defRadius = Math.max(11.8, computeEffectiveBodyRadius(defender) * 1.32);
+  const defRadius = Math.max(8.6, computeEffectiveBodyRadius(defender) * 1.3);
   const bodyClosest = closestPointOnSegment(startX, startY, tipX, tipY, defender.x, defender.y);
   const bodyHit = bodyClosest.dist <= defRadius + strikeRadius;
 
   let bestLimbId: number | null = null;
   let bestLimbTA = Number.POSITIVE_INFINITY;
   let bestLimbPoint: Vec2 | null = null;
-  const limbHitRadius = 5.4 + strikeRadius * 0.72;
+  const limbHitRadius = 4.0 + strikeRadius * 0.7;
 
   for (let i = 0; i < defender.limbs.length; i += 1) {
     const limb = defender.limbs[i];
@@ -216,7 +216,7 @@ export function resolveOrganismBodySeparation(
   const dx = b.x - a.x;
   const dy = b.y - a.y;
   const dist = Math.hypot(dx, dy);
-  const minDist = computeEffectiveBodyRadius(a) + computeEffectiveBodyRadius(b) + 7.5;
+  const minDist = computeEffectiveBodyRadius(a) + computeEffectiveBodyRadius(b) + 6.0;
   if (dist >= minDist) {
     return;
   }
