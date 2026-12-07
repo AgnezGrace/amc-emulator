@@ -1,87 +1,26 @@
-import { useCallback, useEffect, useRef, useState, type FC } from 'react';
+import { useCallback, useSyncExternalStore, type FC } from 'react';
 import { BackChevronIcon, MusicNoteIcon, PauseIcon } from './icons/AmcIcons';
 import { amcAudio } from '../core/audioSynth';
-import { MUSIC_TRACKS, nextTrackIndex } from '../music/tracks';
+import { MUSIC_TRACKS } from '../music/tracks';
+import { musicPlayer } from '../music/player';
 
 type MusicViewProps = {
   onBack: () => void;
 };
 
 export const MusicView: FC<MusicViewProps> = ({ onBack }) => {
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-  const currentIndexRef = useRef<number | null>(null);
-  const [currentIndex, setCurrentIndex] = useState<number | null>(null);
-  const [isPlaying, setIsPlaying] = useState(false);
-  const [progress, setProgress] = useState(0);
-
-  const playTrack = useCallback((index: number): void => {
-    const track = MUSIC_TRACKS[index];
-    const audio = audioRef.current;
-    if (!track || !audio) return;
-    audio.src = track.file;
-    currentIndexRef.current = index;
-    setCurrentIndex(index);
-    setProgress(0);
-    void audio
-      .play()
-      .then(() => setIsPlaying(true))
-      .catch(() => setIsPlaying(false));
-  }, []);
-
-  const playTrackRef = useRef(playTrack);
-  playTrackRef.current = playTrack;
-
-  useEffect(() => {
-    const audio = new Audio();
-    audio.preload = 'metadata';
-    const onTimeUpdate = (): void => {
-      if (audio.duration > 0) setProgress(audio.currentTime / audio.duration);
-    };
-    const onEnded = (): void => {
-      const next = nextTrackIndex(currentIndexRef.current);
-      if (next !== null) {
-        playTrackRef.current(next);
-      } else {
-        setIsPlaying(false);
-        setCurrentIndex(null);
-        currentIndexRef.current = null;
-        setProgress(0);
-      }
-    };
-    audio.addEventListener('timeupdate', onTimeUpdate);
-    audio.addEventListener('ended', onEnded);
-    audioRef.current = audio;
-    return () => {
-      audio.removeEventListener('timeupdate', onTimeUpdate);
-      audio.removeEventListener('ended', onEnded);
-      audio.pause();
-      audio.removeAttribute('src');
-      audio.load();
-      audioRef.current = null;
-    };
-  }, []);
+  const { currentIndex, isPlaying, progress } = useSyncExternalStore(
+    musicPlayer.subscribe,
+    musicPlayer.getState
+  );
 
   const handleTrackTap = useCallback(
     (index: number): void => {
-      const audio = audioRef.current;
-      if (!audio) return;
       amcAudio.select();
       amcAudio.haptic(8);
-      if (currentIndexRef.current === index) {
-        if (isPlaying) {
-          audio.pause();
-          setIsPlaying(false);
-        } else {
-          void audio
-            .play()
-            .then(() => setIsPlaying(true))
-            .catch(() => setIsPlaying(false));
-        }
-        return;
-      }
-      playTrack(index);
+      musicPlayer.toggleTrack(index);
     },
-    [isPlaying, playTrack]
+    []
   );
 
   const handleBack = useCallback((): void => {
