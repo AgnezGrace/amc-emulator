@@ -5,6 +5,7 @@ import {
   SCENARIO_PRESETS,
   clamp,
 } from './config';
+import { RA_CALLOUT_LABELS } from './atc';
 import { sampleTerrainHeight } from './atmosphere';
 import { WARNING_DEFINITIONS, getActiveWarningsSorted } from './warnings';
 import type { FlightWorld, WarningId } from './types';
@@ -12,7 +13,7 @@ import type { FlightWorld, WarningId } from './types';
 const FONT_MONO = '"IBM Plex Mono", ui-monospace, SFMono-Regular, monospace';
 const FONT_SANS = '"Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif';
 
-// Clean-White Architectural Aviation Palette (Anti-Slop R-21 & R-29: 2 neutrals + 1 accent)
+// Clean-White Architectural Aviation Palette (Anti-Slop R-21 & R-29: 2 neutrals + 1 accent + semantic aviation cues)
 const PALETTE = {
   white: '#FFFFFF',
   alabaster: '#F8FAFC',
@@ -23,9 +24,11 @@ const PALETTE = {
   graphite: '#334155',
   ink: '#0F172A',
   accent: '#2563EB', // Single deliberate AMC cobalt accent
-  alert: '#DC2626',  // Semantic critical warning only
-  caution: '#D97706', // Semantic caution only
+  alert: '#DC2626',  // Semantic critical warning & PAPI red
+  caution: '#D97706', // Semantic caution / advisory
   cautionBg: '#FEF3C7',
+  cleared: '#059669', // Semantic ATC landing clearance & threshold green
+  clearedBg: '#ECFDF5',
 } as const;
 
 export type ViewportCamera = {
@@ -226,6 +229,50 @@ function drawAltitudeVernierTicks(
       ctx.fillText(`${alt}`, width - 14, sy + 2.5);
     }
   }
+
+  // Integrated Glideslope Deviation Diamond along the right-edge vernier during approach
+  if (world.approach.glideslopeActive) {
+    const gsX = width - 8;
+    const gsSpan = Math.min(44, (botY - topY) * 0.22);
+    // Clean white backing strip behind glideslope ticks so it never collides with alt labels
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+    ctx.fillRect(gsX - 7, midY - gsSpan - 12, 14, gsSpan * 2 + 24);
+    ctx.strokeStyle = PALETTE.hairline;
+    ctx.strokeRect(gsX - 7, midY - gsSpan - 12, 14, gsSpan * 2 + 24);
+
+    // Center reference notch + 4 deviation dots
+    ctx.strokeStyle = PALETTE.graphite;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(gsX - 4.5, midY);
+    ctx.lineTo(gsX + 4.5, midY);
+    ctx.stroke();
+
+    ctx.fillStyle = PALETTE.border;
+    for (const frac of [-1, -0.5, 0.5, 1]) {
+      ctx.beginPath();
+      ctx.arc(gsX, midY + frac * gsSpan, 1.3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Positive deviation (above glideslope) -> diamond sits BELOW center (fly down), standard ILS convention
+    const normDev = clamp(world.approach.glideslopeDeviationDeg / 2.2, -1, 1);
+    const diaY = midY + normDev * gsSpan;
+    const offGlide = Math.abs(world.approach.glideslopeDeviationDeg) > 1.6;
+    ctx.fillStyle = offGlide ? PALETTE.caution : PALETTE.accent;
+    ctx.beginPath();
+    ctx.moveTo(gsX, diaY - 3.6);
+    ctx.lineTo(gsX + 3.6, diaY);
+    ctx.lineTo(gsX, diaY + 3.6);
+    ctx.lineTo(gsX - 3.6, diaY);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = PALETTE.muted;
+    ctx.font = `700 6.5px ${FONT_MONO}`;
+    ctx.textAlign = 'center';
+    ctx.fillText('GS', gsX, midY - gsSpan - 4);
+  }
   ctx.restore();
 }
 
@@ -267,6 +314,94 @@ function drawAirflowLines(
   ctx.restore();
 }
 
+function drawAirfieldTower(
+  ctx: CanvasRenderingContext2D,
+  worldX: number,
+  groundElev: number,
+  isArrival: boolean,
+  transmitting: boolean,
+  simTime: number,
+  vp: ViewportCamera,
+  width: number
+): void {
+  const sx = worldToScreenX(worldX, vp);
+  if (sx < -60 || sx > width + 60) return;
+
+  const sy = worldToScreenY(groundElev, vp);
+  const scale = clamp(vp.zoom / 3.0, 0.58, 1.2);
+  const towerH = (isArrival ? 34 : 24) * scale;
+  const shaftTopW = (isArrival ? 7 : 5.5) * scale;
+  const shaftBotW = (isArrival ? 11 : 8.5) * scale;
+  const cabW = (isArrival ? 17 : 13) * scale;
+  const cabH = (isArrival ? 7.5 : 6) * scale;
+
+  ctx.save();
+
+  // Architectural tapered concrete shaft (drawn softly behind flight line)
+  ctx.fillStyle = PALETTE.alabaster;
+  ctx.strokeStyle = PALETTE.border;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(sx - shaftBotW * 0.5, sy);
+  ctx.lineTo(sx - shaftTopW * 0.5, sy - towerH + cabH);
+  ctx.lineTo(sx + shaftTopW * 0.5, sy - towerH + cabH);
+  ctx.lineTo(sx + shaftBotW * 0.5, sy);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Cantilevered observation cab (angled outward aviation silhouette)
+  const cabBotY = sy - towerH + cabH;
+  const cabTopY = sy - towerH;
+  ctx.fillStyle = PALETTE.white;
+  ctx.strokeStyle = PALETTE.muted;
+  ctx.beginPath();
+  ctx.moveTo(sx - cabW * 0.42, cabBotY);
+  ctx.lineTo(sx - cabW * 0.54, cabTopY + 1.5);
+  ctx.lineTo(sx + cabW * 0.54, cabTopY + 1.5);
+  ctx.lineTo(sx + cabW * 0.42, cabBotY);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Dark tinted cab glass band
+  ctx.fillStyle = PALETTE.graphite;
+  ctx.fillRect(sx - cabW * 0.43, cabTopY + 2.5, cabW * 0.86, Math.max(2, cabH * 0.42));
+
+  // Roof cap & VHF antenna mast
+  ctx.fillStyle = PALETTE.ink;
+  ctx.fillRect(sx - cabW * 0.58, cabTopY, cabW * 1.16, 1.8);
+
+  const mastH = (isArrival ? 10 : 6.5) * scale;
+  ctx.strokeStyle = PALETTE.muted;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(sx, cabTopY);
+  ctx.lineTo(sx, cabTopY - mastH);
+  ctx.stroke();
+
+  // Subtle top beacon (steady muted red normally, crisp pulsing cobalt when ATC Tower is transmitting)
+  const beaconY = cabTopY - mastH;
+  const txBlink = transmitting && Math.floor(simTime * 6) % 2 === 0;
+  ctx.fillStyle = transmitting ? (txBlink ? PALETTE.accent : PALETTE.cleared) : PALETTE.border;
+  ctx.beginPath();
+  ctx.arc(sx, beaconY, transmitting ? 2.1 : 1.3, 0, Math.PI * 2);
+  ctx.fill();
+
+  if (transmitting) {
+    // Subtle architectural radio wave arc (single minimal ring, no neon glow)
+    const phase = (simTime * 1.8) % 1;
+    ctx.strokeStyle = PALETTE.accent;
+    ctx.globalAlpha = (1 - phase) * 0.55;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(sx, beaconY, 3.5 + phase * 11, -Math.PI * 0.85, -Math.PI * 0.15);
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
 function drawTerrainAndRunways(
   ctx: CanvasRenderingContext2D,
   world: FlightWorld,
@@ -279,21 +414,68 @@ function drawTerrainAndRunways(
   const maxWorldX = vp.camX + (width - vp.anchorX + 60) / vp.zoom;
   const stepMeters = clamp(6 / vp.zoom, 2, 16);
 
-  // Clean architectural pale landmass (fits pure white AMC theme without heavy black wall)
+  // Build world-aligned terrain sample X coordinates + exact runway threshold/apron corners
+  // so the ground line never wobbles or clips against runway edges as the camera moves.
+  const firstStep = Math.floor(minWorldX / stepMeters) * stepMeters;
+  const sampleXs: number[] = [minWorldX];
+  for (let wx = firstStep + stepMeters; wx < maxWorldX; wx += stepMeters) {
+    sampleXs.push(wx);
+  }
+  const criticalXs = [
+    terrain.departureStart - 24,
+    terrain.departureStart,
+    terrain.departureEnd,
+    terrain.departureEnd + 24,
+    terrain.arrivalStart - 24,
+    terrain.arrivalStart,
+    terrain.arrivalEnd,
+    terrain.arrivalEnd + 24,
+  ];
+  for (const cx of criticalXs) {
+    if (cx > minWorldX && cx < maxWorldX) {
+      sampleXs.push(cx);
+    }
+  }
+  sampleXs.push(maxWorldX);
+  sampleXs.sort((a, b) => a - b);
+
+  // Background airfield ATC control towers (drawn BEFORE terrain foreground edges & aircraft)
+  drawAirfieldTower(
+    ctx,
+    terrain.departureStart + 145,
+    terrain.departureElevation,
+    false,
+    false,
+    world.simTime,
+    vp,
+    width
+  );
+  drawAirfieldTower(
+    ctx,
+    terrain.arrivalStart + 215,
+    terrain.arrivalElevation,
+    true,
+    world.approach.atcTransmittingTimer > 0,
+    world.simTime,
+    vp,
+    width
+  );
+
+  // Clean architectural pale landmass
   ctx.beginPath();
-  ctx.moveTo(worldToScreenX(minWorldX, vp), height + 4);
-  for (let wx = minWorldX; wx <= maxWorldX; wx += stepMeters) {
+  ctx.moveTo(worldToScreenX(sampleXs[0], vp), height + 4);
+  for (let i = 0; i < sampleXs.length; i += 1) {
+    const wx = sampleXs[i];
     const wy = sampleTerrainHeight(terrain, wx);
     ctx.lineTo(worldToScreenX(wx, vp), worldToScreenY(wy, vp));
   }
-  ctx.lineTo(worldToScreenX(maxWorldX, vp), worldToScreenY(sampleTerrainHeight(terrain, maxWorldX), vp));
-  ctx.lineTo(worldToScreenX(maxWorldX, vp), height + 4);
+  ctx.lineTo(worldToScreenX(sampleXs[sampleXs.length - 1], vp), height + 4);
   ctx.closePath();
 
   ctx.fillStyle = PALETTE.paper;
   ctx.fill();
 
-  // Subtle topographic contour depth band right under surface
+  // Subtle topographic contour depth band under natural terrain only (skipped cleanly under paved runways)
   ctx.save();
   ctx.clip();
   ctx.strokeStyle = PALETTE.hairline;
@@ -302,6 +484,9 @@ function drawTerrainAndRunways(
   const startHatch = Math.floor(minWorldX / hatchStep) * hatchStep;
   ctx.beginPath();
   for (let wx = startHatch; wx <= maxWorldX + hatchStep; wx += hatchStep) {
+    const onDepApron = wx >= terrain.departureStart - 26 && wx <= terrain.departureEnd + 26;
+    const onArrApron = wx >= terrain.arrivalStart - 26 && wx <= terrain.arrivalEnd + 26;
+    if (onDepApron || onArrApron) continue;
     const wy = sampleTerrainHeight(terrain, wx);
     const sx = worldToScreenX(wx, vp);
     const sy = worldToScreenY(wy, vp);
@@ -313,29 +498,25 @@ function drawTerrainAndRunways(
 
   // Crisp ink ground contour line
   ctx.strokeStyle = PALETTE.ink;
-  ctx.lineWidth = 1.75;
+  ctx.lineWidth = 1.5;
   ctx.beginPath();
-  let started = false;
-  for (let wx = minWorldX; wx <= maxWorldX; wx += stepMeters) {
+  for (let i = 0; i < sampleXs.length; i += 1) {
+    const wx = sampleXs[i];
     const wy = sampleTerrainHeight(terrain, wx);
     const sx = worldToScreenX(wx, vp);
     const sy = worldToScreenY(wy, vp);
-    if (!started) {
-      ctx.moveTo(sx, sy);
-      started = true;
-    } else {
-      ctx.lineTo(sx, sy);
-    }
+    if (i === 0) ctx.moveTo(sx, sy);
+    else ctx.lineTo(sx, sy);
   }
   ctx.stroke();
 
-  // Minimalist Departure & Arrival Runways
+  // Engineered Flush-Grounded Departure & Arrival Runways
   drawRunwayStrip(
     ctx,
     terrain.departureStart,
     terrain.departureEnd,
     terrain.departureElevation,
-    'DEP 09',
+    'RWY 09',
     false,
     world,
     vp,
@@ -346,7 +527,7 @@ function drawTerrainAndRunways(
     terrain.arrivalStart,
     terrain.arrivalEnd,
     terrain.arrivalElevation,
-    'ARR 27',
+    'RWY 27',
     true,
     world,
     vp,
@@ -365,84 +546,220 @@ function drawRunwayStrip(
   vp: ViewportCamera,
   width: number
 ): void {
+  const apronPadM = 24;
+  const approachLeadM = isArrival ? 220 : 0;
+  const fullSx1 = worldToScreenX(startX - apronPadM - approachLeadM, vp);
+  const fullSx2 = worldToScreenX(endX + apronPadM, vp);
+  if (fullSx2 < -40 || fullSx1 > width + 40) return;
+
   const sx1 = worldToScreenX(startX, vp);
   const sx2 = worldToScreenX(endX, vp);
-  if (sx2 < -40 || sx1 > width + 40) return;
-
   const sy = worldToScreenY(elev, vp);
-  const rwyWidth = Math.max(4, sx2 - sx1);
 
-  // Crisp charcoal pavement ribbon
-  ctx.fillStyle = PALETTE.ink;
-  ctx.fillRect(sx1, sy - 1.5, rwyWidth, 5.5);
+  // Clamp paved span to viewport to prevent wide offscreen geometry glitches
+  const visX1 = Math.max(-16, sx1);
+  const visX2 = Math.min(width + 16, sx2);
+  const deckH = clamp(vp.zoom * 2.5, 6.5, 10);
+  const subH = 3.5;
 
-  // Clean dashed centerline
   ctx.save();
-  ctx.strokeStyle = PALETTE.white;
-  ctx.lineWidth = 1;
-  ctx.setLineDash([Math.max(4, 12 * vp.zoom * 0.18), Math.max(4, 12 * vp.zoom * 0.18)]);
-  ctx.beginPath();
-  ctx.moveTo(sx1 + 8, sy + 1.2);
-  ctx.lineTo(sx2 - 8, sy + 1.2);
-  ctx.stroke();
-  ctx.restore();
 
-  // Sharp threshold markers
-  ctx.fillStyle = isArrival ? PALETTE.accent : PALETTE.ink;
-  ctx.fillRect(sx1, sy - 5, 2.5, 9);
-  ctx.fillRect(sx2 - 2.5, sy - 5, 2.5, 9);
+  // 1. Arrival Approach Lighting System (ALSF lead-in stanchions before RWY 27 threshold)
+  if (isArrival) {
+    const approachActive =
+      world.phase === 'approach' ||
+      world.approach.atcApproachNotified ||
+      world.approach.atcClearedToLand;
+    const seqSlot = Math.floor(world.simTime * 7.5) % 5;
+    for (let i = 0; i < 5; i += 1) {
+      const lxWorld = startX - (5 - i) * 40;
+      const lx = worldToScreenX(lxWorld, vp);
+      if (lx < -12 || lx > width + 12) continue;
+      const groundY = sampleTerrainHeight(world.terrain, lxWorld);
+      const lsy = worldToScreenY(groundY, vp);
 
-  // Distance ticks every 250 m
-  ctx.fillStyle = PALETTE.muted;
-  ctx.font = `600 7.5px ${FONT_MONO}`;
-  ctx.textAlign = 'center';
-  for (let d = 250; d < endX - startX - 100; d += 250) {
-    const mx = worldToScreenX(startX + d, vp);
-    if (mx > 12 && mx < width - 12) {
-      ctx.fillRect(mx - 0.5, sy + 5, 1, 4);
+      // Low-profile ground stanchion post seated cleanly on terrain
+      ctx.strokeStyle = PALETTE.muted;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(lx, lsy);
+      ctx.lineTo(lx, lsy - 4.5);
+      ctx.stroke();
+
+      // Sequenced lead-in strobe ("rabbit") pulsing cleanly toward threshold on approach
+      const isLit = approachActive && seqSlot === i;
+      ctx.fillStyle = isLit ? PALETTE.accent : PALETTE.border;
+      ctx.beginPath();
+      ctx.arc(lx, lsy - 5, isLit ? 2.1 : 1.3, 0, Math.PI * 2);
+      ctx.fill();
     }
   }
 
-  // Arrival 2-light PAPI glideslope indicator
-  if (isArrival) {
-    const ac = world.aircraft;
-    const distToThreshold = startX + 120 - ac.x;
-    const heightAboveThreshold = ac.y - elev;
-    const glideAngle =
-      distToThreshold > 20
-        ? Math.atan2(heightAboveThreshold, distToThreshold) * RAD_TO_DEG
-        : 3.0;
-
-    const papiX = sx1 + Math.min(26, rwyWidth * 0.12);
-    const papiY = sy - 10;
-    const light1White = glideAngle >= 2.3;
-    const light2White = glideAngle >= 4.6;
-
-    // Minimalist PAPI light housing
-    ctx.fillStyle = PALETTE.white;
-    ctx.strokeStyle = PALETTE.border;
-    ctx.lineWidth = 1;
-    ctx.fillRect(papiX - 5, papiY - 4.5, 18, 9);
-    ctx.strokeRect(papiX - 5, papiY - 4.5, 18, 9);
-
-    ctx.fillStyle = light1White ? PALETTE.accent : PALETTE.alert;
+  // 2. Graded Overrun / Blast-Pad Shoulders tapering smoothly into ground (no vertical wall spikes!)
+  const apronPx = clamp(apronPadM * vp.zoom, 6, 48);
+  if (sx1 > -apronPx - 12 && sx1 < width + 12) {
+    ctx.fillStyle = PALETTE.border;
     ctx.beginPath();
-    ctx.arc(papiX, papiY, 2.5, 0, Math.PI * 2);
+    ctx.moveTo(sx1 - apronPx, sy);
+    ctx.lineTo(sx1, sy);
+    ctx.lineTo(sx1, sy + deckH);
+    ctx.lineTo(sx1 - apronPx * 0.65, sy + deckH * 0.45);
+    ctx.closePath();
     ctx.fill();
-
-    ctx.fillStyle = light2White ? PALETTE.accent : PALETTE.alert;
+  }
+  if (sx2 > -12 && sx2 < width + apronPx + 12) {
+    ctx.fillStyle = PALETTE.border;
     ctx.beginPath();
-    ctx.arc(papiX + 8, papiY, 2.5, 0, Math.PI * 2);
+    ctx.moveTo(sx2, sy);
+    ctx.lineTo(sx2 + apronPx, sy);
+    ctx.lineTo(sx2 + apronPx * 0.65, sy + deckH * 0.45);
+    ctx.lineTo(sx2, sy + deckH);
+    ctx.closePath();
     ctx.fill();
   }
 
-  // Clean typographic runway designator
-  if (sx1 > -40 && sx1 < width + 20) {
+  // 3. Flush-Grounded Runway Subgrade & Charcoal Asphalt Deck (top edge sits EXACTLY at sy!)
+  if (visX2 > visX1) {
+    const visW = visX2 - visX1;
+
+    // Concrete foundation subgrade embedded into terrain below the asphalt
+    ctx.fillStyle = PALETTE.hairline;
+    ctx.fillRect(visX1, sy + deckH, visW, subH);
+    ctx.fillStyle = PALETTE.border;
+    ctx.fillRect(visX1, sy + deckH + subH - 1, visW, 1);
+
+    // Asphalt pavement deck
+    ctx.fillStyle = '#1E293B';
+    ctx.fillRect(visX1, sy, visW, deckH);
+
+    // Crisp top contact edge & lower shoulder bevel
+    ctx.fillStyle = PALETTE.ink;
+    ctx.fillRect(visX1, sy, visW, 1.4);
     ctx.fillStyle = PALETTE.graphite;
-    ctx.font = `700 8.5px ${FONT_MONO}`;
-    ctx.textAlign = 'left';
-    ctx.fillText(label, Math.max(12, sx1 + 4), sy + 16);
+    ctx.fillRect(visX1, sy + deckH - 1.2, visW, 1.2);
+
+    // 4. World-Space Anchored Centerline Dashes (mathematically pinned to meters: ZERO zoom shimmer!)
+    const dashPitchM = 28;
+    const dashLenM = 14;
+    const dashMinWorld = Math.max(startX + 28, vp.camX - (vp.anchorX + 40) / vp.zoom);
+    const dashMaxWorld = Math.min(endX - 28, vp.camX + (width - vp.anchorX + 40) / vp.zoom);
+    if (dashMaxWorld > dashMinWorld) {
+      const firstDashIdx = Math.max(0, Math.floor((dashMinWorld - (startX + 28)) / dashPitchM));
+      const lastDashIdx = Math.ceil((dashMaxWorld - (startX + 28)) / dashPitchM);
+      ctx.fillStyle = PALETTE.white;
+      const cy = sy + deckH * 0.46;
+      for (let i = firstDashIdx; i <= lastDashIdx; i += 1) {
+        const dx1 = startX + 28 + i * dashPitchM;
+        const dx2 = Math.min(dx1 + dashLenM, endX - 28);
+        if (dx2 <= dx1) continue;
+        const px1 = Math.max(visX1, worldToScreenX(dx1, vp));
+        const px2 = Math.min(visX2, worldToScreenX(dx2, vp));
+        if (px2 - px1 >= 1.2) {
+          ctx.fillRect(px1, cy, px2 - px1, 1.2);
+        }
+      }
+    }
+
+    // 5. Flush Threshold Piano-Key Markings (embedded flat on asphalt at both ends)
+    const drawThresholdKeys = (wxStart: number, wxEnd: number) => {
+      const kx1 = worldToScreenX(wxStart, vp);
+      const kx2 = worldToScreenX(wxEnd, vp);
+      if (kx2 < -8 || kx1 > width + 8) return;
+      const kw = Math.max(2, kx2 - kx1);
+      ctx.fillStyle = PALETTE.white;
+      ctx.fillRect(kx1, sy + 1.8, kw, 1.3);
+      ctx.fillRect(kx1, sy + deckH - 3.1, kw, 1.3);
+    };
+    drawThresholdKeys(startX + 4, startX + 18);
+    drawThresholdKeys(endX - 18, endX - 4);
+
+    // 6. Arrival Touchdown Aiming Point Bars (at startX + 108..134m matching glideslope aim point)
+    if (isArrival) {
+      const aimX1 = worldToScreenX(startX + 108, vp);
+      const aimX2 = worldToScreenX(startX + 134, vp);
+      if (aimX2 > -8 && aimX1 < width + 8) {
+        const aw = Math.max(3, aimX2 - aimX1);
+        ctx.fillStyle = PALETTE.white;
+        ctx.fillRect(aimX1, sy + 1.6, aw, 1.8);
+        ctx.fillRect(aimX1, sy + deckH - 3.4, aw, 1.8);
+      }
+    }
   }
+
+  // 7. Ground-Flush Threshold & End-of-Runway Edge Lights (green threshold, red runway end)
+  if (sx1 >= -8 && sx1 <= width + 8) {
+    ctx.fillStyle = isArrival ? PALETTE.cleared : PALETTE.accent;
+    ctx.beginPath();
+    ctx.arc(sx1 + 1.5, sy - 0.8, 2.0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  if (sx2 >= -8 && sx2 <= width + 8) {
+    ctx.fillStyle = PALETTE.alert;
+    ctx.beginPath();
+    ctx.arc(sx2 - 1.5, sy - 0.8, 2.0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // 8. Grounded 4-Light ICAO PAPI Glideslope Indicator beside Arrival Aim Point
+  if (isArrival) {
+    const papiWorldX = startX + 112;
+    const papiBaseX = worldToScreenX(papiWorldX, vp);
+    if (papiBaseX > -30 && papiBaseX < width + 30) {
+      const ac = world.aircraft;
+      const distToAim = startX + 120 - ac.x;
+      const heightAboveAim = Math.max(0, ac.y - elev - 2.0);
+      const glideAngle =
+        distToAim > 18
+          ? Math.atan2(heightAboveAim, distToAim) * RAD_TO_DEG
+          : 3.2;
+
+      // Grounded short support legs + compact dark matte light housing
+      const boxW = 24;
+      const boxH = 6.5;
+      const boxX = papiBaseX - boxW * 0.5;
+      const boxY = sy - boxH - 2.5;
+
+      ctx.strokeStyle = PALETTE.graphite;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(boxX + 4, sy);
+      ctx.lineTo(boxX + 4, boxY + boxH);
+      ctx.moveTo(boxX + boxW - 4, sy);
+      ctx.lineTo(boxX + boxW - 4, boxY + boxH);
+      ctx.stroke();
+
+      ctx.fillStyle = PALETTE.ink;
+      ctx.fillRect(boxX, boxY, boxW, boxH);
+
+      // 4 authentic ICAO PAPI transition angles (3.0-3.5 deg = 2 White + 2 Red = ON GLIDESLOPE)
+      const angles = [2.4, 2.9, 3.6, 4.2];
+      for (let i = 0; i < 4; i += 1) {
+        const isWhite = glideAngle >= angles[i];
+        ctx.fillStyle = isWhite ? PALETTE.white : PALETTE.alert;
+        ctx.beginPath();
+        ctx.arc(boxX + 3.8 + i * 5.4, boxY + boxH * 0.5, 1.65, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  // 9. Clean Distance Ticks (every 250m) & Typographic Runway Designator tucked below subgrade
+  ctx.fillStyle = PALETTE.muted;
+  for (let d = 250; d < endX - startX - 100; d += 250) {
+    const mx = worldToScreenX(startX + d, vp);
+    if (mx > 12 && mx < width - 12) {
+      ctx.fillRect(mx - 0.5, sy + deckH + subH + 1, 1, 3.5);
+    }
+  }
+
+  if (sx1 > -60 && sx1 < width + 20) {
+    ctx.fillStyle = PALETTE.graphite;
+    ctx.font = `700 8px ${FONT_MONO}`;
+    ctx.textAlign = 'left';
+    ctx.fillText(label, Math.max(14, sx1 + 4), sy + deckH + subH + 11);
+  }
+
+  ctx.restore();
 }
 
 function drawAircraft(
@@ -458,23 +775,27 @@ function drawAircraft(
   const sep = ac.onGround ? 0 : Math.max(0, ac.forces.flowSeparation - 0.35);
   const buffetY = sep > 0 ? Math.sin(world.simTime * 54) * sep * 2.0 : 0;
 
-  ctx.save();
-  ctx.translate(sx, sy + buffetY);
-  ctx.rotate(-ac.theta);
-
   // Guarantee crisp silhouette legibility even when zoomed out at cruise altitude
   const s = Math.max(vp.zoom, 2.35);
-
   const gearIntact = ac.landingGearCondition > 0.15;
   const mainComp = ac.contacts[0]?.compression ?? 0;
   const noseComp = ac.contacts[1]?.compression ?? 0;
+
+  // Keep tire bottoms strictly flush on the runway when silhouette scale s > vp.zoom near ground
+  const nearGroundBlend = clamp(1 - (ac.agl - 2.0) / 10, 0, 1);
+  const gearReachM = gearIntact ? Math.max(1.2, 2.15 - Math.min(mainComp, noseComp)) : 1.1;
+  const groundLiftPx = s > vp.zoom ? (s - vp.zoom) * gearReachM * nearGroundBlend : 0;
+
+  ctx.save();
+  ctx.translate(sx, sy + buffetY - groundLiftPx);
+  ctx.rotate(-ac.theta);
 
   // Ground shadow right below aircraft when close to surface (enhances landing height judgment!)
   if (ac.agl < 28 && !ac.crashed) {
     ctx.save();
     ctx.rotate(ac.theta); // un-rotate shadow onto horizontal ground plane
     const shadowAlpha = clamp((1 - ac.agl / 28) * 0.18, 0, 0.18);
-    const shadowY = ac.agl * vp.zoom;
+    const shadowY = ac.agl * vp.zoom + groundLiftPx;
     ctx.fillStyle = PALETTE.ink;
     ctx.globalAlpha = shadowAlpha;
     ctx.beginPath();
@@ -483,41 +804,56 @@ function drawAircraft(
     ctx.restore();
   }
 
-  // 1. Landing Gear struts & tires
-  if (gearIntact) {
+  // 1. Retractable Landing Gear struts & tires (smooth hydraulic extension/retraction)
+  const gearVis = gearIntact ? ac.gearDeploy : 0;
+  if (gearVis > 0.04) {
     ctx.strokeStyle = PALETTE.graphite;
     ctx.lineWidth = Math.max(1.4, 0.24 * s);
     ctx.lineCap = 'round';
 
-    const mainWheelY = (2.15 - mainComp) * s;
-    const noseWheelY = (2.15 - noseComp) * s;
-    const wheelR = Math.max(2.0, 0.36 * s);
+    const mainWheelY = (0.75 + (1.40 - mainComp) * gearVis) * s;
+    const noseWheelY = (0.75 + (1.40 - noseComp) * gearVis) * s;
+    const wheelR = Math.max(1.6, 0.34 * s) * clamp(gearVis * 1.25, 0, 1);
+    const noseWheelR = wheelR * 0.84;
 
     ctx.beginPath();
     ctx.moveTo(-0.65 * s, 0.65 * s);
-    ctx.lineTo(-0.65 * s, mainWheelY - wheelR * 0.45);
+    ctx.lineTo(-0.65 * s, mainWheelY - wheelR);
     ctx.moveTo(4.55 * s, 0.65 * s);
-    ctx.lineTo(4.55 * s, noseWheelY - wheelR * 0.45);
+    ctx.lineTo(4.55 * s, noseWheelY - noseWheelR);
     ctx.stroke();
 
     ctx.fillStyle = PALETTE.ink;
     ctx.beginPath();
-    ctx.arc(-0.65 * s, mainWheelY - wheelR * 0.3, wheelR, 0, Math.PI * 2);
-    ctx.arc(4.55 * s, noseWheelY - wheelR * 0.3, wheelR * 0.84, 0, Math.PI * 2);
+    ctx.arc(-0.65 * s, mainWheelY - wheelR, wheelR, 0, Math.PI * 2);
+    ctx.arc(4.55 * s, noseWheelY - noseWheelR, noseWheelR, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // 2. Engine thrust slipstream & subtle spinning prop disc (disappears cleanly on shutdown)
+  // 2. Engine thrust slipstream / reverse thrust deflector & spinning prop disc
   if (ac.engineRunning && ac.rpm > 0.05 && !ac.crashed) {
     const plumeLen = (1.4 + ac.rpm * 4.4) * s;
     ctx.save();
-    ctx.strokeStyle = PALETTE.accent;
-    ctx.globalAlpha = 0.16 + ac.rpm * 0.26;
-    ctx.lineWidth = Math.max(1.2, 0.28 * s);
-    ctx.beginPath();
-    ctx.moveTo(-1.0 * s, 0.25 * s);
-    ctx.lineTo(-1.0 * s - plumeLen, 0.25 * s);
-    ctx.stroke();
+    if (ac.reverseThrust) {
+      // Forward-deflected reverse thrust air jets
+      ctx.strokeStyle = PALETTE.caution;
+      ctx.globalAlpha = 0.28 + ac.rpm * 0.32;
+      ctx.lineWidth = Math.max(1.2, 0.26 * s);
+      ctx.beginPath();
+      ctx.moveTo(0.8 * s, -0.3 * s);
+      ctx.lineTo(2.9 * s, -1.65 * s);
+      ctx.moveTo(0.8 * s, 0.85 * s);
+      ctx.lineTo(2.9 * s, 1.95 * s);
+      ctx.stroke();
+    } else {
+      ctx.strokeStyle = PALETTE.accent;
+      ctx.globalAlpha = 0.16 + ac.rpm * 0.26;
+      ctx.lineWidth = Math.max(1.2, 0.28 * s);
+      ctx.beginPath();
+      ctx.moveTo(-1.0 * s, 0.25 * s);
+      ctx.lineTo(-1.0 * s - plumeLen, 0.25 * s);
+      ctx.stroke();
+    }
 
     // Spinning prop disc line at engine front
     const bladeLen = (0.75 + Math.abs(Math.sin(world.simTime * (18 + ac.rpm * 55))) * 0.45) * s;
@@ -552,10 +888,10 @@ function drawAircraft(
     ctx.fill();
   }
 
-  // 4. Moving horizontal elevator surface
+  // 4. Moving horizontal stabilizer trim + elevator surface
   ctx.save();
   ctx.translate(-6.7 * s, -0.55 * s);
-  ctx.rotate(ac.elevator * 0.40);
+  ctx.rotate(ac.elevator * 0.40 + ac.pitchTrim * 0.14);
   ctx.strokeStyle = PALETTE.graphite;
   ctx.lineWidth = Math.max(1.6, 0.28 * s);
   ctx.lineCap = 'round';
@@ -596,7 +932,7 @@ function drawAircraft(
     ctx.fillRect(wx, -0.50 * s, winW, winH);
   }
 
-  // 7. Wing & engine nacelle
+  // 7. Wing, trailing-edge flaps & upper-wing speedbrake/spoilers
   ctx.fillStyle = PALETTE.graphite;
   ctx.beginPath();
   ctx.moveTo(2.2 * s, 0.12 * s);
@@ -605,6 +941,34 @@ function drawAircraft(
   ctx.lineTo(2.4 * s, 0.52 * s);
   ctx.closePath();
   ctx.fill();
+
+  if (ac.flaps > 0.03) {
+    ctx.save();
+    ctx.translate(-2.35 * s, 0.56 * s);
+    ctx.rotate(-ac.flaps * 0.62);
+    ctx.strokeStyle = PALETTE.accent;
+    ctx.lineWidth = Math.max(1.4, 0.26 * s);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(-1.35 * s * (0.4 + 0.6 * ac.flaps), 0);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  if (ac.spoilers > 0.04) {
+    ctx.save();
+    ctx.translate(-0.2 * s, 0.12 * s);
+    ctx.rotate(ac.spoilers * 0.78);
+    ctx.strokeStyle = PALETTE.caution;
+    ctx.lineWidth = Math.max(1.4, 0.26 * s);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(-1.25 * s, 0);
+    ctx.stroke();
+    ctx.restore();
+  }
 
   // 8. Airflow separation visual indicator during stall
   if (sep > 0.12 && !ac.crashed) {
@@ -766,8 +1130,8 @@ function drawInstrumentationHud(
 
   ctx.save();
 
-  // 1. Clean Flush Pure-White Top Instrument Header (no blurry glass slop, crisp 1px hairline)
-  const topH = 38;
+  // 1. Slim Pure-White Top Telemetry Strip (numeric values + minimal unit suffix, zero redundant text labels)
+  const topH = 30;
   ctx.fillStyle = PALETTE.white;
   ctx.fillRect(0, 0, width, topH);
   ctx.fillStyle = PALETTE.hairline;
@@ -776,44 +1140,39 @@ function drawInstrumentationHud(
   const innerW = width - edge * 2;
   const colW = innerW / 4;
   const items = [
-    { label: 'IAS', value: `${iasKnots}`, unit: 'KT', alert: ac.airspeed > world.config.vNeverExceed },
-    { label: 'AGL', value: `${aglMeters}`, unit: 'M', alert: world.warnings.active.TERRAIN || world.warnings.active.PULL_UP },
+    { value: `${iasKnots}`, unit: 'KT', alert: world.warnings.active.OVERSPEED },
+    { value: `${aglMeters}`, unit: 'M', alert: world.warnings.active.TERRAIN || world.warnings.active.PULL_UP },
     {
-      label: 'V/S',
       value: `${vsiMps >= 0 ? '+' : ''}${vsiMps.toFixed(1)}`,
-      unit: '',
+      unit: 'm/s',
       alert: world.warnings.active.SINK_RATE || world.warnings.active.DONT_SINK,
     },
-    { label: 'DST', value: distText, unit: '', alert: false },
+    { value: distText, unit: '', alert: false },
   ];
 
   for (let i = 0; i < items.length; i += 1) {
     const cx = edge + colW * (i + 0.5);
     const it = items[i];
 
-    // Subtle vertical divider between instrument cells
     if (i > 0) {
       ctx.fillStyle = PALETTE.hairline;
-      ctx.fillRect(edge + colW * i, 8, 1, 22);
+      ctx.fillRect(edge + colW * i, 7, 1, 16);
     }
 
     ctx.textAlign = 'center';
-    ctx.fillStyle = PALETTE.muted;
-    ctx.font = `600 7.5px ${FONT_MONO}`;
-    ctx.fillText(it.label, cx, 12);
-
     ctx.fillStyle = it.alert ? PALETTE.alert : PALETTE.ink;
-    ctx.font = `700 12px ${FONT_MONO}`;
-    ctx.fillText(`${it.value}${it.unit}`, cx, 29);
+    ctx.font = `700 11.5px ${FONT_MONO}`;
+    const fullStr = it.unit ? `${it.value} ${it.unit}` : it.value;
+    ctx.fillText(fullStr, cx, 19.5);
   }
 
-  // Subtle route progress hairline along bottom of top HUD (single cobalt accent line)
+  // Subtle route progress hairline along bottom of top HUD
   const routeSpan = Math.max(1, t.arrivalEnd - t.departureStart);
   const progress = clamp((ac.x - t.departureStart) / routeSpan, 0, 1);
   ctx.fillStyle = PALETTE.accent;
   ctx.fillRect(0, topH - 1.5, width * progress, 1.5);
 
-  // 2. Crisp Aviation Master Warning / Caution Annunciator (sharp 4px architectural corners)
+  // 2. Single-Slot Upper Annunciator (Strict Hierarchy: WARNING > Route Pill > ATC Radio)
   const activeWarnings = getActiveWarningsSorted(world.warnings);
   if (activeWarnings.length > 0) {
     const topId: WarningId = activeWarnings[0];
@@ -821,7 +1180,7 @@ function drawInstrumentationHud(
     const blink = Math.floor(world.simTime * 4.5) % 2 === 0;
     const isCritical = def.severity === 'critical';
 
-    const bannerW = Math.min(innerW, 220);
+    const bannerW = Math.min(innerW, 224);
     const bannerX = (width - bannerW) * 0.5;
     const bannerY = topH + 8;
 
@@ -845,48 +1204,85 @@ function drawInstrumentationHud(
     ctx.font = `700 10.5px ${FONT_MONO}`;
     ctx.textAlign = 'center';
     ctx.fillText(def.text, width * 0.5, bannerY + 15.5);
-  }
-
-  // 3. Clean-White Ground Prep Card (replaces heavy dark floating modal pill!)
-  if (world.phase === 'ground-prep') {
-    const cardW = Math.min(innerW, 272);
+  } else if (world.phase === 'ground-prep') {
+    // Minimal single-line route switcher pill (no tutorial prose)
+    const cardW = Math.min(innerW, 214);
     const cardX = (width - cardW) * 0.5;
-    const cardY = topH + 14;
+    const cardY = topH + 10;
 
     ctx.fillStyle = PALETTE.white;
     ctx.strokeStyle = PALETTE.border;
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.roundRect(cardX, cardY, cardW, 44, 6);
+    ctx.roundRect(cardX, cardY, cardW, 26, 4);
     ctx.fill();
     ctx.stroke();
 
-    // Left cobalt accent bar
     ctx.fillStyle = PALETTE.accent;
-    ctx.fillRect(cardX, cardY + 6, 2.5, 32);
+    ctx.fillRect(cardX, cardY + 5, 2.5, 16);
 
     ctx.textAlign = 'left';
     ctx.fillStyle = PALETTE.ink;
-    ctx.font = `700 10px ${FONT_MONO}`;
-    ctx.fillText(world.scenario.name, cardX + 11, cardY + 17);
+    ctx.font = `700 9.5px ${FONT_MONO}`;
+    ctx.fillText(world.scenario.name, cardX + 10, cardY + 16.5);
 
     ctx.textAlign = 'right';
     ctx.fillStyle = PALETTE.accent;
-    ctx.font = `600 8.5px ${FONT_MONO}`;
-    ctx.fillText('TAP ROUTE ▸', cardX + cardW - 10, cardY + 17);
+    ctx.font = `700 9px ${FONT_MONO}`;
+    ctx.fillText(`${(world.scenario.routeDistance / 1000).toFixed(1)}KM ▸`, cardX + cardW - 9, cardY + 16.5);
+  } else if (world.approach.activeAtcMessage) {
+    // Compact ATC Tower VHF Telemetry Strip (concise frequency + clearance code)
+    const msg = world.approach.activeAtcMessage;
+    const fadeAlpha = clamp(world.approach.activeAtcTimer / 0.45, 0, 1);
+    const stripW = Math.min(innerW, 276);
+    const stripX = (width - stripW) * 0.5;
+    const stripY = topH + 8;
+    const stripH = 24;
+    const isTx = world.approach.atcTransmittingTimer > 0;
+    const txDotOn = isTx && Math.floor(world.simTime * 7) % 2 === 0;
+
+    const accentColor =
+      msg.severity === 'cleared'
+        ? PALETTE.cleared
+        : msg.severity === 'advisory'
+          ? PALETTE.caution
+          : PALETTE.accent;
+
+    ctx.save();
+    ctx.globalAlpha = fadeAlpha;
+    ctx.fillStyle = msg.severity === 'cleared' ? PALETTE.clearedBg : PALETTE.white;
+    ctx.strokeStyle = msg.severity === 'cleared' ? '#A7F3D0' : PALETTE.border;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(stripX, stripY, stripW, stripH, 4);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = accentColor;
+    ctx.fillRect(stripX, stripY + 4, 2.5, stripH - 8);
+
+    ctx.fillStyle = isTx ? (txDotOn ? accentColor : PALETTE.border) : accentColor;
+    ctx.beginPath();
+    ctx.arc(stripX + 10, stripY + stripH * 0.5, 2.1, 0, Math.PI * 2);
+    ctx.fill();
 
     ctx.textAlign = 'left';
-    ctx.fillStyle = PALETTE.muted;
-    ctx.font = `500 8.5px ${FONT_MONO}`;
-    ctx.fillText(
-      `HOLD → THROTTLE  ·  ↑ ROTATE  ·  ${(world.scenario.routeDistance / 1000).toFixed(1)} KM`,
-      cardX + 11,
-      cardY + 33
-    );
+    ctx.fillStyle = PALETTE.graphite;
+    ctx.font = `700 7.5px ${FONT_MONO}`;
+    ctx.fillText(msg.frequency, stripX + 16, stripY + 15);
+
+    const sepX = stripX + 46;
+    ctx.fillStyle = PALETTE.hairline;
+    ctx.fillRect(sepX, stripY + 5, 1, stripH - 10);
+
+    ctx.fillStyle = PALETTE.ink;
+    ctx.font = `600 8.5px ${FONT_SANS}`;
+    ctx.fillText(msg.bannerText, sepX + 7, stripY + 15, stripW - 58);
+    ctx.restore();
   }
 
-  // 4. Clean Flush Pure-White Bottom Instrument Strip
-  const barH = 34;
+  // 4. Ultra-Slim Iconic Bottom Telemetry Bar (zero text labels — pure visual gauges & status pips)
+  const barH = 24;
   const barY = height - barH;
   ctx.fillStyle = PALETTE.white;
   ctx.fillRect(0, barY, width, barH);
@@ -895,112 +1291,159 @@ function drawInstrumentationHud(
 
   const fuelPct = ac.initialFuelMass > 0 ? clamp(ac.fuelMass / ac.initialFuelMass, 0, 1) : 0;
   const intPct = clamp(ac.structuralIntegrity, 0, 1);
-  const gap = 10;
-  const segW = (innerW - gap * 3) / 4;
 
-  drawPrecisionGauge(ctx, edge, barY + 7, segW, 'THR', ac.throttle, PALETTE.ink, ac.rpm);
-  drawPrecisionGauge(
+  // Left-to-right compact iconic bars: [Thrust/RPM] [Fuel] [Integrity] [Cabin Dot]
+  const iconGaugeGap = 12;
+  const statusDotW = 14;
+  const availW = innerW - statusDotW - iconGaugeGap * 3;
+  const segW = availW / 3;
+
+  // 4a. Engine Thrust / RPM bar (flame/chevron glyph)
+  drawIconMicroGauge(
     ctx,
-    edge + segW + gap,
-    barY + 7,
+    edge,
+    barY + 6,
     segW,
-    'FUEL',
+    'thrust',
+    ac.reverseThrust ? ac.rpm : ac.throttle,
+    ac.reverseThrust ? PALETTE.caution : PALETTE.ink,
+    ac.rpm
+  );
+
+  // 4b. Fuel bar (droplet glyph)
+  drawIconMicroGauge(
+    ctx,
+    edge + segW + iconGaugeGap,
+    barY + 6,
+    segW,
+    'fuel',
     fuelPct,
     fuelPct < 0.2 ? PALETTE.alert : PALETTE.graphite
   );
-  drawPrecisionGauge(
+
+  // 4c. Structural integrity bar (shield glyph)
+  drawIconMicroGauge(
     ctx,
-    edge + (segW + gap) * 2,
-    barY + 7,
+    edge + (segW + iconGaugeGap) * 2,
+    barY + 6,
     segW,
-    'INT',
+    'integrity',
     intPct,
     intPct < 0.5 ? PALETTE.alert : PALETTE.graphite
   );
 
-  // Compact Cabin Condition indicator (never displays final rating during flight)
-  const cabX = edge + (segW + gap) * 3;
-  const cabLabel =
-    pax.deceased > 0
-      ? 'LOSS'
-      : pax.injured > 0
-        ? 'INJ'
-        : pax.cabinAudioState === 'screaming' || pax.cabinAudioState === 'panic'
-          ? 'PANIC'
-          : pax.cabinAudioState === 'nervous' || pax.cabinAudioState === 'gasps'
-            ? 'TENSE'
-            : pax.cabinAudioState === 'murmuring'
-              ? 'UNSY'
-              : 'CALM';
-  const cabColor =
-    cabLabel === 'LOSS' || cabLabel === 'INJ' || cabLabel === 'PANIC'
-      ? PALETTE.alert
-      : cabLabel === 'TENSE'
-        ? PALETTE.caution
-        : PALETTE.ink;
-
-  ctx.textAlign = 'left';
-  ctx.fillStyle = PALETTE.muted;
-  ctx.font = `600 7px ${FONT_MONO}`;
-  ctx.fillText('CABIN', cabX, barY + 13);
-
-  ctx.fillStyle = cabColor;
+  // 4d. Minimal cabin condition dot (no text label)
+  const cabSevere =
+    pax.deceased > 0 ||
+    pax.injured > 0 ||
+    pax.cabinAudioState === 'screaming' ||
+    pax.cabinAudioState === 'panic';
+  const cabTense = pax.cabinAudioState === 'nervous' || pax.cabinAudioState === 'gasps';
+  const dotX = width - edge - 5;
+  const dotY = barY + barH * 0.5 + 0.5;
+  ctx.fillStyle = cabSevere ? PALETTE.alert : cabTense ? PALETTE.caution : PALETTE.cleared;
   ctx.beginPath();
-  ctx.arc(cabX + 3.5, barY + 23, 2.8, 0, Math.PI * 2);
+  ctx.arc(dotX, dotY, 3.2, 0, Math.PI * 2);
   ctx.fill();
-  ctx.font = `700 9.5px ${FONT_MONO}`;
-  ctx.fillText(cabLabel, cabX + 10, barY + 26);
 
-  // Crisp brake tag above bottom bar when braking on ground
-  if (ac.onGround && ac.brakeInput > 0.15) {
-    ctx.fillStyle = PALETTE.white;
-    ctx.strokeStyle = PALETTE.ink;
+  // Crisp GPWS Radio Altimeter Callout Stamp above bottom strip (numbers/MINIMUMS/RETARD only)
+  if (world.approach.activeRaCallout && !ac.onGround && !ac.crashed) {
+    const calloutId = world.approach.activeRaCallout;
+    const isAdvisory = calloutId === 'RETARD' || calloutId === '200';
+    const labelText = RA_CALLOUT_LABELS[calloutId];
+    const raAlpha = clamp(world.approach.activeRaTimer / 0.3, 0, 1);
+
+    ctx.save();
+    ctx.globalAlpha = raAlpha;
+    ctx.font = `700 9px ${FONT_MONO}`;
+    const textW = ctx.measureText(labelText).width;
+    const pillW = Math.max(46, textW + 14);
+    const pillH = 18;
+    const pillX = (width - pillW) * 0.5;
+    const pillY = barY - pillH - 6;
+
+    ctx.fillStyle = isAdvisory ? PALETTE.cautionBg : PALETTE.white;
+    ctx.strokeStyle = isAdvisory ? PALETTE.caution : PALETTE.ink;
     ctx.lineWidth = 1.2;
-    ctx.fillRect(width - edge - 44, barY - 22, 44, 16);
-    ctx.strokeRect(width - edge - 44, barY - 22, 44, 16);
-    ctx.fillStyle = PALETTE.ink;
-    ctx.font = `700 8px ${FONT_MONO}`;
+    ctx.beginPath();
+    ctx.roundRect(pillX, pillY, pillW, pillH, 3);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = isAdvisory ? '#92400E' : PALETTE.ink;
     ctx.textAlign = 'center';
-    ctx.fillText('BRAKE', width - edge - 22, barY - 11);
+    ctx.fillText(labelText, width * 0.5, pillY + 12.2);
+    ctx.restore();
   }
 
   ctx.restore();
 }
 
-function drawPrecisionGauge(
+function drawIconMicroGauge(
   ctx: CanvasRenderingContext2D,
   x: number,
   y: number,
   w: number,
-  label: string,
+  kind: 'thrust' | 'fuel' | 'integrity',
   ratio: number,
   color: string,
   markerRatio?: number
 ): void {
-  const pct = Math.round(clamp(ratio, 0, 1) * 100);
-  ctx.textAlign = 'left';
-  ctx.fillStyle = PALETTE.muted;
-  ctx.font = `600 7px ${FONT_MONO}`;
-  ctx.fillText(label, x, y + 6);
+  const iconW = 11;
+  const cx = x + 4.5;
+  const cy = y + 6;
 
-  ctx.textAlign = 'right';
+  ctx.save();
+  ctx.strokeStyle = color;
   ctx.fillStyle = color;
-  ctx.font = `700 8.5px ${FONT_MONO}`;
-  ctx.fillText(`${pct}%`, x + w, y + 6);
+  ctx.lineWidth = 1.2;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
 
-  const trackY = y + 12;
+  if (kind === 'thrust') {
+    // Minimal turbine / forward chevron glyph
+    ctx.beginPath();
+    ctx.moveTo(cx - 2.5, cy - 3.2);
+    ctx.lineTo(cx + 2.5, cy);
+    ctx.lineTo(cx - 2.5, cy + 3.2);
+    ctx.stroke();
+  } else if (kind === 'fuel') {
+    // Minimal fuel drop glyph
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 3.6);
+    ctx.quadraticCurveTo(cx + 3.2, cy + 0.6, cx, cy + 3.4);
+    ctx.quadraticCurveTo(cx - 3.2, cy + 0.6, cx, cy - 3.6);
+    ctx.stroke();
+  } else {
+    // Minimal airframe shield glyph
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 3.6);
+    ctx.lineTo(cx + 3.1, cy - 1.8);
+    ctx.lineTo(cx + 2.4, cy + 1.8);
+    ctx.lineTo(cx, cy + 3.6);
+    ctx.lineTo(cx - 2.4, cy + 1.8);
+    ctx.lineTo(cx - 3.1, cy - 1.8);
+    ctx.closePath();
+    ctx.stroke();
+  }
+
+  const barX = x + iconW;
+  const barW = Math.max(16, w - iconW);
+  const trackY = cy - 2;
   const trackH = 4;
+
   ctx.fillStyle = PALETTE.hairline;
-  ctx.fillRect(x, trackY, w, trackH);
+  ctx.fillRect(barX, trackY, barW, trackH);
 
   ctx.fillStyle = color;
-  ctx.fillRect(x, trackY, w * clamp(ratio, 0, 1), trackH);
+  ctx.fillRect(barX, trackY, barW * clamp(ratio, 0, 1), trackH);
 
   if (markerRatio !== undefined) {
-    const mx = x + w * clamp(markerRatio, 0, 1);
+    const mx = barX + barW * clamp(markerRatio, 0, 1);
     ctx.fillStyle = PALETTE.accent;
     ctx.fillRect(mx - 1, trackY - 2, 2, trackH + 4);
   }
+  ctx.restore();
 }
 
 function drawWrappedText(

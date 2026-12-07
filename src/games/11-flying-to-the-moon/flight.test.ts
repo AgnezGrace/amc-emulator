@@ -10,6 +10,7 @@ import {
   DEG_TO_RAD,
   FIXED_DT,
   GRAVITY,
+  SCENARIO_PRESETS,
   clamp,
 } from './config';
 import { computeAirDensity, createTerrainProfile, sampleTerrainHeight } from './atmosphere';
@@ -22,7 +23,12 @@ import { getAircraftScreenPosition } from './renderer';
 import { FlightAudioSystem } from './audio';
 import { acceptsFlightSave, deserializeFlightSave, serializeFlightSave } from './save';
 import flyingToTheMoonGame from './index';
-import type { FlightControlInputs, FlightWorld } from './types';
+import type {
+  AtcMessage,
+  FlightControlInputs,
+  FlightWorld,
+  RadioAltimeterCalloutId,
+} from './types';
 
 const IDLE_CONTROLS: FlightControlInputs = {
   pitchInput: 0,
@@ -840,7 +846,7 @@ test('26. Aircraft remains strictly inside visible mobile viewport across takeof
   assert.ok(extreme.sx >= 320 * 0.18 && extreme.sx <= 320 * 0.42);
   assert.ok(extreme.sy >= 400 * 0.25 && extreme.sy <= 400 * 0.76);
 
-  // Verify FlightAudioSystem cleans up safely when warnings are triggered and disposed
+  // Verify FlightAudioSystem cleans up safely when warnings, ATC & RA cues are triggered and disposed
   const audio = new FlightAudioSystem();
   audio.update(
     {
@@ -848,6 +854,48 @@ test('26. Aircraft remains strictly inside visible mobile viewport across takeof
       cabinState: 'calm',
       gaspImpulse: 0,
       warningCue: 'STALL',
+      atcCue: null,
+      raCue: null,
+      impactSpeed: 0,
+      impactSurface: null,
+      tailStrike: false,
+      structuralCreak: 0,
+      paused: false,
+    },
+    0.016
+  );
+  audio.update(
+    {
+      aircraft: world.aircraft,
+      cabinState: 'calm',
+      gaspImpulse: 0,
+      warningCue: null,
+      atcCue: {
+        id: 'CLEARED_TO_LAND',
+        station: 'TWR',
+        frequency: '118.7',
+        bannerText: 'Cleared to land RWY 27 · WIND 04KT HD',
+        spokenText: 'Lunarica twelve, runway two seven, cleared to land, headwind four knots.',
+        severity: 'cleared',
+        duration: 6.5,
+      },
+      raCue: null,
+      impactSpeed: 0,
+      impactSurface: null,
+      tailStrike: false,
+      structuralCreak: 0,
+      paused: false,
+    },
+    0.016
+  );
+  audio.update(
+    {
+      aircraft: world.aircraft,
+      cabinState: 'calm',
+      gaspImpulse: 0,
+      warningCue: null,
+      atcCue: null,
+      raCue: '50',
       impactSpeed: 0,
       impactSurface: null,
       tailStrike: false,
@@ -858,5 +906,245 @@ test('26. Aircraft remains strictly inside visible mobile viewport across takeof
   );
   audio.dispose();
 });
+
+test('27. Departure and arrival runways have exact flat aprons and smooth overrun grading across all scenarios', () => {
+  for (const preset of SCENARIO_PRESETS) {
+    const t = createTerrainProfile(preset);
+
+    // Every meter along departure runway and immediate overrun apron must be exact departureElevation
+    for (let x = t.departureStart; x <= t.departureEnd + 40; x += 20) {
+      assert.equal(
+        sampleTerrainHeight(t, x),
+        t.departureElevation,
+        `${preset.name}: departure runway height mismatch at x=${x}`
+      );
+    }
+
+    // Every meter along arrival runway and immediate threshold/overrun aprons must be exact arrivalElevation
+    for (let x = t.arrivalStart - 40; x <= t.arrivalEnd + 40; x += 20) {
+      assert.equal(
+        sampleTerrainHeight(t, x),
+        t.arrivalElevation,
+        `${preset.name}: arrival runway height mismatch at x=${x}`
+      );
+    }
+
+    // No abrupt step or cliff right before threshold or immediately off arrival runway end
+    const preDelta = Math.abs(sampleTerrainHeight(t, t.arrivalStart - 80) - t.arrivalElevation);
+    const postDelta = Math.abs(sampleTerrainHeight(t, t.arrivalEnd + 100) - t.arrivalElevation);
+    assert.ok(
+      preDelta < 2.0,
+      `${preset.name}: abrupt terrain step before arrival threshold (${preDelta.toFixed(2)}m)`
+    );
+    assert.ok(
+      postDelta < 5.0,
+      `${preset.name}: abrupt cliff immediately past arrival overrun (${postDelta.toFixed(2)}m)`
+    );
+  }
+});
+
+test('28. ATC Tower landing notifications and GPWS Radio Altimeter callouts trigger in authentic order on approach', () => {
+  const world = createFlightWorld({ scenarioIndex: 0 });
+  const atcEvents: AtcMessage[] = [];
+  const raCallouts: RadioAltimeterCalloutId[] = [];
+  let sawGlideslopeActive = false;
+
+  for (let i = 0; i < 120 * 165 && world.phase !== 'complete'; i += 1) {
+    const input = computeAutopilotInput(world);
+    stepFlightFixed(world, input, FIXED_DT);
+
+    if (world.approach.glideslopeActive) {
+      sawGlideslopeActive = true;
+    }
+    if (world.approach.pendingAtcCue) {
+      atcEvents.push(world.approach.pendingAtcCue);
+      world.approach.pendingAtcCue = null;
+    }
+    if (world.approach.pendingRaCue) {
+      raCallouts.push(world.approach.pendingRaCue);
+      world.approach.pendingRaCue = null;
+    }
+
+    // Ensure RA callouts never misfire before takeoff is completed
+    if (!world.telemetry.takeoffCompleted) {
+      assert.equal(raCallouts.length, 0, 'RA callouts must not fire during takeoff roll');
+    }
+  }
+
+  assert.equal(world.phase, 'complete');
+  assert.equal(sawGlideslopeActive, true, 'Glideslope deviation indicator must activate on approach');
+
+  // Verify ATC approach descent & cleared-to-land notifications fired in sequence
+  const atcIds = atcEvents.map((m) => m.id);
+  assert.ok(atcIds.includes('APPROACH_DESCENT'), `Expected APPROACH_DESCENT in ${JSON.stringify(atcIds)}`);
+  assert.ok(atcIds.includes('CLEARED_TO_LAND'), `Expected CLEARED_TO_LAND in ${JSON.stringify(atcIds)}`);
+  assert.ok(
+    atcIds.indexOf('APPROACH_DESCENT') < atcIds.indexOf('CLEARED_TO_LAND'),
+    'APPROACH_DESCENT must precede CLEARED_TO_LAND'
+  );
+  assert.equal(world.approach.atcTouchdownNotified, true, 'Touchdown rollout banner should activate on RWY 27');
+
+  // Verify authentic GPWS Radio Altimeter descent sequence (includes 100, 50, 40, 30, 20, 10 in descending order)
+  const requiredCallouts: RadioAltimeterCalloutId[] = ['100', '50', '40', '30', '20', '10'];
+  for (const id of requiredCallouts) {
+    assert.ok(
+      raCallouts.includes(id),
+      `Expected GPWS RA callout "${id}" in approach sequence: ${JSON.stringify(raCallouts)}`
+    );
+  }
+  const numericValues = raCallouts
+    .filter((id) => id !== 'RETARD')
+    .map((id) => Number(id));
+  for (let i = 1; i < numericValues.length; i += 1) {
+    assert.ok(
+      numericValues[i] < numericValues[i - 1],
+      `RA altitude callouts must be strictly descending: ${JSON.stringify(raCallouts)}`
+    );
+  }
+
+  // Also verify high-altitude GPWS Mode 6 sequence starting from 2500 ft -> 1000 ft -> 500 ft
+  const highWorld = createFlightWorld({
+    scenarioIndex: 0,
+    debugOverrides: { baseWindX: 0, baseWindY: 0, turbulenceIntensity: 0 },
+  });
+  highWorld.telemetry.takeoffCompleted = true;
+  highWorld.phase = 'en-route';
+  highWorld.aircraft.onGround = false;
+  highWorld.aircraft.x = highWorld.terrain.departureEnd + 400;
+  highWorld.aircraft.y = 820; // ~2683 ft wheel AGL
+  highWorld.aircraft.vx = 58;
+  highWorld.aircraft.vy = -7;
+  highWorld.aircraft.theta = -6 * DEG_TO_RAD;
+
+  const highRa: RadioAltimeterCalloutId[] = [];
+  for (let i = 0; i < 120 * 110 && highWorld.aircraft.y > 140; i += 1) {
+    // Controlled steady descent through 2500 ft (762m), 1000 ft (305m), and 500 ft (152m)
+    const targetVs = highWorld.aircraft.y > 220 ? -8.5 : -4.2;
+    const vsErr = clamp(targetVs - highWorld.aircraft.verticalSpeed, -3, 3);
+    const targetTheta = clamp((-5 * DEG_TO_RAD) + vsErr * 0.04, -10 * DEG_TO_RAD, 6 * DEG_TO_RAD);
+    const pitch = clamp((targetTheta - highWorld.aircraft.theta) * 3.5 - highWorld.aircraft.omega * 2.2, -0.45, 0.45);
+    const thrDelta = highWorld.aircraft.airspeed < 54 ? 1 : highWorld.aircraft.airspeed > 60 ? -1 : 0;
+    stepFlightFixed(highWorld, { pitchInput: pitch, throttleDelta: thrDelta, brake: false }, FIXED_DT);
+    if (highWorld.approach.pendingRaCue) {
+      highRa.push(highWorld.approach.pendingRaCue);
+      highWorld.approach.pendingRaCue = null;
+    }
+  }
+  assert.ok(highRa.includes('2500'), `Expected 2500 ft GPWS callout in ${JSON.stringify(highRa)}`);
+  assert.ok(highRa.includes('1000'), `Expected 1000 ft GPWS callout in ${JSON.stringify(highRa)}`);
+  assert.ok(highRa.includes('500'), `Expected 500 ft GPWS callout in ${JSON.stringify(highRa)}`);
+  assert.ok(
+    highRa.indexOf('2500') < highRa.indexOf('1000') && highRa.indexOf('1000') < highRa.indexOf('500'),
+    `Expected 2500 -> 1000 -> 500 order, got ${JSON.stringify(highRa)}`
+  );
+});
+
+test('29. Professional cockpit controls drive real aerodynamic & mechanical physics (trim, flaps, gear, spoilers, reverse thrust)', () => {
+  // A. Multi-position Flaps increase CL & CD; Speedbrakes dump lift & add drag; Retracted gear lowers drag
+  const clean = computeAeroCoefficients(4 * DEG_TO_RAD, DEFAULT_AIRCRAFT_CONFIG, 200, 1, 1, 0, 1, 0);
+  const gearUp = computeAeroCoefficients(4 * DEG_TO_RAD, DEFAULT_AIRCRAFT_CONFIG, 200, 1, 1, 0, 0, 0);
+  const flapsFull = computeAeroCoefficients(4 * DEG_TO_RAD, DEFAULT_AIRCRAFT_CONFIG, 200, 1, 1, 1, 1, 0);
+  const spoilersOut = computeAeroCoefficients(4 * DEG_TO_RAD, DEFAULT_AIRCRAFT_CONFIG, 200, 1, 1, 0, 1, 1);
+
+  assert.ok(gearUp.cd < clean.cd, 'Retracting landing gear must reduce drag');
+  assert.ok(flapsFull.cl > clean.cl * 1.4, 'Full flaps must substantially increase lift coefficient');
+  assert.ok(flapsFull.cd > clean.cd * 1.5, 'Full flaps must add profile and induced drag');
+  assert.ok(spoilersOut.cl < clean.cl * 0.75, 'Spoilers must dump wing lift');
+  assert.ok(spoilersOut.cd > clean.cd * 1.5, 'Spoilers must add speedbrake drag');
+
+  // B. Weight-on-wheels squat switch prevents retracting landing gear while on the runway
+  const groundWorld = createFlightWorld({ scenarioIndex: 0 });
+  for (let i = 0; i < 60; i += 1) {
+    stepFlightFixed(groundWorld, { pitchInput: 0, throttleDelta: 0, brake: false, gearCommand: false });
+  }
+  assert.equal(groundWorld.aircraft.gearDeploy, 1, 'Squat switch must keep landing gear locked down on ground');
+
+  // C. Retracting gear airborne & descending low triggers TOO LOW, GEAR! warning
+  const gearWorld = createFlightWorld({
+    scenarioIndex: 0,
+    debugOverrides: { baseWindX: 0, baseWindY: 0, turbulenceIntensity: 0 },
+  });
+  gearWorld.telemetry.takeoffCompleted = true;
+  gearWorld.phase = 'approach';
+  gearWorld.aircraft.onGround = false;
+  gearWorld.aircraft.x = gearWorld.terrain.arrivalStart - 900;
+  gearWorld.aircraft.y = 65;
+  gearWorld.aircraft.vx = 54;
+  gearWorld.aircraft.vy = -2.8;
+  gearWorld.aircraft.gearCommand = false;
+  gearWorld.aircraft.gearDeploy = 0;
+  for (let i = 0; i < 20; i += 1) {
+    stepFlightFixed(gearWorld, { pitchInput: 0, throttleDelta: 0, brake: false, gearCommand: false });
+  }
+  assert.equal(gearWorld.warnings.active.TOO_LOW_GEAR, true, 'Descending low with gear UP must trigger TOO LOW, GEAR!');
+
+  // D. Stabilizer Pitch Trim shifts hands-off equilibrium pitch nose-up vs nose-down
+  const trimUpWorld = createFlightWorld({
+    scenarioIndex: 0,
+    debugOverrides: { baseWindX: 0, baseWindY: 0, turbulenceIntensity: 0 },
+  });
+  const trimDnWorld = createFlightWorld({
+    scenarioIndex: 0,
+    debugOverrides: { baseWindX: 0, baseWindY: 0, turbulenceIntensity: 0 },
+  });
+  for (const w of [trimUpWorld, trimDnWorld]) {
+    w.telemetry.takeoffCompleted = true;
+    w.phase = 'en-route';
+    w.aircraft.onGround = false;
+    w.aircraft.x = 2000;
+    w.aircraft.y = 350;
+    w.aircraft.vx = 72;
+    w.aircraft.vy = 0;
+    w.aircraft.throttle = 0.5;
+    w.aircraft.rpm = 0.5;
+  }
+  for (let i = 0; i < 120 * 2; i += 1) {
+    stepFlightFixed(trimUpWorld, { pitchInput: 0, throttleDelta: 0, throttleTarget: 0.5, pitchTrim: 0.8, brake: false });
+    stepFlightFixed(trimDnWorld, { pitchInput: 0, throttleDelta: 0, throttleTarget: 0.5, pitchTrim: -0.8, brake: false });
+  }
+  assert.ok(
+    trimUpWorld.aircraft.theta > trimDnWorld.aircraft.theta + 4 * DEG_TO_RAD,
+    'Positive pitch trim must trim aircraft nose-up relative to negative trim hands-off'
+  );
+
+  // E. Ground Reverse Thrust & Armed Autospoilers decelerate aircraft faster on runway rollout
+  const coastWorld = createFlightWorld({
+    scenarioIndex: 0,
+    debugOverrides: { baseWindX: 0, baseWindY: 0, turbulenceIntensity: 0 },
+  });
+  const revWorld = createFlightWorld({
+    scenarioIndex: 0,
+    debugOverrides: { baseWindX: 0, baseWindY: 0, turbulenceIntensity: 0 },
+  });
+  for (const w of [coastWorld, revWorld]) {
+    w.telemetry.takeoffCompleted = true;
+    w.phase = 'landing';
+    w.aircraft.x = w.terrain.arrivalStart + 120;
+    w.aircraft.vx = 46;
+    w.aircraft.vy = 0;
+    w.aircraft.onGround = true;
+    w.aircraft.throttle = 0;
+    w.aircraft.rpm = 0.1;
+  }
+  for (let i = 0; i < 120 * 3; i += 1) {
+    stepFlightFixed(coastWorld, { pitchInput: 0, throttleDelta: 0, throttleTarget: 0, brake: false });
+    stepFlightFixed(revWorld, {
+      pitchInput: 0,
+      throttleDelta: 0,
+      throttleTarget: 0,
+      reverseThrust: true,
+      spoilersTarget: 1,
+      brake: false,
+    });
+  }
+  assert.equal(revWorld.aircraft.reverseThrust, true, 'Reverse thrust must engage on ground at IDLE');
+  assert.ok(revWorld.aircraft.spoilers > 0.9, 'Armed spoilers must auto-deploy on ground rollout');
+  assert.ok(
+    revWorld.aircraft.vx < coastWorld.aircraft.vx - 3.5,
+    `Reverse thrust + autospoilers must decelerate significantly faster (rev=${revWorld.aircraft.vx.toFixed(1)}, coast=${coastWorld.aircraft.vx.toFixed(1)})`
+  );
+});
+
+
 
 

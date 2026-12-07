@@ -119,8 +119,16 @@ export type AircraftState = {
   rpm: number;               // 0..1 actual engine spool
   engineRunning: boolean;
 
-  // Control Surfaces & Brakes
+  // Control Surfaces, Trim, High-Lift & Brakes
   elevator: number;          // -1..+1
+  pitchTrim: number;         // -1..+1 stabilizer trim (-1 nose down, +1 nose up)
+  flaps: number;             // 0..1 actual hydraulic flap extension
+  flapsTarget: 0 | 1 | 2 | 3; // 4-position detent (0, 1, 2, FULL)
+  gearDeploy: number;        // 0..1 actual landing gear extension (1 = down & locked)
+  gearCommand: boolean;      // true = gear DOWN, false = gear UP
+  spoilers: number;          // 0..1 actual spoiler/speedbrake deployment
+  spoilersTarget: 0 | 1 | 2; // 0 = RET, 1 = ARM (auto-deploy on touchdown), 2 = EXT
+  reverseThrust: boolean;    // active thrust reversers on ground
   brakeInput: number;        // 0..1
 
   // Derived Aerodynamics & Flight State
@@ -278,6 +286,60 @@ export type WarningSystemState = {
   pendingAudioCue: WarningId | null;
 };
 
+export type AtcMessageId =
+  | 'APPROACH_DESCENT'
+  | 'CLEARED_TO_LAND'
+  | 'RUNWAY_TOUCHDOWN'
+  | 'LONG_LANDING'
+  | 'GO_AROUND';
+
+export type AtcMessage = {
+  id: AtcMessageId;
+  station: string;
+  frequency: string;
+  bannerText: string;
+  spokenText: string;
+  severity: 'info' | 'cleared' | 'advisory';
+  duration: number;
+};
+
+export type RadioAltimeterCalloutId =
+  | '2500'
+  | '1000'
+  | '500'
+  | '400'
+  | '300'
+  | '200'
+  | '100'
+  | '50'
+  | '40'
+  | '30'
+  | '20'
+  | '10'
+  | 'RETARD';
+
+export type ApproachGuidanceState = {
+  atcApproachNotified: boolean;
+  atcClearedToLand: boolean;
+  atcTouchdownNotified: boolean;
+  atcOvershootNotified: boolean;
+  activeAtcMessage: AtcMessage | null;
+  activeAtcTimer: number;
+  atcTransmittingTimer: number;
+  pendingAtcCue: AtcMessage | null;
+  radioAltFeet: number;
+  prevRadioAltFeet: number;
+  raInitialized: boolean;
+  triggeredRaCallouts: Record<RadioAltimeterCalloutId, boolean>;
+  raCooldown: number;
+  retardCooldown: number;
+  activeRaCallout: RadioAltimeterCalloutId | null;
+  activeRaTimer: number;
+  pendingRaCue: RadioAltimeterCalloutId | null;
+  glideslopeDeviationDeg: number;
+  glideslopeActive: boolean;
+};
+
 export type FlightTelemetry = {
   duration: number;
   airborneDuration: number;
@@ -423,9 +485,16 @@ export type PhysicsStepEvents = {
 };
 
 export type FlightControlInputs = {
-  pitchInput: number;   // -1 (nose down) .. +1 (nose up)
-  throttleDelta: number; // -1 (decrease) .. +1 (increase)
-  brake: boolean;
+  pitchInput: number;            // -1 (nose down) .. +1 (nose up), continuous analog
+  throttleDelta: number;         // -1..+1 incremental fallback when throttleTarget is omitted
+  brake: boolean;                // wheel brake hold
+  throttleTarget?: number;       // 0..1 direct analog thrust lever position
+  pitchTrim?: number;            // -1..+1 direct stabilizer trim wheel position
+  flapsTarget?: 0 | 1 | 2 | 3;   // 4-position flap lever detent
+  gearCommand?: boolean;         // true = DOWN, false = UP
+  spoilersTarget?: 0 | 1 | 2;    // 0 = RET, 1 = ARM, 2 = EXT
+  reverseThrust?: boolean;       // thrust reverser engaged below IDLE on ground
+  brakeAmount?: number;          // 0..1 proportional wheel braking override
 };
 
 export type DebugOverrides = {
@@ -455,6 +524,7 @@ export type FlightWorld = {
   passengers: PassengerEntity[];
   passengerSummary: PassengerSummary;
   warnings: WarningSystemState;
+  approach: ApproachGuidanceState;
   telemetry: FlightTelemetry;
   phase: FlightPhase;
   simTime: number;

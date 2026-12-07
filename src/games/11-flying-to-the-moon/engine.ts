@@ -17,8 +17,14 @@ import {
 } from './passengers';
 import { createInitialAircraftState, stepAircraftPhysics } from './physics';
 import { createDefaultFlightSave } from './save';
+import { createApproachGuidanceState, updateApproachGuidance } from './atc';
 import { createInitialTelemetry, recordTelemetryStep } from './telemetry';
-import { createWarningSystemState, updateWarningSystem } from './warnings';
+import {
+  WARNING_DEFINITIONS,
+  createWarningSystemState,
+  getActiveWarningsSorted,
+  updateWarningSystem,
+} from './warnings';
 import type {
   AircraftConfig,
   DebugOverrides,
@@ -92,6 +98,7 @@ export function createFlightWorld(options: CreateFlightWorldOptions = {}): Fligh
   const passengers = createPassengers(scenario.passengerCount, scenario.seed);
   const passengerSummary = createInitialPassengerSummary(passengers);
   const warnings = createWarningSystemState();
+  const approach = createApproachGuidanceState();
   const telemetry = createInitialTelemetry(scenario, config, terrain);
 
   return {
@@ -103,6 +110,7 @@ export function createFlightWorld(options: CreateFlightWorldOptions = {}): Fligh
     passengers,
     passengerSummary,
     warnings,
+    approach,
     telemetry,
     phase: 'ground-prep',
     simTime: 0,
@@ -413,6 +421,20 @@ export function stepFlightFixed(
 
   // 6. Phase & completion transitions
   updateFlightPhase(world);
+
+  // 6b. ATC Tower clearances, glideslope deviation & GPWS Mode 6 Radio Altimeter callouts
+  const activeWarnings = getActiveWarningsSorted(world.warnings);
+  const hasCriticalWarning =
+    activeWarnings.length > 0 && WARNING_DEFINITIONS[activeWarnings[0]].severity === 'critical';
+  updateApproachGuidance(
+    world.approach,
+    ac,
+    world.terrain,
+    world.phase,
+    world.telemetry.takeoffCompleted,
+    hasCriticalWarning || world.warnings.pendingAudioCue !== null,
+    dt
+  );
 
   // 7. Smooth visual camera tracking (strictly decoupled from physics!)
   updateCamera(world, dt);
