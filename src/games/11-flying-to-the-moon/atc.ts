@@ -235,7 +235,7 @@ export function updateApproachGuidance(
         station: 'TWR',
         frequency: '118.7',
         bannerText: `Approach RWY 27 | Begin descent${elevNote}`,
-        spokenText: `Lunarica twelve, approach runway two seven, begin descent.${spokenElev}`,
+        spokenText: `Lunarica one two, approach runway two seven, begin descent.${spokenElev}`,
         severity: 'info',
         duration: 5.5,
       },
@@ -254,7 +254,7 @@ export function updateApproachGuidance(
         station: 'TWR',
         frequency: '118.7',
         bannerText: `Cleared to land RWY 27 | ${wind.banner}`,
-        spokenText: `Lunarica twelve, runway two seven, cleared to land, ${wind.spoken}.`,
+        spokenText: `Lunarica one two, runway two seven, cleared to land, ${wind.spoken}.`,
         severity: 'cleared',
         duration: 6.5,
       },
@@ -275,11 +275,11 @@ export function updateApproachGuidance(
         station: 'TWR',
         frequency: '118.7',
         bannerText: passedEnd
-          ? 'Missed approach — Runway 27 passed'
-          : 'Long landing — Runway end approaching',
+          ? 'Missed approach | Runway 27 passed'
+          : 'Long landing | Runway end approaching',
         spokenText: passedEnd
-          ? 'Lunarica twelve, runway passed, go around.'
-          : 'Lunarica twelve, caution, runway end ahead.',
+          ? 'Lunarica one two, runway passed, go around.'
+          : 'Lunarica one two, caution, runway end ahead.',
         severity: 'advisory',
         duration: 5.0,
       },
@@ -301,7 +301,7 @@ export function updateApproachGuidance(
         id: 'RUNWAY_TOUCHDOWN',
         station: 'TWR',
         frequency: '118.7',
-        bannerText: 'Touchdown RWY 27 — Hold brake to stop',
+        bannerText: 'Touchdown RWY 27 | Hold brake to stop',
         spokenText: '',
         severity: 'cleared',
         duration: 4.5,

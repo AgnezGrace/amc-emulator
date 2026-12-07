@@ -145,31 +145,36 @@ export function assessMiltronRecoverability(world: FlightWorld): boolean {
   return true;
 }
 
-function formatMiltronLabel(mode: MiltronMode): string {
+export function formatMiltronShortMode(mode: MiltronMode): string {
   switch (mode) {
     case 'OFF':
-      return 'MILTRON OFF';
+      return 'OFF';
     case 'TAKEOFF':
-      return 'MILTRON | TAKEOFF';
+      return 'TAKEOFF';
     case 'CLIMB':
-      return 'MILTRON | CLIMB';
+      return 'CLIMB';
     case 'CRUISE':
-      return 'MILTRON | CRUISE';
+      return 'CRUISE';
     case 'DESCENT':
-      return 'MILTRON | DESCENT';
+      return 'DESCENT';
     case 'APPROACH':
-      return 'MILTRON | ILS APP';
+      return 'ILS APP';
     case 'FLARE':
-      return 'MILTRON | FLARE';
+      return 'FLARE';
     case 'ROLLOUT':
-      return 'MILTRON | ROLLOUT';
+      return 'ROLLOUT';
     case 'UPSET_RECOVERY':
-      return 'MILTRON | RECOVERY';
+      return 'RECOVERY';
     case 'GO_AROUND':
-      return 'MILTRON | GO AROUND';
+      return 'GO AROUND';
     case 'UNRECOVERABLE':
-      return 'MILTRON | NO RECOVERY';
+      return 'NO RECOVERY';
   }
+}
+
+function formatMiltronLabel(mode: MiltronMode): string {
+  if (mode === 'OFF') return 'MILTRON OFF';
+  return `MILTRON | ${formatMiltronShortMode(mode)}`;
 }
 
 /**
