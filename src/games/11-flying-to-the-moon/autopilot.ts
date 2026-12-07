@@ -127,6 +127,10 @@ export function checkAutolandEligibility(world: FlightWorld): AutopilotEligibili
     return { eligible: false, reason: 'LANDING GEAR FAULT' };
   }
 
+  if (t.hasAssignedArrival === false) {
+    return { eligible: false, reason: 'REQUEST ATC ARRIVAL FIRST' };
+  }
+
   const distToThreshold = t.arrivalStart - ac.x;
   if (distToThreshold < 180 || distToThreshold > 2600) {
     return { eligible: false, reason: 'OUTSIDE ILS CORRIDOR (< 2.6KM)' };

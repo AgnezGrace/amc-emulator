@@ -150,6 +150,9 @@ export function createTerrainProfile(scenario: ScenarioPreset): TerrainProfile {
 }
 
 export function getSurfaceType(terrain: TerrainProfile, x: number): SurfaceType {
+  if (terrain.infinitySurfaceSampler) {
+    return terrain.infinitySurfaceSampler(x);
+  }
   if (x >= terrain.departureStart && x <= terrain.departureEnd) {
     return 'departure-runway';
   }
@@ -160,6 +163,9 @@ export function getSurfaceType(terrain: TerrainProfile, x: number): SurfaceType 
 }
 
 export function sampleTerrainHeight(terrain: TerrainProfile, x: number): number {
+  if (terrain.infinityHeightSampler) {
+    return terrain.infinityHeightSampler(x);
+  }
   if (x <= 0) {
     return terrain.departureElevation;
   }

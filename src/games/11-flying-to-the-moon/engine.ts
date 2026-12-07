@@ -22,6 +22,15 @@ import { applyAutopilotToInputs, createInitialAutopilotState } from './autopilot
 import { computeMiltronInputs, createInitialMiltronState } from './miltron';
 import { createInitialTelemetry, recordTelemetryStep } from './telemetry';
 import {
+  createInitialInfinityState,
+  sampleInfinityHeightLocal,
+  sampleInfinitySurfaceLocal,
+  shiftInfinityOriginIfNeeded,
+  stepInfinityEnvironment,
+} from './infinityWorld';
+import { stepInfinityTrafficAndTcas } from './traffic';
+import { stepInfinityAtc } from './infinityAtc';
+import {
   WARNING_DEFINITIONS,
   createWarningSystemState,
   getActiveWarningsSorted,
@@ -100,15 +109,16 @@ export function createFlightWorld(options: CreateFlightWorldOptions = {}): Fligh
     SCENARIO_PRESETS.length - 1
   );
 
+  const selectedPreset = SCENARIO_PRESETS[scenarioIndex];
   let baseScenario: ScenarioPreset;
-  if (scenarioIndex === SCENARIO_PRESETS.length - 1) {
+  if (selectedPreset.id === 'procedural-route') {
     const seed =
       options.seedOverride ??
-      (SCENARIO_PRESETS[scenarioIndex].seed + saveData.flightsCompleted * 7919);
+      (selectedPreset.seed + saveData.flightsCompleted * 7919);
     baseScenario = buildProceduralScenario(seed);
   } else {
     baseScenario = {
-      ...SCENARIO_PRESETS[scenarioIndex],
+      ...selectedPreset,
       ...(options.seedOverride !== undefined ? { seed: options.seedOverride } : {}),
     };
   }
@@ -134,7 +144,23 @@ export function createFlightWorld(options: CreateFlightWorldOptions = {}): Fligh
       : {}),
   };
 
+  const isInfinity = scenario.mode === 'infinity';
+  const infinity = isInfinity
+    ? createInitialInfinityState(scenario.seed, ov?.initialDayTimeSec)
+    : null;
+
   const terrain = createTerrainProfile(scenario);
+  if (infinity) {
+    terrain.infinityHeightSampler = (localX: number) =>
+      sampleInfinityHeightLocal(infinity, localX);
+    terrain.infinitySurfaceSampler = (localX: number) =>
+      sampleInfinitySurfaceLocal(infinity, localX);
+    terrain.hasAssignedArrival = false;
+    terrain.arrivalStart = 1_000_000_000;
+    terrain.arrivalEnd = 1_000_001_080;
+    terrain.arrivalElevation = 0;
+  }
+
   const aircraft = createInitialAircraftState(
     config,
     terrain,
@@ -145,7 +171,7 @@ export function createFlightWorld(options: CreateFlightWorldOptions = {}): Fligh
   const passengerSummary = createInitialPassengerSummary(passengers);
   const warnings = createWarningSystemState();
   const approach = createApproachGuidanceState();
-  const autopilot = createInitialAutopilotState(terrain.maxTerrainHeight);
+  const autopilot = createInitialAutopilotState(isInfinity ? 260 : terrain.maxTerrainHeight);
   const miltronEnabled = Boolean(options.miltronEnabled);
   const miltron = createInitialMiltronState(miltronEnabled);
   const telemetry = createInitialTelemetry(scenario, config, terrain);
@@ -163,6 +189,7 @@ export function createFlightWorld(options: CreateFlightWorldOptions = {}): Fligh
     autopilot,
     miltron,
     miltronAssisted: miltronEnabled,
+    infinity,
     hudNotice: null,
     telemetry,
     phase: 'ground-prep',
@@ -226,6 +253,7 @@ function concludeFlight(world: FlightWorld, outcome: FlightOutcome): void {
     );
   }
 
+  const isInfinitySandbox = world.infinity !== null;
   const report = evaluateFlightPerformance(
     world.telemetry,
     world.aircraft,
@@ -236,13 +264,24 @@ function concludeFlight(world: FlightWorld, outcome: FlightOutcome): void {
     world.scenario.seed,
     world.saveData.achievements,
     undefined,
-    world.miltronAssisted
+    world.miltronAssisted || isInfinitySandbox
   );
+
+  if (world.infinity) {
+    report.infinitySandbox = true;
+    report.newlyUnlockedAchievements = [];
+    report.infinityStats = {
+      ...world.infinity.stats,
+      encounteredEvents: [...world.infinity.stats.encounteredEvents],
+      rarePhenomenaSeen: [...world.infinity.stats.rarePhenomenaSeen],
+      passedAirportIds: [...world.infinity.stats.passedAirportIds],
+    };
+  }
 
   world.report = report;
 
-  // Miltron-assisted bot runs never alter player career records or unlock achievements
-  if (world.miltronAssisted) {
+  // Infinity Mode & Miltron-assisted bot runs strictly never alter player career records or unlock achievements
+  if (world.miltronAssisted || isInfinitySandbox) {
     return;
   }
 
@@ -269,6 +308,7 @@ function updateFlightPhase(world: FlightWorld): void {
   const ac = world.aircraft;
   const t = world.terrain;
   const tel = world.telemetry;
+  const isInfinity = world.infinity !== null;
 
   if (ac.crashed) {
     concludeFlight(world, 'catastrophic_crash');
@@ -294,23 +334,29 @@ function updateFlightPhase(world: FlightWorld): void {
       }
       break;
     case 'en-route':
-      if (ac.x >= t.arrivalStart - 1400) {
+      if ((!isInfinity || t.hasAssignedArrival) && ac.x >= t.arrivalStart - 1600) {
         world.phase = 'approach';
       } else if (ac.onGround && tel.takeoffCompleted) {
         world.phase = 'landing';
       }
       break;
     case 'approach':
-      if (ac.onGround) {
+      if (isInfinity && !t.hasAssignedArrival && !ac.onGround) {
+        world.phase = 'en-route';
+      } else if (ac.onGround) {
         world.phase = 'landing';
       }
       break;
     case 'landing':
+      if (isInfinity && !ac.onGround && ac.agl > 18) {
+        world.phase = 'en-route';
+      }
       break;
   }
 
   // Evaluate safe stop completion (landing on arrival runway or emergency landing outside)
-  if (tel.takeoffCompleted || ac.x > t.departureEnd + 60) {
+  const pastDeparture = tel.takeoffCompleted || ac.x > t.departureEnd + 60 || (world.infinity?.originOffsetX ?? 0) > 0;
+  if (pastDeparture) {
     const nearlyStopped =
       ac.onGround &&
       Math.abs(ac.vx) < 0.55 &&
@@ -319,10 +365,11 @@ function updateFlightPhase(world: FlightWorld): void {
 
     if (nearlyStopped) {
       world.stoppedTimer += FIXED_DT;
-      const onArrival =
-        ac.x >= t.arrivalStart - 6 &&
-        ac.x <= t.arrivalEnd + 6 &&
-        ac.surface === 'arrival-runway';
+      const onArrival = isInfinity
+        ? ac.surface === 'arrival-runway'
+        : ac.x >= t.arrivalStart - 6 &&
+          ac.x <= t.arrivalEnd + 6 &&
+          ac.surface === 'arrival-runway';
       const requiredStopTime = onArrival ? 0.65 : 0.9;
       if (world.stoppedTimer >= requiredStopTime) {
         concludeFlight(world, onArrival ? 'normal_landing' : 'emergency_landing');
@@ -370,6 +417,14 @@ export function stepFlightFixed(
     }
   }
 
+  // 0. Infinity Mode living-world simulation (floating origin, 20-min day clock, chunks, weather, traffic/TCAS, ATC)
+  if (world.infinity) {
+    shiftInfinityOriginIfNeeded(world);
+    stepInfinityEnvironment(world, dt);
+    stepInfinityTrafficAndTcas(world, dt);
+    stepInfinityAtc(world, dt);
+  }
+
   // Resolve control authority: Miltron AI Bot > Commercial Autopilot > Manual Pilot
   let effectiveInputs = inputs;
   if (world.miltron.enabled) {
@@ -394,14 +449,26 @@ export function stepFlightFixed(
     effectiveInputs = applyAutopilotToInputs(world, inputs, dt);
   }
 
-  // 1. Physics integration
+  // 1. Physics integration (Infinity uses exact same aerodynamic engine with infinite fuel & live atmosphere)
+  const inf = world.infinity;
   const events = stepAircraftPhysics(
     world.aircraft,
     world.config,
     world.terrain,
     effectiveInputs,
     dt,
-    world.simTime
+    world.simTime,
+    inf
+      ? {
+          infiniteFuel: true,
+          atmosphereOverride: {
+            wx: inf.atmosphere.wx,
+            wy: inf.atmosphere.wy,
+            turbulenceLevel: inf.atmosphere.turbulenceLevel,
+            airDensityMultiplier: inf.atmosphere.airDensityMultiplier,
+          },
+        }
+      : undefined
   );
 
   // Track discrete audio spikes for the frame renderer/audio bridge
@@ -444,17 +511,18 @@ export function stepFlightFixed(
   }
   const oscillationLevel = clamp(world.oscillationTimer / 1.5, 0, 1);
 
-  const wind = sampleWind(world.terrain, ac.x, ac.y, world.simTime);
+  const wind = inf ? inf.atmosphere : sampleWind(world.terrain, ac.x, ac.y, world.simTime);
   const elevatorDeltaRate = Math.abs(ac.elevator - prevElevator) / Math.max(0.001, dt);
 
-  // 3. Cockpit warning system
+  // 3. Cockpit warning system (LOW_FUEL suppressed strictly in Infinity Mode)
   updateWarningSystem(
     world.warnings,
     ac,
     world.config,
     world.terrain,
     world.phase,
-    dt
+    dt,
+    inf !== null
   );
 
   // 4. Passenger simulation (10 Hz update, plus immediate update on impacts/crash)

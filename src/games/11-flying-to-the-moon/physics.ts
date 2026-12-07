@@ -233,6 +233,16 @@ export function createInitialAircraftState(
   };
 }
 
+export type PhysicsStepOptions = {
+  infiniteFuel?: boolean;
+  atmosphereOverride?: {
+    wx: number;
+    wy: number;
+    turbulenceLevel: number;
+    airDensityMultiplier: number;
+  };
+};
+
 /**
  * Advances the 2D aircraft physical simulation by one fixed timestep using
  * semi-implicit (symplectic) Euler integration.
@@ -243,7 +253,8 @@ export function stepAircraftPhysics(
   terrain: TerrainProfile,
   inputs: FlightControlInputs,
   dt: number,
-  simTime: number
+  simTime: number,
+  options?: PhysicsStepOptions
 ): PhysicsStepEvents {
   const events: PhysicsStepEvents = {
     touchdownImpactSpeed: 0,
@@ -333,8 +344,10 @@ export function stepAircraftPhysics(
   );
 
   // 2. Engine spool dynamics, fuel consumption, forward & reverse thrust
-  const airDensity = computeAirDensity(ac.y);
-  const canRun = ac.fuelMass > 0 && ac.engineCondition > 0.08;
+  const infiniteFuel = Boolean(options?.infiniteFuel);
+  const densityMult = options?.atmosphereOverride?.airDensityMultiplier ?? 1.0;
+  const airDensity = computeAirDensity(ac.y) * densityMult;
+  const canRun = (infiniteFuel || ac.fuelMass > 0) && ac.engineCondition > 0.08;
   if (!canRun && ac.engineRunning) {
     ac.engineRunning = false;
     events.engineFailedNow = true;
@@ -354,13 +367,18 @@ export function stepAircraftPhysics(
     const tau = targetRpm >= ac.rpm ? config.spoolUpTime : config.spoolDownTime;
     ac.rpm = clamp(ac.rpm + ((targetRpm - ac.rpm) / Math.max(0.05, tau)) * dt, 0, 1);
 
-    // Fuel consumption proportional to power output
-    const fuelBurn = config.maxFuelFlow * (0.035 + 0.965 * Math.pow(ac.rpm, 1.2)) * dt;
-    ac.fuelMass = Math.max(0, ac.fuelMass - fuelBurn);
-    if (ac.fuelMass <= 0 && ac.engineRunning) {
-      ac.engineRunning = false;
-      ac.reverseThrust = false;
-      events.engineFailedNow = true;
+    if (infiniteFuel) {
+      // Physically stable fuel mass in Infinity Mode (never runs out, no artificial infinite mass reduction)
+      ac.fuelMass = ac.initialFuelMass;
+    } else {
+      // Fuel consumption proportional to power output
+      const fuelBurn = config.maxFuelFlow * (0.035 + 0.965 * Math.pow(ac.rpm, 1.2)) * dt;
+      ac.fuelMass = Math.max(0, ac.fuelMass - fuelBurn);
+      if (ac.fuelMass <= 0 && ac.engineRunning) {
+        ac.engineRunning = false;
+        ac.reverseThrust = false;
+        events.engineFailedNow = true;
+      }
     }
   } else {
     // Windmill / spool down to zero when fuel exhausted or engine failed
@@ -383,7 +401,7 @@ export function stepAircraftPhysics(
   const thrustY = thrustMag * sinT;
 
   // 3. Relative air velocity & Angle of Attack
-  const wind = sampleWind(terrain, ac.x, ac.y, simTime);
+  const wind = options?.atmosphereOverride ?? sampleWind(terrain, ac.x, ac.y, simTime);
   const vAirX = ac.vx - wind.wx;
   const vAirY = ac.vy - wind.wy;
   const airspeed = Math.hypot(vAirX, vAirY);

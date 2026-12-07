@@ -17,6 +17,10 @@ export type FlightAudioUpdate = {
   atcCue?: AtcMessage | null;
   raCue?: RadioAltimeterCalloutId | null;
   apDisconnectCue?: boolean;
+  rainIntensity?: number;
+  turbulenceLevel?: number;
+  thunderCue?: number;
+  tcasCue?: { phrase: string; urgency: 'ta' | 'ra' | 'clear' } | null;
   impactSpeed: number;
   impactSurface: SurfaceType | null;
   tailStrike: boolean;
@@ -62,10 +66,9 @@ const SPOKEN_RA_PHRASES: Readonly<
  * - Aerodynamic slipstream: low fuselage airflow + high canopy wind hiss (remains active after engine shutdown)
  * - Stall buffet & stick-shaker: low-frequency modulated airflow flutter
  * - Landing gear: touchdown rubber tire chirp (on paved runways) + hydraulic strut thump + rolling & braking rumble
+ * - Environmental weather: canopy rain pattering, turbulence airframe modulation, and distant thunder rumbles
  * - Dynamic passenger cabin: pressurized air-pack hum, murmur, sudden gasps, panic tension, emergency silence
- * - ATC Tower VHF radio: PTT mic-key click, bandpass-filtered AM carrier static bed, distinct controller voice,
- *   and closing squelch tail
- * - GPWS Mode 6 Radio Altimeter callouts (2500..10 ft, Minimums, Retard) & priority cockpit warnings via
+ * - ATC Tower VHF radio, TCAS traffic advisories & GPWS Mode 6 Radio Altimeter callouts via
  *   original Web Audio synthesis paired with local offline Web Speech API with strict priority interruption.
  */
 export class FlightAudioSystem {
@@ -104,6 +107,11 @@ export class FlightAudioSystem {
   private windHighSource: AudioBufferSourceNode | null = null;
   private windHighFilter: BiquadFilterNode | null = null;
   private windHighGain: GainNode | null = null;
+
+  // Canopy rain ambience (Infinity Mode dynamic precipitation)
+  private rainSource: AudioBufferSourceNode | null = null;
+  private rainFilter: BiquadFilterNode | null = null;
+  private rainGain: GainNode | null = null;
 
   // Stall buffet & stick-shaker LFO-modulated voice
   private buffetSource: AudioBufferSourceNode | null = null;
@@ -362,6 +370,25 @@ export class FlightAudioSystem {
       this.windHighSource = windHighSrc;
       this.windHighFilter = windHighFilter;
       this.windHighGain = windHighGain;
+
+      // 2b. Canopy rain pattering noise bed (Infinity Mode precipitation)
+      const rainSrc = ctx.createBufferSource();
+      rainSrc.buffer = this.noiseBuffer;
+      rainSrc.loop = true;
+      const rainFilter = ctx.createBiquadFilter();
+      rainFilter.type = 'bandpass';
+      rainFilter.frequency.value = 2400;
+      rainFilter.Q.value = 0.85;
+      const rainGain = ctx.createGain();
+      rainGain.gain.value = 0;
+      rainSrc.connect(rainFilter);
+      rainFilter.connect(rainGain);
+      rainGain.connect(master);
+      rainSrc.start();
+
+      this.rainSource = rainSrc;
+      this.rainFilter = rainFilter;
+      this.rainGain = rainGain;
 
       // 3. Stall Aerodynamic Buffet & Stick-Shaker Rattle
       const bufSrc = ctx.createBufferSource();
@@ -1142,29 +1169,37 @@ export class FlightAudioSystem {
     const groundCushion =
       !ac.onGround && !ac.crashed && ac.agl < 22 ? clamp((22 - ac.agl) / 22, 0, 1) * 0.22 : 0;
     const spoilerRumble = !ac.crashed ? ac.spoilers * 0.12 : 0;
+    const turbMod = clamp(state.turbulenceLevel ?? 0, 0, 1);
+    const rainLevel = clamp(state.rainIntensity ?? 0, 0, 1);
     if (this.windLowFilter && this.windLowGain) {
       this.windLowFilter.frequency.setTargetAtTime(
-        190 + speedNorm * 290 - groundCushion * 45 - spoilerRumble * 220,
+        190 + speedNorm * 290 - groundCushion * 45 - spoilerRumble * 220 + turbMod * 55,
         now,
         0.06
       );
       this.windLowGain.gain.setTargetAtTime(
-        ac.crashed ? 0 : speedSq * (0.16 + groundCushion * 0.08 + spoilerRumble),
+        ac.crashed ? 0 : speedSq * (0.16 + groundCushion * 0.08 + spoilerRumble + turbMod * 0.09),
         now,
         0.06
       );
     }
     if (this.windHighFilter && this.windHighGain) {
-      this.windHighFilter.frequency.setTargetAtTime(950 + speedNorm * 1650, now, 0.06);
-      this.windHighGain.gain.setTargetAtTime(ac.crashed ? 0 : speedSq * 0.095, now, 0.06);
+      this.windHighFilter.frequency.setTargetAtTime(950 + speedNorm * 1650 + turbMod * 260, now, 0.06);
+      this.windHighGain.gain.setTargetAtTime(ac.crashed ? 0 : speedSq * (0.095 + turbMod * 0.045), now, 0.06);
+    }
+    if (this.rainFilter && this.rainGain) {
+      const rainVol = ac.crashed ? 0 : rainLevel * (0.045 + speedNorm * 0.045);
+      this.rainFilter.frequency.setTargetAtTime(1900 + rainLevel * 1400 + speedNorm * 500, now, 0.08);
+      this.rainGain.gain.setTargetAtTime(rainVol, now, 0.12);
     }
 
-    // 3. Stall aerodynamic buffet / stick-shaker rattle
+    // 3. Stall aerodynamic buffet & turbulence airframe rumble
     if (this.buffetGain && this.buffetLfoGain && this.buffetLfo) {
       const sep = ac.onGround || ac.crashed ? 0 : clamp((ac.forces.flowSeparation - 0.18) / 0.82, 0, 1);
       const airScale = clamp(ac.airspeed / 48, 0, 1);
-      const buffetVol = sep * airScale * 0.26;
-      this.buffetLfo.frequency.setTargetAtTime(16 + sep * 8, now, 0.04);
+      const turbRumble = ac.onGround || ac.crashed ? 0 : Math.max(0, turbMod - 0.35) * airScale * 0.12;
+      const buffetVol = Math.max(sep * airScale * 0.26, turbRumble);
+      this.buffetLfo.frequency.setTargetAtTime(12 + sep * 12 + turbMod * 4, now, 0.04);
       this.buffetGain.gain.setTargetAtTime(buffetVol, now, 0.04);
       this.buffetLfoGain.gain.setTargetAtTime(buffetVol * 0.72, now, 0.04);
     }
@@ -1257,6 +1292,9 @@ export class FlightAudioSystem {
       this.playCabinGasp(ctx, state.gaspImpulse);
       this.gaspCooldown = 0.9;
     }
+    if (state.thunderCue && state.thunderCue > 0.05) {
+      this.playDistantThunder(ctx, state.thunderCue);
+    }
     if (state.apDisconnectCue) {
       this.playAutopilotDisconnect();
     }
@@ -1264,10 +1302,86 @@ export class FlightAudioSystem {
       if (!state.apDisconnectCue) {
         this.playWarningCue(ctx, state.warningCue);
       }
+    } else if (state.tcasCue && !state.apDisconnectCue) {
+      this.playTcasCue(ctx, state.tcasCue);
     } else if (state.raCue && !state.apDisconnectCue) {
       this.playRadioAltimeterCue(ctx, state.raCue);
     } else if (state.atcCue && !state.apDisconnectCue) {
       this.playAtcCue(ctx, state.atcCue);
+    }
+  }
+
+  private playDistantThunder(ctx: AudioContext, intensity: number): void {
+    if (!this.masterGain || !this.noiseBuffer) return;
+    const now = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    src.loop = true;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(165 + intensity * 120, now);
+    filter.frequency.exponentialRampToValueAtTime(52, now + 2.8);
+
+    const gain = ctx.createGain();
+    const peak = clamp(intensity * 0.24, 0.05, 0.26);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(peak, now + 0.14);
+    gain.gain.exponentialRampToValueAtTime(peak * 0.45, now + 1.1);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 3.0);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain);
+    src.start(now);
+    src.stop(now + 3.1);
+  }
+
+  private playTcasCue(
+    ctx: AudioContext,
+    cue: { phrase: string; urgency: 'ta' | 'ra' | 'clear' }
+  ): void {
+    if (!this.masterGain) return;
+    const now = ctx.currentTime;
+    const freqs =
+      cue.urgency === 'ra'
+        ? [880, 1175]
+        : cue.urgency === 'clear'
+          ? [660, 880]
+          : [740, 740];
+    freqs.forEach((f, idx) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      const t0 = now + idx * 0.11;
+      osc.frequency.setValueAtTime(f, t0);
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.linearRampToValueAtTime(cue.urgency === 'ra' ? 0.11 : 0.075, t0 + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.10);
+      osc.connect(g);
+      g.connect(this.masterGain!);
+      osc.start(t0);
+      osc.stop(t0 + 0.11);
+    });
+
+    if (
+      this.warningSpeechLockTimer <= 0 &&
+      amcAudio.getEffectiveVolume() > 0 &&
+      typeof window !== 'undefined' &&
+      'speechSynthesis' in window
+    ) {
+      try {
+        window.speechSynthesis.cancel();
+        const utt = new SpeechSynthesisUtterance(cue.phrase);
+        if (this.preferredVoice) utt.voice = this.preferredVoice;
+        utt.lang = this.preferredVoice?.lang || 'en-US';
+        utt.rate = cue.urgency === 'ra' ? 1.14 : 1.06;
+        utt.pitch = cue.urgency === 'ra' ? 0.94 : 0.88;
+        utt.volume = clamp(amcAudio.getEffectiveVolume() * 0.95, 0, 1);
+        window.speechSynthesis.speak(utt);
+      } catch {
+        // Ignore speech synthesis errors on headless browsers.
+      }
     }
   }
 
@@ -1291,6 +1405,7 @@ export class FlightAudioSystem {
       this.exhaustSource,
       this.windLowSource,
       this.windHighSource,
+      this.rainSource,
       this.buffetSource,
       this.buffetLfo,
       this.rollSource,
@@ -1318,6 +1433,8 @@ export class FlightAudioSystem {
       this.windLowGain,
       this.windHighFilter,
       this.windHighGain,
+      this.rainFilter,
+      this.rainGain,
       this.buffetFilter,
       this.buffetLfoGain,
       this.buffetGain,
@@ -1354,6 +1471,9 @@ export class FlightAudioSystem {
     this.windHighSource = null;
     this.windHighFilter = null;
     this.windHighGain = null;
+    this.rainSource = null;
+    this.rainFilter = null;
+    this.rainGain = null;
     this.buffetSource = null;
     this.buffetFilter = null;
     this.buffetLfo = null;

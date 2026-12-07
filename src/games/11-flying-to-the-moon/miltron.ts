@@ -194,9 +194,11 @@ export function computeMiltronInputs(
   const recoverable = assessMiltronRecoverability(world);
   m.recoverable = recoverable;
 
-  const distToRunwayStart = t.arrivalStart - ac.x;
-  const distToAim = t.arrivalStart + p.aimPointOffsetM - ac.x;
-  const aimElev = t.arrivalElevation + 2.15;
+  const inf = world.infinity;
+  const hasArrival = inf ? Boolean(t.hasAssignedArrival && inf.atc.assignedAirport) : true;
+  const distToRunwayStart = hasArrival ? t.arrivalStart - ac.x : Infinity;
+  const distToAim = hasArrival ? t.arrivalStart + p.aimPointOffsetM - ac.x : Infinity;
+  const aimElev = hasArrival ? t.arrivalElevation + 2.15 : 0;
   const heightAboveArrival = ac.y - aimElev;
   const gsTan = Math.tan(p.glideslopeDeg * DEG_TO_RAD);
   const gsBeamY = aimElev + Math.max(0, distToAim) * gsTan;
@@ -207,23 +209,48 @@ export function computeMiltronInputs(
   const groundSpeed = Math.max(20, ac.vx);
   const fpa = Math.atan2(ac.vy, Math.max(12, ac.vx));
 
+  const scanEndX = hasArrival
+    ? Math.min(t.arrivalStart - 750, ac.x + 3400)
+    : ac.x + 3200;
   const peakRouteTerrain = sampleMaxTerrainAhead(
     world,
-    Math.max(ac.x, t.departureEnd),
-    t.arrivalStart - 750,
+    Math.max(ac.x, inf ? ac.x : t.departureEnd),
+    Math.max(ac.x + 200, scanEndX),
     40
   );
-  const cruiseAltM = Math.max(
-    peakRouteTerrain + p.climbMarginAboveTerrainM,
-    t.arrivalElevation + 228,
+
+  // Infinity weather awareness: smoothly climb above approaching storm cores when physically feasible
+  let stormAvoidBumpM = 0;
+  if (inf && !hasArrival) {
+    const globalX = inf.originOffsetX + ac.x;
+    for (let i = 0; i < inf.weatherRegions.length; i += 1) {
+      const reg = inf.weatherRegions[i];
+      if (reg.type !== 'thunderstorm' && reg.type !== 'severe-convective') continue;
+      const aheadDist = reg.worldCenterX - globalX;
+      if (aheadDist > -reg.radiusM && aheadDist < reg.radiusM + 2600) {
+        stormAvoidBumpM = Math.max(stormAvoidBumpM, 210 * reg.intensity);
+      }
+    }
+  }
+
+  let cruiseAltM = Math.max(
+    peakRouteTerrain + p.climbMarginAboveTerrainM + stormAvoidBumpM,
+    hasArrival ? t.arrivalElevation + 228 : 265,
     t.departureElevation + 215
   );
+  if (inf) {
+    cruiseAltM = clamp(cruiseAltM, 250, 640);
+    if (hasArrival && inf.atc.assignedAltitudeM !== null && distToRunwayStart > 2600) {
+      cruiseAltM = Math.max(peakRouteTerrain + 95, inf.atc.assignedAltitudeM);
+    }
+  }
 
   // Near-ahead terrain clearance scan keeps AGL > 65m until strictly inside stabilized final (< 1180m)
+  const localScanEnd = hasArrival ? Math.min(ac.x + 850, t.arrivalStart - 220) : ac.x + 950;
   const localPeakAhead = sampleMaxTerrainAhead(
     world,
     ac.x - 10,
-    Math.min(ac.x + 850, t.arrivalStart - 220),
+    Math.max(ac.x + 60, localScanEnd),
     30
   );
   const terrainFloorM =
@@ -233,18 +260,24 @@ export function computeMiltronInputs(
         ? localPeakAhead + 36
         : t.arrivalElevation + 4;
 
-  const altToLose = Math.max(0, ac.altitude - (t.arrivalElevation + 95));
-  const windFactor = clamp(1 + t.baseWindX / 40, 0.80, 1.32);
-  const todDistM = clamp(
-    1850 + (altToLose / Math.tan(p.descentSlopeDeg * DEG_TO_RAD)) * windFactor,
-    2150,
-    Math.max(2650, (t.arrivalStart - t.departureEnd) * 0.64)
-  );
+  const altToLose = hasArrival ? Math.max(0, ac.altitude - (t.arrivalElevation + 95)) : 0;
+  const effWindX = inf ? inf.atmosphere.wx : t.baseWindX;
+  const windFactor = clamp(1 + effWindX / 40, 0.80, 1.32);
+  const todDistM = hasArrival
+    ? clamp(
+        1850 + (altToLose / Math.tan(p.descentSlopeDeg * DEG_TO_RAD)) * windFactor,
+        2150,
+        inf ? 4800 : Math.max(2650, (t.arrivalStart - t.departureEnd) * 0.64)
+      )
+    : 0;
 
   // --- 1. Mode Selection ---
   let mode: MiltronMode;
-  const nearDepartureRunway = ac.x <= t.departureEnd + 90;
-  const overArrivalRunway = ac.x >= t.arrivalStart - 35 && ac.x <= t.arrivalEnd + 80;
+  const nearDepartureRunway = !inf
+    ? ac.x <= t.departureEnd + 90
+    : inf.originOffsetX === 0 && ac.x <= t.departureEnd + 90;
+  const overArrivalRunway =
+    hasArrival && ac.x >= t.arrivalStart - 35 && ac.x <= t.arrivalEnd + 80;
   const severeStall =
     !ac.onGround &&
     (ac.stalled || ac.angleOfAttack > cfg.criticalAoaPos - 2.6 * DEG_TO_RAD);
@@ -260,9 +293,11 @@ export function computeMiltronInputs(
       (world.warnings.active.TERRAIN && ac.agl < 62) ||
       (ac.altitude < terrainFloorM - 20 && ac.vy < 0.8));
 
+  const infinityGoAround = Boolean(inf && inf.atc.status === 'go-around' && !ac.onGround);
+
   if (!recoverable) {
     mode = 'UNRECOVERABLE';
-  } else if (ac.onGround && (world.telemetry.takeoffCompleted || ac.x > t.departureEnd + 80)) {
+  } else if (ac.onGround && (world.telemetry.takeoffCompleted || (!nearDepartureRunway && ac.x > t.departureEnd + 80))) {
     mode = 'ROLLOUT';
   } else if (ac.onGround && nearDepartureRunway) {
     mode = 'TAKEOFF';
@@ -272,7 +307,10 @@ export function computeMiltronInputs(
   } else if (m.recoveryTimer > 0 && !overArrivalRunway && distToRunwayStart > 1600) {
     m.recoveryTimer = Math.max(0, m.recoveryTimer - dt);
     mode = 'UPSET_RECOVERY';
+  } else if (infinityGoAround) {
+    mode = 'GO_AROUND';
   } else if (
+    hasArrival &&
     !ac.onGround &&
     ac.x >= t.arrivalStart - 130 &&
     ac.x <= t.arrivalEnd - 170 &&
@@ -281,26 +319,29 @@ export function computeMiltronInputs(
   ) {
     mode = 'FLARE';
   } else if (
+    hasArrival &&
     !ac.onGround &&
     ac.x > t.arrivalEnd - 220 &&
     heightAboveArrival > 14
   ) {
     mode = 'GO_AROUND';
   } else if (
+    hasArrival &&
     !ac.onGround &&
     distToRunwayStart <= 2400 &&
     ac.x < t.arrivalEnd - 150
   ) {
     mode = 'APPROACH';
   } else if (
+    hasArrival &&
     !ac.onGround &&
     distToRunwayStart <= todDistM &&
-    ac.x > t.departureEnd + 350
+    (!nearDepartureRunway && (ac.x > t.departureEnd + 350 || (inf?.originOffsetX ?? 0) > 0))
   ) {
     mode = 'DESCENT';
   } else if (
     !ac.onGround &&
-    (ac.agl < 65 || ac.altitude < cruiseAltM - 35 || ac.x < t.departureEnd + 750)
+    (ac.agl < 65 || ac.altitude < cruiseAltM - 35 || (nearDepartureRunway && ac.x < t.departureEnd + 750))
   ) {
     mode = 'CLIMB';
   } else {
@@ -411,10 +452,27 @@ export function computeMiltronInputs(
 
       const altErr = targetAltM - ac.altitude;
       const maxClimbVs = risingTerrainAhead ? 8.6 : 6.2;
-      const desiredVs = clamp(altErr * 0.14, risingTerrainAhead ? 5.2 : 1.8, maxClimbVs);
-      targetPitchRad = vsToPitch(desiredVs, -2, risingTerrainAhead ? 13.2 : p.climbPitchMaxDeg);
-      desiredThrottle = holdSpeedThrottle(targetSpeedMps, 0.96, 0.42);
-      if (risingTerrainAhead || (altErr > 55 && ac.airspeed < targetSpeedMps + 4)) {
+      let desiredVs = clamp(altErr * 0.14, risingTerrainAhead ? 5.2 : 1.8, maxClimbVs);
+      if (inf && inf.tcas.conflict && inf.tcas.activeType !== 'NONE' && ac.agl > 55 && !risingTerrainAhead) {
+        const adv = inf.tcas;
+        if (
+          (adv.activeType === 'CLIMB' ||
+            adv.activeType === 'DESCEND' ||
+            adv.activeType === 'MAINTAIN_VS') &&
+          adv.recommendedVsMps !== null
+        ) {
+          const safeVs =
+            adv.recommendedVsMps < 0 && ac.altitude < terrainFloorM + 35
+              ? Math.max(0, adv.recommendedVsMps)
+              : adv.recommendedVsMps;
+          desiredVs = clamp(safeVs, -4.5, 6.2);
+        } else if (adv.activeType === 'ADJUST_SPEED' && adv.recommendedSpeedDeltaMps !== null) {
+          targetSpeedMps = clamp(targetSpeedMps + adv.recommendedSpeedDeltaMps, 58, 92);
+        }
+      }
+      targetPitchRad = vsToPitch(desiredVs, desiredVs < 0 ? -7.0 : -2, risingTerrainAhead ? 13.2 : p.climbPitchMaxDeg);
+      desiredThrottle = holdSpeedThrottle(targetSpeedMps, 0.96, 0.25);
+      if (risingTerrainAhead || (altErr > 55 && desiredVs > 1.5 && ac.airspeed < targetSpeedMps + 4)) {
         desiredThrottle = Math.max(desiredThrottle, risingTerrainAhead ? 0.95 : 0.85);
       }
       break;
@@ -427,10 +485,43 @@ export function computeMiltronInputs(
       targetAltM = Math.max(cruiseAltM, terrainFloorM + 20);
       targetSpeedMps = p.cruiseSpeedMps;
 
+      // Infinity turbulence & ATC speed management (no unnecessary maneuvers during peaceful phenomena)
+      if (inf) {
+        if (inf.atmosphere.turbulenceLevel > 0.34) {
+          targetSpeedMps = Math.min(targetSpeedMps, 66.5);
+        }
+        if (hasArrival && inf.atc.assignedSpeedKt !== null) {
+          targetSpeedMps = Math.min(targetSpeedMps, inf.atc.assignedSpeedKt / 1.94384449);
+        }
+      }
+
       const altErr = targetAltM - ac.altitude;
-      const desiredVs = clamp(altErr * p.cruiseAltGain, p.cruiseMinVsMps, p.cruiseMaxVsMps);
-      targetPitchRad = vsToPitch(desiredVs, -6.5, 8.5);
-      desiredThrottle = holdSpeedThrottle(targetSpeedMps, 0.88, 0.04);
+      let desiredVs = clamp(altErr * p.cruiseAltGain, p.cruiseMinVsMps, p.cruiseMaxVsMps);
+
+      // Predictive TCAS compliance in Infinity Mode (through pure aerodynamic pitch & thrust controls)
+      if (inf && inf.tcas.conflict && inf.tcas.activeType !== 'NONE') {
+        const adv = inf.tcas;
+        if (
+          (adv.activeType === 'CLIMB' ||
+            adv.activeType === 'DESCEND' ||
+            adv.activeType === 'MAINTAIN_VS') &&
+          adv.recommendedVsMps !== null
+        ) {
+          const safeVs =
+            adv.recommendedVsMps < 0 && ac.altitude < terrainFloorM + 35
+              ? Math.max(0, adv.recommendedVsMps)
+              : adv.recommendedVsMps;
+          desiredVs = clamp(safeVs, -5.0, 5.5);
+          if (desiredVs > 1.5) {
+            targetSpeedMps = Math.max(targetSpeedMps, 74);
+          }
+        } else if (adv.activeType === 'ADJUST_SPEED' && adv.recommendedSpeedDeltaMps !== null) {
+          targetSpeedMps = clamp(targetSpeedMps + adv.recommendedSpeedDeltaMps, 58, 92);
+        }
+      }
+
+      targetPitchRad = vsToPitch(desiredVs, -7.5, 9.5);
+      desiredThrottle = holdSpeedThrottle(targetSpeedMps, 0.92, 0.04);
       break;
     }
 
