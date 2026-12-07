@@ -3,7 +3,7 @@ import {
   type AmcGameDefinition,
   type SecurityRejectionReason,
 } from '../types/amc';
-import { EmptyCartridgeIcon, ExportSaveIcon, ImportSaveIcon } from './icons/AmcIcons';
+import { EmptyCartridgeIcon, ExportSaveIcon, ImportSaveIcon, MusicNoteIcon } from './icons/AmcIcons';
 import { SecurityAlertModal } from './SecurityAlertModal';
 import { amcAudio } from '../core/audioSynth';
 import { exportMemory, importMemory } from '../core/memoryStore';
@@ -12,6 +12,7 @@ import { MAX_SAVE_BYTES, MemoryError, memoryFailure } from '../core/saveSecurity
 type CatalogViewProps = {
   games: readonly AmcGameDefinition[];
   onSelectGame: (game: AmcGameDefinition) => void;
+  onOpenMusic: () => void;
 };
 
 const MIN_CATALOG_SLOTS = 12;
@@ -26,7 +27,7 @@ const COOL_CARTRIDGE_ACCENTS: readonly string[] = [
   'text-[#059669] hover:border-[#6EE7B7]',
 ];
 
-export const CatalogView: FC<CatalogViewProps> = ({ games, onSelectGame }) => {
+export const CatalogView: FC<CatalogViewProps> = ({ games, onSelectGame, onOpenMusic }) => {
   const memoryBusy = useRef(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [nudgedSlot, setNudgedSlot] = useState<number | null>(null);
@@ -198,6 +199,21 @@ export const CatalogView: FC<CatalogViewProps> = ({ games, onSelectGame }) => {
           className="amc-keycap amc-key-press w-11 h-11 rounded-full border border-[#CBD5E1] text-[#334155] flex items-center justify-center hover:text-[#2563EB] hover:border-[#93C5FD] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] cursor-pointer"
         >
           <ImportSaveIcon className="w-5 h-5" />
+        </button>
+
+        <div className="h-5 w-px bg-[#CBD5E1]" aria-hidden="true" />
+
+        <button
+          type="button"
+          aria-label="Music"
+          onClick={() => {
+            amcAudio.click();
+            amcAudio.haptic(6);
+            onOpenMusic();
+          }}
+          className="amc-keycap amc-key-press w-11 h-11 rounded-full border border-[#CBD5E1] text-[#334155] flex items-center justify-center hover:text-[#2563EB] hover:border-[#93C5FD] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] cursor-pointer"
+        >
+          <MusicNoteIcon className="w-5 h-5" />
         </button>
       </div>
 

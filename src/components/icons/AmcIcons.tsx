@@ -165,6 +165,14 @@ export const ImportSaveIcon: FC<IconProps> = ({ className = 'w-5 h-5' }) => (
   </svg>
 );
 
+export const MusicNoteIcon: FC<IconProps> = ({ className = 'w-5 h-5' }) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className={`pointer-events-none ${className}`} aria-hidden="true">
+    <path d="M9 18V5l12-2v13" />
+    <circle cx="6" cy="18" r="3" />
+    <circle cx="18" cy="16" r="3" />
+  </svg>
+);
+
 export type LayoutIconVariant = 'dpad-ab' | 'dpad-dot' | 'wrench-tool' | 'dual-dots';
 
 export const LayoutControlIcon: FC<{ variant: LayoutIconVariant; className?: string }> = ({

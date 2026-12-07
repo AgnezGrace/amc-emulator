@@ -3,6 +3,7 @@ import { loadInstalledGames } from './games/registry';
 import type { AmcGameDefinition, AppPhase } from './types/amc';
 import { SplashView } from './components/SplashView';
 import { CatalogView } from './components/CatalogView';
+import { MusicView } from './components/MusicView';
 import { PlayerSelectView } from './components/PlayerSelectView';
 import { ConsoleHost } from './components/ConsoleHost';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -71,7 +72,16 @@ export default function App() {
           )}
 
           {phase === 'catalog' && (
-            <CatalogView key="catalog" games={games} onSelectGame={handleSelectGame} />
+            <CatalogView
+              key="catalog"
+              games={games}
+              onSelectGame={handleSelectGame}
+              onOpenMusic={() => setPhase('music')}
+            />
+          )}
+
+          {phase === 'music' && (
+            <MusicView key="music" onBack={() => setPhase('catalog')} />
           )}
 
           {phase === 'player-select' && selectedGame && (
