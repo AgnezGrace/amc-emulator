@@ -188,7 +188,9 @@ export function updateApproachGuidance(
   }
 
   // Glideslope deviation relative to textbook 3.5-deg approach to aiming point (+120m past threshold)
+  const hasArrival = terrain.hasAssignedArrival !== false;
   const glideslopeArmed =
+    hasArrival &&
     takeoffCompleted &&
     !ac.onGround &&
     distToAimPoint > 25 &&
@@ -217,8 +219,15 @@ export function updateApproachGuidance(
     return finish();
   }
 
-  // 1. ATC Tower Landing & Approach Notifications
-  if (!ac.onGround && !state.atcApproachNotified && distToThreshold <= 2400 && distToThreshold > 1420) {
+  // 1. Standard Scenario ATC Tower Notifications (in Infinity Mode, infinityAtc.ts owns VHF clearances)
+  const standardAtcEnabled = !terrain.infinityHeightSampler;
+  if (
+    standardAtcEnabled &&
+    !ac.onGround &&
+    !state.atcApproachNotified &&
+    distToThreshold <= 2400 &&
+    distToThreshold > 1420
+  ) {
     state.atcApproachNotified = true;
     const elevNote =
       terrain.arrivalElevation >= 15
@@ -243,7 +252,13 @@ export function updateApproachGuidance(
     );
   }
 
-  if (!ac.onGround && !state.atcClearedToLand && distToThreshold <= 1380 && distToThreshold > 40) {
+  if (
+    standardAtcEnabled &&
+    !ac.onGround &&
+    !state.atcClearedToLand &&
+    distToThreshold <= 1380 &&
+    distToThreshold > 40
+  ) {
     state.atcClearedToLand = true;
     state.atcApproachNotified = true; // Skip earlier descent call if already inside final
     const wind = formatWindPhrase(terrain.baseWindX);
@@ -265,7 +280,13 @@ export function updateApproachGuidance(
   // Long landing / missed approach advisory if still airborne past 70% of arrival runway
   const arrivalLen = Math.max(1, terrain.arrivalEnd - terrain.arrivalStart);
   const pastSafeTouchdownZone = ac.x > terrain.arrivalStart + arrivalLen * 0.7;
-  if (!ac.onGround && !state.atcOvershootNotified && pastSafeTouchdownZone && currentRaFeet > 25) {
+  if (
+    standardAtcEnabled &&
+    !ac.onGround &&
+    !state.atcOvershootNotified &&
+    pastSafeTouchdownZone &&
+    currentRaFeet > 25
+  ) {
     state.atcOvershootNotified = true;
     const passedEnd = ac.x > terrain.arrivalEnd;
     issueAtcMessage(

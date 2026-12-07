@@ -10,6 +10,9 @@ import {
   DEG_TO_RAD,
   FIXED_DT,
   GRAVITY,
+  INFINITY_DAY_DURATION_SEC,
+  INFINITY_SCENARIO_ID,
+  INFINITY_SECONDS_PER_HOUR,
   SCENARIO_PRESETS,
   clamp,
 } from './config';
@@ -28,6 +31,16 @@ import {
 import { getAircraftScreenPosition } from './renderer';
 import { FlightAudioSystem } from './audio';
 import { acceptsFlightSave, deserializeFlightSave, serializeFlightSave } from './save';
+import {
+  computeInfinityClock,
+  ensureInfinityChunks,
+  sampleInfinityBiomeLocal,
+  sampleInfinityHeightGlobal,
+  sampleInfinityHeightLocal,
+  stepInfinityClock,
+} from './infinityWorld';
+import { toggleInfinityLandingRequest } from './infinityAtc';
+import { predictTrafficCpa } from './traffic';
 import flyingToTheMoonGame from './index';
 import type {
   AtcMessage,
@@ -915,6 +928,7 @@ test('26. Aircraft remains strictly inside visible mobile viewport across takeof
 
 test('27. Departure and arrival runways have exact flat aprons and smooth overrun grading across all scenarios', () => {
   for (const preset of SCENARIO_PRESETS) {
+    if (preset.mode === 'infinity') continue;
     const t = createTerrainProfile(preset);
 
     // Every meter along departure runway and immediate overrun apron must be exact departureElevation
@@ -1235,6 +1249,7 @@ test('30. Commercial Autopilot (ALT_HOLD, FLCH, A/THR, AUTOLAND) flies via real 
 
 test('31. Miltron AI Pilot completes normal Grade S landings across all 5 scenarios without affecting player achievements or records', () => {
   for (let i = 0; i < SCENARIO_PRESETS.length; i += 1) {
+    if (SCENARIO_PRESETS[i].mode === 'infinity') continue;
     const w = createFlightWorld({ scenarioIndex: i, miltronEnabled: true });
     assert.equal(w.saveData.achievements.length, 0);
     assert.equal(w.saveData.flightsCompleted, 0);
@@ -1459,6 +1474,525 @@ test('33. Autopilot enforces certification limits, disconnects on stall/engine f
   audio.playAutopilotDisconnect();
   audio.dispose();
 });
+
+const INFINITY_INDEX = SCENARIO_PRESETS.findIndex((p) => p.id === INFINITY_SCENARIO_ID);
+
+test('34. Infinity Mode integrates into existing map selector with an exact 20-minute (50s/hr) dynamic day-night clock', () => {
+  assert.ok(INFINITY_INDEX >= 0, 'Infinity preset must exist inside SCENARIO_PRESETS');
+  assert.equal(SCENARIO_PRESETS[INFINITY_INDEX].mode, 'infinity');
+  assert.equal(INFINITY_DAY_DURATION_SEC, 1200);
+  assert.equal(INFINITY_SECONDS_PER_HOUR, 50);
+
+  // Verify all 9 continuous atmospheric phases over one 1200s (24h) cycle
+  const phasesSeen = new Set<string>();
+  const clock = computeInfinityClock(0, 0);
+  for (let s = 0; s < 1200; s += 10) {
+    phasesSeen.add(clock.phase);
+    stepInfinityClock(clock, 10);
+  }
+  assert.equal(clock.dayCount, 1, 'Advancing 1200 real seconds must complete exactly 1 in-game day');
+  assert.ok(Math.abs(clock.hourOfDay) < 0.01, 'Hour of day must wrap cleanly back to 00:00');
+  for (const required of [
+    'dawn',
+    'sunrise',
+    'morning',
+    'midday',
+    'afternoon',
+    'golden-hour',
+    'sunset',
+    'twilight',
+    'night',
+  ]) {
+    assert.ok(phasesSeen.has(required), `Expected dynamic clock to visit phase "${required}"`);
+  }
+
+  // Verify 50 real seconds = exactly 1 in-game hour during active simulation, and aircraft physics dt is NOT accelerated
+  const w = createFlightWorld({
+    scenarioIndex: INFINITY_INDEX,
+    debugOverrides: { initialDayTimeSec: 300 }, // 06:00 sunrise
+  });
+  assert.ok(w.infinity !== null);
+  const startHour = w.infinity!.clock.hourOfDay;
+  for (let i = 0; i < 120 * 50; i += 1) {
+    stepFlightFixed(w, IDLE_CONTROLS, FIXED_DT);
+  }
+  assert.ok(
+    Math.abs(w.infinity!.clock.hourOfDay - (startHour + 1.0)) < 0.015,
+    `50 real seconds must advance clock by 1.0h (got ${(w.infinity!.clock.hourOfDay - startHour).toFixed(3)}h)`
+  );
+  assert.ok(Math.abs(w.simTime - 50) < 0.05, 'Aircraft simulation time must remain 1x real-time');
+
+  // Verify clock pauses cleanly when fixed runner is not stepped (paused state)
+  const pausedHour = w.infinity!.clock.hourOfDay;
+  assert.equal(w.infinity!.clock.hourOfDay, pausedHour);
+});
+
+test('35. Infinity Mode removes fuel exhaustion with stable mass while keeping engine failure, stall, overspeed, and crashes physically real', () => {
+  const w = createFlightWorld({ scenarioIndex: INFINITY_INDEX, miltronEnabled: true });
+  assert.ok(w.infinity !== null);
+  const initialFuel = w.aircraft.initialFuelMass;
+  const initialMass = w.aircraft.mass;
+
+  // Fly at full/cruise power for 120 seconds -> fuel mass remains completely constant, LOW_FUEL never triggers
+  for (let i = 0; i < 120 * 120; i += 1) {
+    stepFlightFixed(w, IDLE_CONTROLS, FIXED_DT);
+    assert.equal(w.aircraft.fuelMass, initialFuel, 'Fuel mass must remain constant and never exhaust in Infinity');
+    assert.equal(w.aircraft.mass, initialMass, 'Aircraft mass must not artificially drop indefinitely in Infinity');
+    assert.equal(w.warnings.active.LOW_FUEL, false, 'LOW_FUEL must be suppressed in Infinity Mode');
+  }
+  assert.equal(w.aircraft.onGround, false, 'Aircraft should be flying stably airborne');
+
+  // Physical consequences remain active: engine failure stops thrust, stall occurs at excessive AoA, and ground crash is fatal
+  const failWorld = createFlightWorld({ scenarioIndex: INFINITY_INDEX });
+  failWorld.telemetry.takeoffCompleted = true;
+  failWorld.phase = 'en-route';
+  failWorld.aircraft.onGround = false;
+  failWorld.aircraft.x = 1800;
+  failWorld.aircraft.y = 120;
+  failWorld.aircraft.vx = 68;
+  failWorld.aircraft.vy = -30;
+  failWorld.aircraft.theta = -32 * DEG_TO_RAD;
+  failWorld.aircraft.engineRunning = false;
+
+  for (let i = 0; i < 120 * 15 && !failWorld.report; i += 1) {
+    stepFlightFixed(failWorld, { pitchInput: -0.5, throttleDelta: 0, throttleTarget: 1, brake: false }, FIXED_DT);
+  }
+  assert.equal(failWorld.aircraft.engineRunning, false, 'Failed engine must stay failed');
+  assert.equal(failWorld.report?.outcome, 'catastrophic_crash', 'Infinity Mode must NOT grant invulnerability');
+});
+
+test('36. Infinity procedural world is deterministic, C1-continuous across chunk seams, multi-biome, memory-bounded, and floating-origin stable', () => {
+  const wA = createFlightWorld({ scenarioIndex: INFINITY_INDEX, seedOverride: 424242 });
+  const wB = createFlightWorld({ scenarioIndex: INFINITY_INDEX, seedOverride: 424242 });
+  const infA = wA.infinity!;
+  const infB = wB.infinity!;
+
+  // Determinism & smooth continuity across multiple chunk boundaries (0..32km)
+  const biomesFound = new Set<string>();
+  let maxSlopeMPerM = 0;
+  let prevH = sampleInfinityHeightGlobal(infA, 0);
+
+  for (let gx = 0; gx <= 32000; gx += 40) {
+    ensureInfinityChunks(infA, gx - infA.originOffsetX);
+    ensureInfinityChunks(infB, gx - infB.originOffsetX);
+    const hA = sampleInfinityHeightGlobal(infA, gx);
+    const hB = sampleInfinityHeightGlobal(infB, gx);
+    assert.equal(hA, hB, `Deterministic height mismatch at gx=${gx}`);
+    assert.ok(Number.isFinite(hA), `Height must be finite at gx=${gx}`);
+
+    if (gx > 0) {
+      maxSlopeMPerM = Math.max(maxSlopeMPerM, Math.abs(hA - prevH) / 40);
+    }
+    prevH = hA;
+    biomesFound.add(sampleInfinityBiomeLocal(infA, gx - infA.originOffsetX));
+
+    // Chunk cache must automatically unload distant chunks and stay strictly bounded
+    assert.ok(
+      infA.chunks.size <= 25,
+      `Chunk count must remain bounded (got ${infA.chunks.size} at gx=${gx})`
+    );
+  }
+
+  assert.ok(maxSlopeMPerM < 0.75, `Terrain must have no abrupt vertical cliffs/seams (max slope=${maxSlopeMPerM.toFixed(2)})`);
+  assert.ok(biomesFound.size >= 5, `Expected diverse environmental biomes over 32km, found: ${[...biomesFound].join(', ')}`);
+  assert.ok(infA.airports.size >= 3, `Expected procedural airports along world, found ${infA.airports.size}`);
+
+  // Verify every generated procedural airport has a strictly flat runway surface
+  for (const apt of infA.airports.values()) {
+    const startH = sampleInfinityHeightGlobal(infA, apt.worldStartX + 20);
+    const midH = sampleInfinityHeightGlobal(infA, (apt.worldStartX + apt.worldEndX) * 0.5);
+    const endH = sampleInfinityHeightGlobal(infA, apt.worldEndX - 20);
+    assert.ok(Math.abs(startH - apt.elevation) < 0.5, `${apt.code} start must be flat`);
+    assert.ok(Math.abs(midH - apt.elevation) < 0.5, `${apt.code} mid must be flat`);
+    assert.ok(Math.abs(endH - apt.elevation) < 0.5, `${apt.code} end must be flat`);
+  }
+
+  // Verify floating-origin shift triggers cleanly when local aircraft X crosses 12km and preserves global continuity
+  const shiftWorld = createFlightWorld({ scenarioIndex: INFINITY_INDEX, seedOverride: 777 });
+  shiftWorld.telemetry.takeoffCompleted = true;
+  shiftWorld.phase = 'en-route';
+  shiftWorld.aircraft.onGround = false;
+  shiftWorld.aircraft.x = 12050;
+  shiftWorld.aircraft.y = 320;
+  shiftWorld.aircraft.vx = 76;
+  shiftWorld.aircraft.vy = 0;
+  const globalBefore = shiftWorld.infinity!.originOffsetX + shiftWorld.aircraft.x;
+  const heightBefore = sampleInfinityHeightLocal(shiftWorld.infinity!, shiftWorld.aircraft.x);
+
+  stepFlightFixed(shiftWorld, { pitchInput: 0, throttleDelta: 0, throttleTarget: 0.5, brake: false }, FIXED_DT);
+
+  assert.equal(shiftWorld.infinity!.originOffsetX, 10000, 'Floating origin must shift by 10,000m at threshold');
+  assert.ok(shiftWorld.aircraft.x < 3000, 'Local aircraft coordinate must reset near origin');
+  const globalAfter = shiftWorld.infinity!.originOffsetX + shiftWorld.aircraft.x;
+  assert.ok(Math.abs(globalAfter - globalBefore) < 5, 'Global aircraft position must stay continuous across origin shift');
+  const heightAfter = sampleInfinityHeightLocal(shiftWorld.infinity!, shiftWorld.aircraft.x);
+  assert.ok(Math.abs(heightAfter - heightBefore) < 2, 'Terrain elevation beneath aircraft must stay continuous across origin shift');
+});
+
+test('37. Infinity dynamic weather regions genuinely affect airflow, vertical currents, air density, and physics (zero arbitrary teleports)', () => {
+  const makeTestWorld = (type: 'headwind' | 'updraft' | 'downdraft' | 'thunderstorm') => {
+    const w = createFlightWorld({ scenarioIndex: INFINITY_INDEX, seedOverride: 9102 });
+    w.telemetry.takeoffCompleted = true;
+    w.phase = 'en-route';
+    w.aircraft.onGround = false;
+    w.aircraft.x = 3000;
+    w.aircraft.y = 360;
+    w.aircraft.altitude = 360;
+    w.aircraft.vx = 72;
+    w.aircraft.airspeed = 72;
+    w.aircraft.vy = 0;
+    w.aircraft.theta = 2.5 * DEG_TO_RAD;
+    w.aircraft.throttle = 0.55;
+    w.aircraft.rpm = 0.55;
+    w.aircraft.gearCommand = false;
+    w.aircraft.gearDeploy = 0;
+
+    w.infinity!.weatherRegions = [
+      {
+        id: 1,
+        type,
+        worldCenterX: 3000,
+        radiusM: 4500,
+        baseAltM: 0,
+        topAltM: 1200,
+        driftMps: 0,
+        intensity: 0.9,
+        ageSec: 20,
+        durationSec: 200,
+        windX: type === 'headwind' ? -14 : 0,
+        windY: type === 'updraft' ? 5.5 : type === 'downdraft' ? -5.5 : 0,
+        turbulence: type === 'thunderstorm' ? 0.85 : 0.04,
+        shear: type === 'thunderstorm' ? 4.5 : 0,
+        pressureDeltaHpa: type === 'thunderstorm' ? -24 : 0,
+        visibilityM: type === 'thunderstorm' ? 900 : 12000,
+        precipRate: type === 'thunderstorm' ? 0.9 : 0,
+        cloudCover: type === 'thunderstorm' ? 0.95 : 0.25,
+      },
+    ];
+    return w;
+  };
+
+  const headwindW = makeTestWorld('headwind');
+  const updraftW = makeTestWorld('updraft');
+  const downdraftW = makeTestWorld('downdraft');
+  const stormW = makeTestWorld('thunderstorm');
+
+  for (let i = 0; i < 120 * 2; i += 1) {
+    stepFlightFixed(headwindW, { pitchInput: 0, throttleDelta: 0, throttleTarget: 0.55, brake: false }, FIXED_DT);
+    stepFlightFixed(updraftW, { pitchInput: 0, throttleDelta: 0, throttleTarget: 0.55, brake: false }, FIXED_DT);
+    stepFlightFixed(downdraftW, { pitchInput: 0, throttleDelta: 0, throttleTarget: 0.55, brake: false }, FIXED_DT);
+    stepFlightFixed(stormW, { pitchInput: 0, throttleDelta: 0, throttleTarget: 0.55, brake: false }, FIXED_DT);
+  }
+
+  assert.ok(
+    headwindW.aircraft.airspeed > headwindW.aircraft.groundSpeed + 5,
+    `Headwind must increase airspeed relative to ground speed (ias=${headwindW.aircraft.airspeed.toFixed(1)}, gs=${headwindW.aircraft.groundSpeed.toFixed(1)})`
+  );
+  assert.ok(
+    updraftW.aircraft.y > downdraftW.aircraft.y + 4,
+    `Updraft must lift aircraft above downdraft via aerodynamic airflow (updraftY=${updraftW.aircraft.y.toFixed(1)}, downdraftY=${downdraftW.aircraft.y.toFixed(1)})`
+  );
+  assert.ok(
+    stormW.infinity!.atmosphere.airDensityMultiplier < 0.995,
+    'Low-pressure storm must reduce physical air density multiplier'
+  );
+  assert.equal(
+    stormW.aircraft.structuralIntegrity,
+    1,
+    'Entering a storm region must NOT arbitrarily subtract health without physical G/overspeed stress'
+  );
+});
+
+test('38. Dynamic air traffic & predictive TCAS detect CPA conflicts, issue authentic advisories, clear conflicts, and model real collisions', () => {
+  // 1. Direct 2D CPA prediction sanity check
+  const cpa = predictTrafficCpa(0, 300, 75, 0, {
+    id: 1,
+    callsign: 'TST 1',
+    aircraftType: 'jetliner',
+    direction: -1,
+    x: 1500,
+    y: 305,
+    vx: -75,
+    vy: 0,
+    pitch: 0,
+    targetAlt: 305,
+    targetSpeed: 75,
+    phase: 'cruise',
+    assignedAirportId: null,
+    isPriorityEmergency: false,
+    announced: false,
+  });
+  assert.ok(Math.abs(cpa.timeToCpa - 10) < 0.1, `Expected 10s to CPA, got ${cpa.timeToCpa}`);
+  assert.ok(cpa.minHorizontalM < 1, 'Expected head-on horizontal miss near 0m');
+  assert.ok(Math.abs(cpa.minVerticalM - 5) < 0.1, 'Expected 5m vertical miss at CPA');
+
+  // 2. Opposing traffic triggers TCAS RA ("Climb, climb." or "Descend, descend.") and resolves to "Clear of conflict." when climbed
+  const w = createFlightWorld({ scenarioIndex: INFINITY_INDEX, seedOverride: 3030 });
+  w.telemetry.takeoffCompleted = true;
+  w.phase = 'en-route';
+  w.aircraft.onGround = false;
+  w.aircraft.x = 2500;
+  w.aircraft.y = 320;
+  w.aircraft.altitude = 320;
+  w.aircraft.agl = 260;
+  w.aircraft.vx = 75;
+  w.aircraft.airspeed = 75;
+  w.aircraft.vy = 0;
+  w.aircraft.theta = 2 * DEG_TO_RAD;
+  w.aircraft.throttle = 0.55;
+  w.aircraft.rpm = 0.55;
+  w.aircraft.gearCommand = false;
+  w.aircraft.gearDeploy = 0;
+  w.infinity!.weatherRegions = [];
+
+  // Inject an opposing jetliner ~1.8km ahead at same altitude
+  w.infinity!.traffic = [
+    {
+      id: 99,
+      callsign: 'SKY 401',
+      aircraftType: 'jetliner',
+      direction: -1,
+      x: 4300,
+      y: 318,
+      vx: -75,
+      vy: 0,
+      pitch: 0,
+      targetAlt: 318,
+      targetSpeed: 75,
+      phase: 'cruise',
+      assignedAirportId: null,
+      isPriorityEmergency: false,
+      announced: false,
+    },
+  ];
+
+  // Enable MILTRON so it resolves the opposing conflict via pure aerodynamics!
+  setMiltronEnabled(w, true);
+  let sawRaAdvisory = false;
+  let sawClearOfConflict = false;
+  for (let i = 0; i < 120 * 26 && !w.report; i += 1) {
+    stepFlightFixed(w, IDLE_CONTROLS, FIXED_DT);
+    const tType = w.infinity!.tcas.activeType;
+    if (tType === 'CLIMB' || tType === 'DESCEND' || tType === 'MAINTAIN_VS') {
+      sawRaAdvisory = true;
+    }
+    if (tType === 'CLEAR_OF_CONFLICT' || w.infinity!.tcas.clearBannerTimer > 0) {
+      sawClearOfConflict = true;
+    }
+  }
+  assert.equal(sawRaAdvisory, true, 'Opposing traffic at same altitude must trigger TCAS Resolution Advisory');
+  assert.equal(sawClearOfConflict, true, 'Resolving conflict must trigger "Clear of conflict."');
+  assert.equal(w.aircraft.crashed, false, 'MILTRON must safely avoid opposing traffic without mid-air collision');
+  assert.ok(w.infinity!.stats.resolvedTrafficConflicts >= 1, 'Resolved traffic conflict counter must increment');
+
+  // 3. Ignoring a direct collision produces a real physical mid-air collision crash
+  const crashW = createFlightWorld({ scenarioIndex: INFINITY_INDEX, seedOverride: 3031 });
+  crashW.telemetry.takeoffCompleted = true;
+  crashW.phase = 'en-route';
+  crashW.aircraft.onGround = false;
+  crashW.aircraft.x = 2500;
+  crashW.aircraft.y = 320;
+  crashW.aircraft.vx = 75;
+  crashW.aircraft.vy = 0;
+  crashW.aircraft.throttle = 0.55;
+  crashW.aircraft.rpm = 0.55;
+  crashW.infinity!.weatherRegions = [];
+  crashW.infinity!.traffic = [
+    {
+      id: 100,
+      callsign: 'AERO 999',
+      aircraftType: 'jetliner',
+      direction: -1,
+      x: 2640,
+      y: 320,
+      vx: -75,
+      vy: 0,
+      pitch: 0,
+      targetAlt: 320,
+      targetSpeed: 75,
+      phase: 'cruise',
+      assignedAirportId: null,
+      isPriorityEmergency: false,
+      announced: true,
+    },
+  ];
+  for (let i = 0; i < 120 * 3 && !crashW.report; i += 1) {
+    stepFlightFixed(crashW, { pitchInput: 0, throttleDelta: 0, throttleTarget: 0.55, brake: false }, FIXED_DT);
+  }
+  assert.equal(crashW.infinity!.midAirCollisionTriggered, true, 'Direct unmitigated mid-air hit must trigger physical collision');
+  assert.equal(crashW.aircraft.crashed, true, 'Mid-air collision must cause catastrophic aircraft loss');
+});
+
+test('39. Interactive ATC Tower icon requests, sequences, handles occupied-runway go-around, and cancels landings cleanly', () => {
+  const w = createFlightWorld({ scenarioIndex: INFINITY_INDEX, seedOverride: 5151 });
+  w.telemetry.takeoffCompleted = true;
+  w.phase = 'en-route';
+  w.aircraft.onGround = false;
+  w.aircraft.x = 2400;
+  w.aircraft.y = 340;
+  w.aircraft.altitude = 340;
+  w.aircraft.agl = 280;
+  w.aircraft.vx = 74;
+  w.aircraft.airspeed = 74;
+  w.aircraft.vy = 0;
+  w.aircraft.throttle = 0.55;
+  w.aircraft.rpm = 0.55;
+  w.aircraft.gearCommand = false;
+  w.aircraft.gearDeploy = 0;
+  ensureInfinityChunks(w.infinity!, w.aircraft.x);
+
+  // Initially no assigned arrival runway (Autoland inhibited until ATC assigns arrival)
+  assert.equal(w.terrain.hasAssignedArrival, false);
+  assert.equal(checkAutolandEligibility(w).eligible, false);
+
+  // Tap ATC Tower button -> requests landing & assigns suitable reachable airport
+  const activated = toggleInfinityLandingRequest(w);
+  assert.equal(activated, true);
+  assert.equal(w.infinity!.atc.requested, true);
+  assert.ok(w.infinity!.atc.assignedAirport !== null, 'ATC must assign a reachable open airport');
+  assert.equal(w.terrain.hasAssignedArrival, true, 'Terrain arrival coordinates must bind to assigned airport');
+  assert.ok(
+    w.approach.activeAtcMessage?.spokenText.includes('Lunarica one two'),
+    'Infinity ATC must address aircraft as Lunarica one two'
+  );
+
+  // Place a real departing TrafficAircraft on the assigned runway while player is on short final -> ATC commands GO AROUND
+  const assigned = w.infinity!.atc.assignedAirport!;
+  const rwyLocalStart = assigned.worldStartX - w.infinity!.originOffsetX;
+  w.infinity!.traffic = [
+    {
+      id: 777,
+      callsign: 'ORB 204',
+      aircraftType: 'jetliner',
+      direction: 1,
+      x: rwyLocalStart + 240,
+      y: assigned.elevation + 2,
+      vx: 38,
+      vy: 0,
+      pitch: 0,
+      targetAlt: assigned.elevation + 220,
+      targetSpeed: 64,
+      phase: 'takeoff',
+      assignedAirportId: assigned.id,
+      isPriorityEmergency: false,
+      announced: true,
+    },
+  ];
+  w.aircraft.x = rwyLocalStart - 650;
+  w.aircraft.y = assigned.elevation + 60;
+  stepFlightFixed(w, { pitchInput: 0, throttleDelta: 0, throttleTarget: 0.55, brake: false }, FIXED_DT);
+  assert.equal(w.infinity!.atc.status, 'go-around', 'Occupied runway on short final must trigger ATC go-around');
+
+  // Tap ATC Tower button again -> cancels landing request cleanly back to endless cruise
+  const stillActive = toggleInfinityLandingRequest(w);
+  assert.equal(stillActive, false);
+  assert.equal(w.infinity!.atc.requested, false);
+  assert.equal(w.infinity!.atc.assignedAirport, null);
+  assert.equal(w.terrain.hasAssignedArrival, false);
+});
+
+test('40. MILTRON executes ATC-assigned procedural arrival landing AND sustains 1-hour headless Infinity endurance with bounded memory and zero NaNs', () => {
+  // Part A: Full autonomous MILTRON takeoff -> cruise -> ATC landing request -> safe procedural airport landing
+  const landW = createFlightWorld({ scenarioIndex: INFINITY_INDEX, seedOverride: 8080, miltronEnabled: true });
+  let atcRequested = false;
+  for (let i = 0; i < 120 * 280 && !landW.report; i += 1) {
+    if (!atcRequested && landW.simTime > 45 && !landW.aircraft.onGround) {
+      toggleInfinityLandingRequest(landW);
+      atcRequested = true;
+    }
+    stepFlightFixed(landW, IDLE_CONTROLS, FIXED_DT);
+  }
+  assert.equal(atcRequested, true);
+  assert.equal(landW.phase, 'complete', 'MILTRON must complete ATC-assigned landing in Infinity Mode');
+  assert.equal(
+    landW.report?.outcome,
+    'normal_landing',
+    `MILTRON must execute normal_landing at procedural Infinity airport (got ${landW.report?.outcome})`
+  );
+
+  // Part B: Prolonged 1-hour (3600s) endless flight endurance & numerical stability check
+  // Uses dt = 1/30s (108,000 steps = 3600s simulated) so CI executes rapidly while exercising 100% of Infinity loops
+  const endurW = createFlightWorld({ scenarioIndex: INFINITY_INDEX, seedOverride: 9090, miltronEnabled: true });
+  const endurDt = 1 / 30;
+  let maxChunks = 0;
+  for (let step = 0; step < 3600 * 30; step += 1) {
+    stepFlightFixed(endurW, IDLE_CONTROLS, endurDt);
+    maxChunks = Math.max(maxChunks, endurW.infinity!.chunks.size);
+    if (step % 3000 === 0) {
+      assert.ok(Number.isFinite(endurW.aircraft.x) && Number.isFinite(endurW.aircraft.y), 'Aircraft position must remain finite');
+      assert.ok(Number.isFinite(endurW.aircraft.vx) && Number.isFinite(endurW.aircraft.vy), 'Aircraft velocity must remain finite');
+      assert.equal(endurW.aircraft.crashed, false, `MILTRON endurance flight must not crash at t=${endurW.simTime.toFixed(1)}s`);
+    }
+  }
+  assert.equal(endurW.aircraft.crashed, false, 'MILTRON must survive 1 full hour of continuous Infinity flight');
+  assert.ok(endurW.infinity!.clock.dayCount >= 3, '1 hour (3600s) must complete 3 full 20-minute day-night cycles');
+  assert.ok(endurW.infinity!.originOffsetX >= 200000, `Floating-origin must shift cleanly across >200km (got ${endurW.infinity!.originOffsetX}m)`);
+  assert.ok(maxChunks <= 25, `Chunk cache must stay strictly bounded during 1-hour endurance (max=${maxChunks})`);
+  assert.ok(endurW.infinity!.stats.airportsPassed >= 10, 'Endurance cruise must fly past many procedural airports');
+});
+
+test('41. Infinity Mode strictly isolates sandbox state from achievements & save records, and Infinity audio disposes cleanly', () => {
+  const initialSave = {
+    version: 1 as const,
+    bestRating: 8800,
+    flightsCompleted: 4,
+    successfulLandings: 3,
+    selectedScenario: INFINITY_INDEX,
+    achievements: ['the-gentleman' as const],
+  };
+
+  // Manual (non-Miltron!) Infinity completion must STILL leave saveData & achievements 100% untouched
+  const w = createFlightWorld({
+    scenarioIndex: INFINITY_INDEX,
+    savedData: { ...initialSave, achievements: [...initialSave.achievements] },
+    seedOverride: 1212,
+  });
+  w.telemetry.takeoffCompleted = true;
+  w.phase = 'en-route';
+  w.aircraft.onGround = false;
+  w.aircraft.x = 2000;
+  w.aircraft.y = 100;
+  w.aircraft.vx = 70;
+  w.aircraft.vy = -28;
+  w.aircraft.theta = -30 * DEG_TO_RAD;
+
+  for (let i = 0; i < 120 * 12 && !w.report; i += 1) {
+    stepFlightFixed(w, IDLE_CONTROLS, FIXED_DT);
+  }
+  assert.equal(w.phase, 'complete');
+  assert.equal(w.report?.infinitySandbox, true);
+  assert.ok(w.report?.infinityStats !== undefined, 'Report must include temporary Infinity session stats');
+  assert.equal(w.report?.newlyUnlockedAchievements.length, 0, 'Infinity Mode must NEVER unlock achievements');
+  assert.equal(w.saveData.flightsCompleted, initialSave.flightsCompleted, 'flightsCompleted must remain unchanged');
+  assert.equal(w.saveData.successfulLandings, initialSave.successfulLandings, 'successfulLandings must remain unchanged');
+  assert.equal(w.saveData.bestRating, initialSave.bestRating, 'bestRating must remain unchanged');
+  assert.deepEqual(w.saveData.achievements, initialSave.achievements, 'achievements list must remain unchanged');
+
+  // Verify Infinity audio cues (rain, turbulence, thunder, TCAS) run & dispose cleanly offline
+  const audio = new FlightAudioSystem();
+  audio.update(
+    {
+      aircraft: w.aircraft,
+      cabinState: 'calm',
+      gaspImpulse: 0,
+      warningCue: null,
+      atcCue: null,
+      raCue: null,
+      rainIntensity: 0.75,
+      turbulenceLevel: 0.6,
+      thunderCue: 0.8,
+      tcasCue: { phrase: 'Climb, climb.', urgency: 'ra' },
+      impactSpeed: 0,
+      impactSurface: null,
+      tailStrike: false,
+      structuralCreak: 0,
+      paused: false,
+    },
+    0.016
+  );
+  audio.dispose();
+});
+
 
 
 

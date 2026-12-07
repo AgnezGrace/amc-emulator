@@ -107,7 +107,8 @@ export function updateWarningSystem(
   config: AircraftConfig,
   terrain: TerrainProfile,
   phase: FlightPhase,
-  dt: number
+  dt: number,
+  infiniteFuel: boolean = false
 ): WarningId | null {
   state.pendingAudioCue = null;
 
@@ -133,9 +134,11 @@ export function updateWarningSystem(
   }
 
   const airborne = !ac.onGround && ac.agl > 4.0;
+  const arrivalExists = terrain.hasAssignedArrival !== false;
   const overArrivalRunway =
-    ac.x >= terrain.arrivalStart - 160 && ac.x <= terrain.arrivalEnd + 40;
+    arrivalExists && ac.x >= terrain.arrivalStart - 160 && ac.x <= terrain.arrivalEnd + 40;
   const onStabilizedFinalApproach =
+    arrivalExists &&
     ac.x >= terrain.arrivalStart - 1250 &&
     ac.x <= terrain.arrivalEnd + 40 &&
     ac.verticalSpeed > -5.5 &&
@@ -260,9 +263,9 @@ export function updateWarningSystem(
     state.active.OVERSPEED = false;
   }
 
-  // 9. LOW FUEL! (< 20% usable fuel remaining while fuel > 0)
+  // 9. LOW FUEL! (< 20% usable fuel remaining while fuel > 0; never triggers in Infinity Mode)
   const fuelRatio = ac.initialFuelMass > 0 ? ac.fuelMass / ac.initialFuelMass : 0;
-  state.active.LOW_FUEL = ac.fuelMass > 0 && fuelRatio < 0.2;
+  state.active.LOW_FUEL = !infiniteFuel && ac.fuelMass > 0 && fuelRatio < 0.2;
 
   // Pick highest-priority active warning
   let topActive: WarningId | null = null;

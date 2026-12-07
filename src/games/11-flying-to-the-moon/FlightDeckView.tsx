@@ -28,7 +28,8 @@ import {
   setMiltronEnabled,
 } from './engine';
 import { formatMiltronShortMode } from './miltron';
-import { renderFlightCanvas } from './renderer';
+import { toggleInfinityLandingRequest } from './infinityAtc';
+import { getInfinityAtcSlotRect, renderFlightCanvas } from './renderer';
 import {
   createDefaultFlightSave,
   deserializeFlightSave,
@@ -47,6 +48,9 @@ type PedestalUiState = {
   phase: FlightPhase;
   reportPage: 0 | 1;
   scenarioIndex: number;
+  isInfinity: boolean;
+  infinityAtcRequested: boolean;
+  infinityAtcTag: string;
   throttle: number;
   reverseThrust: boolean;
   pitchAxis: number;
@@ -215,6 +219,9 @@ const FlightDeckView: FC<AmcDeckViewProps> = ({
       phase: w.phase,
       reportPage: w.reportPage,
       scenarioIndex: w.scenarioIndex,
+      isInfinity: Boolean(w.infinity),
+      infinityAtcRequested: Boolean(w.infinity?.atc.requested),
+      infinityAtcTag: w.infinity?.atc.statusTag ?? 'ATC',
       throttle: 0,
       reverseThrust: false,
       pitchAxis: 0,
@@ -290,11 +297,17 @@ const FlightDeckView: FC<AmcDeckViewProps> = ({
       const nextSpoilersDeployed = ac.spoilers > 0.2;
       const nextBrake = ml.enabled ? ac.brakeInput > 0.08 : inp.brake || inp.keyBrake || (ap.engaged && ap.rolloutActive && ac.brakeInput > 0.08);
       const nextRev = ac.reverseThrust || (!ml.enabled && (inp.reverseThrust || inp.keyReverse));
+      const nextIsInfinity = Boolean(w.infinity);
+      const nextAtcRequested = Boolean(w.infinity?.atc.requested);
+      const nextAtcTag = w.infinity?.atc.statusTag ?? 'ATC';
 
       if (
         prev.phase === w.phase &&
         prev.reportPage === w.reportPage &&
         prev.scenarioIndex === w.scenarioIndex &&
+        prev.isInfinity === nextIsInfinity &&
+        prev.infinityAtcRequested === nextAtcRequested &&
+        prev.infinityAtcTag === nextAtcTag &&
         prev.throttle === nextThrottle &&
         prev.reverseThrust === nextRev &&
         prev.pitchAxis === nextPitchAxis &&
@@ -332,6 +345,9 @@ const FlightDeckView: FC<AmcDeckViewProps> = ({
         phase: w.phase,
         reportPage: w.reportPage,
         scenarioIndex: w.scenarioIndex,
+        isInfinity: nextIsInfinity,
+        infinityAtcRequested: nextAtcRequested,
+        infinityAtcTag: nextAtcTag,
         throttle: nextThrottle,
         reverseThrust: nextRev,
         pitchAxis: nextPitchAxis,
@@ -581,6 +597,16 @@ const FlightDeckView: FC<AmcDeckViewProps> = ({
             syncUiFromWorld();
           }
           break;
+        case 't':
+        case 'T':
+          if (!e.repeat && w.infinity) {
+            e.preventDefault();
+            toggleInfinityLandingRequest(w);
+            audio.playCockpitSwitch('detent');
+            amcAudio.haptic(6);
+            syncUiFromWorld();
+          }
+          break;
         case 'ArrowUp':
         case 'w':
         case 'W':
@@ -813,6 +839,19 @@ const FlightDeckView: FC<AmcDeckViewProps> = ({
             const atcCue = w.approach.pendingAtcCue;
             const raCue = w.approach.pendingRaCue;
             const apDisconnectCue = w.autopilot.pendingDisconnectCue;
+            const rainIntensity =
+              w.infinity && w.infinity.atmosphere.precipType === 'rain'
+                ? w.infinity.atmosphere.precipIntensity
+                : 0;
+            const turbulenceLevel = w.infinity ? w.infinity.atmosphere.turbulenceLevel : 0;
+            const thunderCue = w.infinity ? w.infinity.phenomena.thunderTriggerCue : 0;
+            const tcasCue =
+              w.infinity && w.infinity.tcas.pendingAudioPhrase && w.infinity.tcas.pendingAudioUrgency
+                ? {
+                    phrase: w.infinity.tcas.pendingAudioPhrase,
+                    urgency: w.infinity.tcas.pendingAudioUrgency,
+                  }
+                : null;
             w.lastAudioImpact = 0;
             w.lastAudioImpactSurface = null;
             w.lastAudioCreak = 0;
@@ -821,6 +860,11 @@ const FlightDeckView: FC<AmcDeckViewProps> = ({
             w.approach.pendingAtcCue = null;
             w.approach.pendingRaCue = null;
             w.autopilot.pendingDisconnectCue = false;
+            if (w.infinity) {
+              w.infinity.phenomena.thunderTriggerCue = 0;
+              w.infinity.tcas.pendingAudioPhrase = null;
+              w.infinity.tcas.pendingAudioUrgency = null;
+            }
 
             audio.update(
               {
@@ -831,6 +875,10 @@ const FlightDeckView: FC<AmcDeckViewProps> = ({
                 atcCue,
                 raCue,
                 apDisconnectCue,
+                rainIntensity,
+                turbulenceLevel,
+                thunderCue,
+                tcasCue,
                 impactSpeed,
                 impactSurface,
                 tailStrike,
@@ -881,6 +929,17 @@ const FlightDeckView: FC<AmcDeckViewProps> = ({
     };
   }, [apModalOpen, onCloseSettings, settingsOpen, startFreshFlight, syncUiFromWorld]);
 
+  const handleToggleInfinityAtc = () => {
+    if (effectivePaused) return;
+    audioRef.current?.unlock();
+    const w = worldRef.current;
+    if (!w || !w.infinity || w.phase === 'complete') return;
+    toggleInfinityLandingRequest(w);
+    audioRef.current?.playCockpitSwitch('detent');
+    amcAudio.haptic(6);
+    syncUiFromWorld();
+  };
+
   // Canvas tap handler
   const handleCanvasPointerDown = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     if (effectivePaused) return;
@@ -894,7 +953,24 @@ const FlightDeckView: FC<AmcDeckViewProps> = ({
       return;
     }
     const rect = e.currentTarget.getBoundingClientRect();
-    const ny = (e.clientY - rect.top) / Math.max(1, rect.height);
+    const localX = e.clientX - rect.left;
+    const localY = e.clientY - rect.top;
+    if (w.infinity) {
+      const slot = getInfinityAtcSlotRect(rect.width, rect.height);
+      if (
+        localX >= slot.x - 4 &&
+        localX <= slot.x + slot.w + 4 &&
+        localY >= slot.y - 4 &&
+        localY <= slot.y + slot.h + 4
+      ) {
+        toggleInfinityLandingRequest(w);
+        audioRef.current?.playCockpitSwitch('detent');
+        amcAudio.haptic(6);
+        syncUiFromWorld();
+        return;
+      }
+    }
+    const ny = localY / Math.max(1, rect.height);
     if (w.phase === 'ground-prep' && ny < 0.36) {
       amcAudio.click();
       startFreshFlight(w.saveData.selectedScenario + 1);
@@ -1677,13 +1753,29 @@ const FlightDeckView: FC<AmcDeckViewProps> = ({
     <>
       {renderModules({
         screen: (
-          <canvas
-            ref={canvasRef}
-            onPointerDown={handleCanvasPointerDown}
-            onContextMenu={(e) => e.preventDefault()}
-            className="w-full h-full block touch-none"
-            data-testid="amc-main-canvas"
-          />
+          <div className="relative w-full h-full">
+            <canvas
+              ref={canvasRef}
+              onPointerDown={handleCanvasPointerDown}
+              onContextMenu={(e) => e.preventDefault()}
+              className="w-full h-full block touch-none"
+              data-testid="amc-main-canvas"
+            />
+            {ui.isInfinity && ui.phase !== 'complete' && (
+              <button
+                type="button"
+                className="flt-infinity-atc-hit"
+                data-testid="infinity-atc-button"
+                aria-pressed={ui.infinityAtcRequested}
+                aria-label={
+                  ui.infinityAtcRequested
+                    ? `Cancel ATC landing request (${ui.infinityAtcTag})`
+                    : 'Request ATC landing clearance'
+                }
+                onClick={handleToggleInfinityAtc}
+              />
+            )}
+          </div>
         ),
         controls: controlsNode,
       })}
@@ -2027,7 +2119,9 @@ const FlightDeckView: FC<AmcDeckViewProps> = ({
                 <div className="flt-setting-meta">
                   <span className="flt-setting-title">Route Scenario</span>
                   <span className="flt-setting-desc">
-                    {currentScenario.name} | {(currentScenario.routeDistance / 1000).toFixed(1)} KM
+                    {currentScenario.mode === 'infinity'
+                      ? `${currentScenario.name} | ENDLESS SANDBOX`
+                      : `${currentScenario.name} | ${(currentScenario.routeDistance / 1000).toFixed(1)} KM`}
                   </span>
                 </div>
                 <span className="flt-ap-badge" style={{ color: '#2563EB' }}>NEXT</span>

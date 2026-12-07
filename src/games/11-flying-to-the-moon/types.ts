@@ -159,6 +159,7 @@ export type AircraftState = {
 export type ScenarioPreset = {
   id: string;
   name: string;
+  mode?: 'standard' | 'infinity';
   seed: number;
   routeDistance: number;      // m between departure end and arrival start
   departureRunwayLength: number; // m
@@ -205,6 +206,10 @@ export type TerrainProfile = {
   windShearStrength: number;
   windShearAltitude: number;
   gustPhases: readonly number[];
+  /** Optional continuous chunk-backed terrain hooks active in Infinity Mode */
+  infinityHeightSampler?: (localX: number) => number;
+  infinitySurfaceSampler?: (localX: number) => SurfaceType;
+  hasAssignedArrival?: boolean;
 };
 
 export type PassengerCondition =
@@ -520,12 +525,269 @@ export type HudNotice = {
   duration: number;
 };
 
+export type InfinityBiome =
+  | 'ocean'
+  | 'coastline'
+  | 'grasslands'
+  | 'forest'
+  | 'mountains'
+  | 'valley'
+  | 'snow'
+  | 'desert'
+  | 'island'
+  | 'settlement'
+  | 'city'
+  | 'airport';
+
+export type InfinityTimePhase =
+  | 'dawn'
+  | 'sunrise'
+  | 'morning'
+  | 'midday'
+  | 'afternoon'
+  | 'golden-hour'
+  | 'sunset'
+  | 'twilight'
+  | 'night';
+
+export type InfinityClockState = {
+  dayTimeSec: number;     // 0..1200 (20 real minutes = 24 in-game hours; 50s/hr)
+  hourOfDay: number;      // 0..24 continuous
+  dayCount: number;       // completed in-game days
+  phase: InfinityTimePhase;
+  sunElevation: number;   // -1..+1 (sin of solar altitude)
+  moonElevation: number;  // -1..+1 (sin of lunar altitude)
+  daylight: number;       // 0..1
+  twilight: number;       // 0..1
+  darkness: number;       // 0..1
+};
+
+export type InfinityAirport = {
+  id: string;
+  code: string;
+  name: string;
+  worldStartX: number;    // absolute global world coordinate (m)
+  worldEndX: number;      // absolute global world coordinate (m)
+  elevation: number;      // m MSL
+  runwayLength: number;   // m
+  biome: InfinityBiome;
+  status: 'open' | 'congested' | 'closed';
+  closedUntilSimTime: number;
+  occupiedByTrafficId: number | null;
+};
+
+export type InfinityTerrainChunk = {
+  chunkIndex: number;
+  worldStartX: number;
+  worldEndX: number;
+  sampleStep: number;
+  heights: Float32Array;
+  biomes: InfinityBiome[];
+  primaryBiome: InfinityBiome;
+  airport: InfinityAirport | null;
+};
+
+export type WeatherConditionType =
+  | 'clear'
+  | 'light-clouds'
+  | 'heavy-clouds'
+  | 'fog'
+  | 'rain'
+  | 'snow'
+  | 'turbulence'
+  | 'headwind'
+  | 'tailwind'
+  | 'updraft'
+  | 'downdraft'
+  | 'mountain-wave'
+  | 'wind-shear'
+  | 'thunderstorm'
+  | 'severe-convective';
+
+export type WeatherRegion = {
+  id: number;
+  type: WeatherConditionType;
+  worldCenterX: number;   // global world X (m)
+  radiusM: number;        // spatial half-width (m)
+  baseAltM: number;       // lower altitude bound (m)
+  topAltM: number;        // upper altitude bound (m)
+  driftMps: number;       // horizontal movement speed (m/s)
+  intensity: number;      // 0..1 peak intensity
+  ageSec: number;
+  durationSec: number;
+  windX: number;          // m/s wind anomaly
+  windY: number;          // m/s vertical current anomaly
+  turbulence: number;     // 0..1 turbulence energy
+  shear: number;          // m/s shear amplitude
+  pressureDeltaHpa: number; // -26..+14 hPa
+  visibilityM: number;    // 320..20000 m
+  precipRate: number;     // 0..1
+  cloudCover: number;     // 0..1
+};
+
+export type InfinityAtmosphereSample = {
+  wx: number;
+  wy: number;
+  turbulenceLevel: number;        // 0..1
+  airDensityMultiplier: number;   // ~0.95..1.04 from pressure/temperature
+  pressureHpa: number;            // ~985..1030 hPa
+  visibilityM: number;            // m
+  precipType: 'none' | 'rain' | 'snow';
+  precipIntensity: number;        // 0..1
+  cloudCover: number;             // 0..1
+  stormIntensity: number;         // 0..1
+  lightningFlash: number;         // 0..1 decaying visual flash
+  dominantCondition: WeatherConditionType;
+  biome: InfinityBiome;
+};
+
+export type ShootingStar = {
+  x: number;       // normalized 0..1 viewport X
+  y: number;       // normalized 0..0.55 viewport Y
+  vx: number;      // normalized/s
+  vy: number;      // normalized/s
+  life: number;
+  maxLife: number;
+};
+
+export type RarePhenomenonState = {
+  auroraIntensity: number;        // 0..1 (polar night only)
+  auroraHemisphere: 'borealis' | 'australis';
+  meteorShowerActive: boolean;
+  meteorShowerTimer: number;
+  shootingStarCooldown: number;
+  shootingStars: ShootingStar[];
+  moonHaloIntensity: number;      // 0..1 (night + light cirrus)
+  rainbowIntensity: number;       // 0..1 (sunlit rain)
+  sunbeamsIntensity: number;      // 0..1 (low sun + broken clouds)
+  distantLightningFlash: number;  // 0..1
+  distantLightningWorldX: number;
+  pendingThunderDelaySec: number; // >0 counting down to thunder sound
+  pendingThunderIntensity: number;
+  thunderTriggerCue: number;      // >0 consumed by audio bridge
+};
+
+export type TrafficAircraft = {
+  id: number;
+  callsign: string;
+  aircraftType: 'commuter' | 'jetliner' | 'heavy';
+  direction: 1 | -1;              // +1 eastbound (same), -1 westbound (opposing)
+  x: number;                      // local physics X (m)
+  y: number;                      // altitude MSL (m)
+  vx: number;                     // m/s
+  vy: number;                     // m/s
+  pitch: number;                  // rad
+  targetAlt: number;              // m MSL
+  targetSpeed: number;            // m/s magnitude
+  phase: 'cruise' | 'climb' | 'descent' | 'approach' | 'takeoff' | 'emergency';
+  assignedAirportId: string | null;
+  isPriorityEmergency: boolean;
+  announced: boolean;
+};
+
+export type TcasAdvisoryType =
+  | 'NONE'
+  | 'TRAFFIC'
+  | 'CLIMB'
+  | 'DESCEND'
+  | 'MAINTAIN_VS'
+  | 'MONITOR_VS'
+  | 'ADJUST_SPEED'
+  | 'CLEAR_OF_CONFLICT';
+
+export type TrafficConflict = {
+  trafficId: number;
+  callsign: string;
+  timeToCpa: number;          // s
+  minHorizontalM: number;     // projected horizontal miss at CPA (m)
+  minVerticalM: number;       // projected vertical miss at CPA (m)
+  currentHorizontalM: number; // signed x_traffic - x_player (m)
+  currentVerticalM: number;   // signed y_traffic - y_player (m)
+  severity: 'TA' | 'RA';
+};
+
+export type TrafficAdvisoryState = {
+  activeType: TcasAdvisoryType;
+  bannerText: string;
+  spokenText: string;
+  recommendedVsMps: number | null;
+  recommendedSpeedDeltaMps: number | null;
+  conflict: TrafficConflict | null;
+  hadActiveConflict: boolean;
+  cooldownTimer: number;
+  clearBannerTimer: number;
+  pendingAudioPhrase: string | null;
+  pendingAudioUrgency: 'ta' | 'ra' | 'clear' | null;
+  pendingAtcTrafficCall: { callsign: string; text: string; spoken: string } | null;
+};
+
+export type InfinityAtcStatus =
+  | 'idle'
+  | 'searching'
+  | 'vectored'
+  | 'approach'
+  | 'cleared-to-land'
+  | 'go-around';
+
+export type InfinityAtcState = {
+  status: InfinityAtcStatus;
+  requested: boolean;
+  assignedAirport: InfinityAirport | null;
+  assignedAltitudeM: number | null;
+  assignedSpeedKt: number | null;
+  radarContactIssued: boolean;
+  approachClearedIssued: boolean;
+  continueIssued: boolean;
+  landingClearedIssued: boolean;
+  trafficSpeedIssued: boolean;
+  goAroundCount: number;
+  recheckTimer: number;
+  statusTag: string;
+};
+
+export type InfinitySessionStats = {
+  flightDurationSec: number;
+  distanceMeters: number;
+  encounteredEvents: string[];
+  resolvedTrafficConflicts: number;
+  airportsPassed: number;
+  rarePhenomenaSeen: string[];
+  comfortSum: number;
+  comfortSamples: number;
+  peakAltitudeM: number;
+  maxSpeedKt: number;
+  passedAirportIds: string[];
+};
+
+export type InfinityState = {
+  seed: number;
+  originOffsetX: number;          // floating-origin offset (m); globalX = originOffsetX + localX
+  clock: InfinityClockState;
+  chunks: Map<number, InfinityTerrainChunk>;
+  airports: Map<string, InfinityAirport>;
+  weatherRegions: WeatherRegion[];
+  atmosphere: InfinityAtmosphereSample;
+  phenomena: RarePhenomenonState;
+  traffic: TrafficAircraft[];
+  tcas: TrafficAdvisoryState;
+  atc: InfinityAtcState;
+  stats: InfinitySessionStats;
+  nextEntityId: number;
+  nextWeatherEvalTimer: number;
+  nextTrafficSpawnTimer: number;
+  nextSystemEventTimer: number;
+  lastLightningSimTime: number;
+  midAirCollisionTriggered: boolean;
+};
+
 export type FlightEvaluationReport = {
   overallRating: number;       // 0..100 (2 decimal places)
   grade: PerformanceGrade;
   outcome: FlightOutcome;
   safetyFailed: boolean;
   miltronAssisted: boolean;
+  infinitySandbox?: boolean;
+  infinityStats?: InfinitySessionStats;
   categories: CategoryScores;
   passengersAlive: number;
   passengersTotal: number;
@@ -570,7 +832,7 @@ export type FlightControlInputs = {
   pitchTrim?: number;            // -1..+1 direct stabilizer trim wheel position
   flapsTarget?: 0 | 1 | 2 | 3;   // 4-position flap lever detent
   gearCommand?: boolean;         // true = DOWN, false = UP
-  spoilersTarget?: 0 | 1 | 2;    // 0 = RET, 1 = ARM, 2 = EXT
+  spoilersTarget?: 0 | 1 | 2;    // 0 = RET, 1 = ARM (auto-deploy on touchdown), 2 = EXT
   reverseThrust?: boolean;       // thrust reverser engaged below IDLE on ground
   brakeAmount?: number;          // 0..1 proportional wheel braking override
 };
@@ -585,6 +847,7 @@ export type DebugOverrides = {
   liftSlope?: number;
   parasiticDrag?: number;
   disableEngineFailure?: boolean;
+  initialDayTimeSec?: number;
 };
 
 export type CameraState = {
@@ -606,6 +869,7 @@ export type FlightWorld = {
   autopilot: AutopilotState;
   miltron: MiltronState;
   miltronAssisted: boolean;
+  infinity: InfinityState | null;
   hudNotice: HudNotice | null;
   telemetry: FlightTelemetry;
   phase: FlightPhase;

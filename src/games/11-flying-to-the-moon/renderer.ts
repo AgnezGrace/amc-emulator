@@ -8,6 +8,12 @@ import {
 import { RA_CALLOUT_LABELS } from './atc';
 import { sampleTerrainHeight } from './atmosphere';
 import { WARNING_DEFINITIONS, getActiveWarningsSorted } from './warnings';
+import {
+  drawInfinitySky,
+  drawInfinityTerrainAndAirports,
+  drawInfinityTraffic,
+  drawInfinityWeatherOverlay,
+} from './infinityRenderer';
 import type { FlightWorld, WarningId } from './types';
 
 const FONT_MONO = '"IBM Plex Mono", ui-monospace, SFMono-Regular, monospace';
@@ -1901,6 +1907,118 @@ function drawWhiteModalCard(
   ctx.restore();
 }
 
+/**
+ * Returns the exact screen-space rectangle of the Infinity Mode ATC Tower button
+ * that replaces the FUEL bar in the bottom HUD strip.
+ */
+export function getInfinityAtcSlotRect(
+  width: number,
+  height: number
+): { x: number; y: number; w: number; h: number } {
+  const edge = 12;
+  const barH = 30;
+  const barY = height - barH;
+  const innerW = width - edge * 2;
+  const gaugeGap = 10;
+  const cabColW = 48;
+  const availW = innerW - cabColW - gaugeGap * 3;
+  const segW = Math.max(40, availW / 3);
+  return {
+    x: edge + segW + gaugeGap,
+    y: barY + 3,
+    w: segW,
+    h: barH - 6,
+  };
+}
+
+function drawInfinityAtcSlot(
+  ctx: CanvasRenderingContext2D,
+  world: FlightWorld,
+  rect: { x: number; y: number; w: number; h: number }
+): void {
+  const inf = world.infinity;
+  if (!inf) return;
+  const atc = inf.atc;
+  const active = atc.requested;
+  const cleared = atc.status === 'cleared-to-land';
+  const goAround = atc.status === 'go-around';
+
+  const bg = goAround
+    ? '#FFF1F2'
+    : cleared
+      ? '#ECFDF5'
+      : active
+        ? '#EFF6FF'
+        : '#F8FAFC';
+  const border = goAround
+    ? '#FDA4AF'
+    : cleared
+      ? '#6EE7B7'
+      : active
+        ? '#93C5FD'
+        : '#CBD5E1';
+  const fg = goAround
+    ? PALETTE.advisory
+    : cleared
+      ? PALETTE.cleared
+      : active
+        ? PALETTE.accent
+        : PALETTE.ink;
+
+  ctx.save();
+  ctx.fillStyle = bg;
+  ctx.strokeStyle = border;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.roundRect(rect.x, rect.y, rect.w, rect.h, 7);
+  ctx.fill();
+  ctx.stroke();
+
+  // Compact architectural ATC Control Tower silhouette icon (left side of button)
+  const ix = rect.x + 11;
+  const baseY = rect.y + rect.h - 4;
+  ctx.fillStyle = fg;
+  // Tapered shaft
+  ctx.beginPath();
+  ctx.moveTo(ix - 2.6, baseY);
+  ctx.lineTo(ix - 1.4, baseY - 9.5);
+  ctx.lineTo(ix + 1.4, baseY - 9.5);
+  ctx.lineTo(ix + 2.6, baseY);
+  ctx.closePath();
+  ctx.fill();
+  // Cantilevered cab
+  ctx.beginPath();
+  ctx.moveTo(ix - 3.6, baseY - 9.5);
+  ctx.lineTo(ix - 4.6, baseY - 13.5);
+  ctx.lineTo(ix + 4.6, baseY - 13.5);
+  ctx.lineTo(ix + 3.6, baseY - 9.5);
+  ctx.closePath();
+  ctx.fill();
+  // Antenna mast
+  ctx.strokeStyle = fg;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(ix, baseY - 13.5);
+  ctx.lineTo(ix, baseY - 16.5);
+  ctx.stroke();
+  // Radio wave arc when landing request is active
+  if (active) {
+    ctx.strokeStyle = fg;
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.arc(ix, baseY - 15.5, 3.2, -Math.PI * 0.85, -Math.PI * 0.15);
+    ctx.stroke();
+  }
+
+  // Concise status text (right of tower icon)
+  const label = atc.statusTag || 'ATC';
+  ctx.fillStyle = fg;
+  ctx.font = `800 7.6px ${FONT_MONO}`;
+  ctx.textAlign = 'center';
+  ctx.fillText(label, rect.x + 18 + (rect.w - 20) * 0.5, rect.y + rect.h * 0.5 + 2.8, rect.w - 22);
+  ctx.restore();
+}
+
 function drawInstrumentationHud(
   ctx: CanvasRenderingContext2D,
   world: FlightWorld,
@@ -1909,19 +2027,44 @@ function drawInstrumentationHud(
 ): void {
   const ac = world.aircraft;
   const t = world.terrain;
+  const inf = world.infinity;
   const pax = world.passengerSummary;
   const edge = 12;
 
   const iasKnots = Math.round(ac.airspeed * MPS_TO_KNOTS);
   const aglMeters = Math.max(0, Math.round(ac.agl));
   const vsiMps = ac.verticalSpeed;
-  const distMeters = Math.max(0, t.arrivalStart - ac.x);
-  const distText =
-    ac.x >= t.arrivalStart && ac.x <= t.arrivalEnd
-      ? 'RWY'
-      : distMeters >= 1000
-        ? `${(distMeters / 1000).toFixed(1)}KM`
-        : `${Math.round(distMeters)}M`;
+
+  let distLabel = 'DIST';
+  let distText: string;
+  if (inf) {
+    if (inf.atc.assignedAirport && t.hasAssignedArrival) {
+      distLabel = inf.atc.assignedAirport.code;
+      const distToApt = Math.max(0, t.arrivalStart - ac.x);
+      distText =
+        ac.x >= t.arrivalStart && ac.x <= t.arrivalEnd
+          ? 'RWY'
+          : distToApt >= 1000
+            ? `${(distToApt / 1000).toFixed(1)}KM`
+            : `${Math.round(distToApt)}M`;
+    } else {
+      const hh = Math.floor(inf.clock.hourOfDay) % 24;
+      const mm = Math.floor((inf.clock.hourOfDay - Math.floor(inf.clock.hourOfDay)) * 60);
+      distLabel = `${hh.toString().padStart(2, '0')}:${mm.toString().padStart(2, '0')}`;
+      distText =
+        inf.stats.distanceMeters < 50
+          ? 'ENDLESS'
+          : `${(inf.stats.distanceMeters / 1000).toFixed(1)}KM`;
+    }
+  } else {
+    const distMeters = Math.max(0, t.arrivalStart - ac.x);
+    distText =
+      ac.x >= t.arrivalStart && ac.x <= t.arrivalEnd
+        ? 'RWY'
+        : distMeters >= 1000
+          ? `${(distMeters / 1000).toFixed(1)}KM`
+          : `${Math.round(distMeters)}M`;
+  }
 
   ctx.save();
 
@@ -1946,7 +2089,7 @@ function drawInstrumentationHud(
       value: `${vsiMps >= 0 ? '+' : ''}${vsiMps.toFixed(1)}`,
       alert: world.warnings.active.SINK_RATE || world.warnings.active.DONT_SINK,
     },
-    { label: 'DIST', value: distText, alert: false },
+    { label: distLabel, value: distText, alert: false },
   ];
 
   for (let i = 0; i < items.length; i += 1) {
@@ -1968,14 +2111,24 @@ function drawInstrumentationHud(
     ctx.fillText(it.value, cx, 27.5, colW - 6);
   }
 
-  // Subtle route progress bar along bottom edge of top strip
-  const routeSpan = Math.max(1, t.arrivalEnd - t.departureStart);
-  const progress = clamp((ac.x - t.departureStart) / routeSpan, 0, 1);
-  ctx.fillStyle = PALETTE.accent;
+  // Subtle route/day-cycle progress bar along bottom edge of top strip
+  const progress = inf
+    ? inf.atc.assignedAirport && t.hasAssignedArrival
+      ? clamp(1 - Math.max(0, t.arrivalStart - ac.x) / 9000, 0, 1)
+      : clamp(inf.clock.hourOfDay / 24, 0, 1)
+    : clamp((ac.x - t.departureStart) / Math.max(1, t.arrivalEnd - t.departureStart), 0, 1);
+  ctx.fillStyle = inf && inf.atc.assignedAirport ? PALETTE.cleared : PALETTE.accent;
   ctx.fillRect(0, topH - 1.5, width * progress, 1.5);
 
-  // 2. Single-Slot Upper White Modal Card (Strict Hierarchy: WARNING > NOTICE > ROUTE > ATC)
+  // 2. Single-Slot Upper White Modal Card (Strict Hierarchy: WARNING > TCAS > NOTICE > ROUTE > ATC)
   const activeWarnings = getActiveWarningsSorted(world.warnings);
+  const activeTcas =
+    inf &&
+    (inf.tcas.activeType !== 'NONE' || inf.tcas.clearBannerTimer > 0) &&
+    inf.tcas.bannerText.length > 0
+      ? inf.tcas
+      : null;
+
   if (activeWarnings.length > 0) {
     const topId: WarningId = activeWarnings[0];
     const def = WARNING_DEFINITIONS[topId];
@@ -2003,6 +2156,37 @@ function drawInstrumentationHud(
     ctx.fillStyle = textColor;
     ctx.font = `800 11.5px ${FONT_MONO}`;
     ctx.fillText(def.text, width * 0.5, cardY + 29, cardW - 20);
+  } else if (activeTcas) {
+    const isClear = activeTcas.activeType === 'CLEAR_OF_CONFLICT' || activeTcas.clearBannerTimer > 0;
+    const isRa =
+      !isClear &&
+      (activeTcas.activeType === 'CLIMB' ||
+        activeTcas.activeType === 'DESCEND' ||
+        activeTcas.activeType === 'MAINTAIN_VS');
+    const cardW = Math.min(innerW, 268);
+    const cardH = 38;
+    const cardX = (width - cardW) * 0.5;
+    const cardY = topH + 9;
+    const textColor = isClear ? PALETTE.cleared : isRa ? PALETTE.alert : PALETTE.advisory;
+    const borderColor = isClear
+      ? 'rgba(5, 150, 105, 0.32)'
+      : isRa
+        ? 'rgba(220, 38, 38, 0.36)'
+        : 'rgba(190, 18, 60, 0.28)';
+
+    drawWhiteModalCard(ctx, cardX, cardY, cardW, cardH, borderColor);
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = textColor;
+    ctx.font = `700 7.5px ${FONT_MONO}`;
+    ctx.fillText(
+      isClear ? 'TCAS RESOLUTION' : isRa ? 'TCAS RESOLUTION ADVISORY' : 'TCAS TRAFFIC ADVISORY',
+      width * 0.5,
+      cardY + 13
+    );
+
+    ctx.font = `800 10.5px ${FONT_MONO}`;
+    ctx.fillText(activeTcas.bannerText, width * 0.5, cardY + 29, cardW - 20);
   } else if (world.hudNotice) {
     const notice = world.hudNotice;
     const fadeAlpha = clamp(notice.timer / 0.35, 0, 1);
@@ -2044,17 +2228,17 @@ function drawInstrumentationHud(
     ctx.textAlign = 'left';
     ctx.fillStyle = PALETTE.muted;
     ctx.font = `700 7px ${FONT_MONO}`;
-    ctx.fillText('ROUTE', cardX + 12, cardY + 12.5);
+    ctx.fillText(inf ? 'SANDBOX' : 'ROUTE', cardX + 12, cardY + 12.5);
 
     ctx.fillStyle = PALETTE.ink;
     ctx.font = `700 9.5px ${FONT_MONO}`;
-    ctx.fillText(world.scenario.name, cardX + 12, cardY + 26.5, cardW - 92);
+    ctx.fillText(world.scenario.name, cardX + 12, cardY + 26.5, cardW - 96);
 
     ctx.textAlign = 'right';
     ctx.fillStyle = PALETTE.accent;
     ctx.font = `700 8.5px ${FONT_MONO}`;
     ctx.fillText(
-      `${(world.scenario.routeDistance / 1000).toFixed(1)}KM | NEXT`,
+      inf ? 'ENDLESS | NEXT' : `${(world.scenario.routeDistance / 1000).toFixed(1)}KM | NEXT`,
       cardX + cardW - 12,
       cardY + 21.5
     );
@@ -2126,16 +2310,20 @@ function drawInstrumentationHud(
     ac.reverseThrust ? undefined : ac.throttle
   );
 
-  // 3b. Fuel bar
-  drawLabeledMicroGauge(
-    ctx,
-    edge + segW + gaugeGap,
-    barY + 5,
-    segW,
-    'FUEL',
-    fuelPct,
-    fuelPct < 0.2 ? PALETTE.alert : PALETTE.graphite
-  );
+  // 3b. Fuel bar (Standard Modes) OR Interactive ATC Tower Button (Exclusively in Infinity Mode!)
+  if (inf) {
+    drawInfinityAtcSlot(ctx, world, getInfinityAtcSlotRect(width, height));
+  } else {
+    drawLabeledMicroGauge(
+      ctx,
+      edge + segW + gaugeGap,
+      barY + 5,
+      segW,
+      'FUEL',
+      fuelPct,
+      fuelPct < 0.2 ? PALETTE.alert : PALETTE.graphite
+    );
+  }
 
   // 3c. Structural integrity bar
   drawLabeledMicroGauge(
@@ -2291,8 +2479,14 @@ function drawPostFlightReport(
   const pad = 16;
   const innerW = width - pad * 2;
 
-  const outcomeLabel =
-    report.outcome === 'normal_landing'
+  const isInfReport = Boolean(report.infinitySandbox && report.infinityStats);
+  const outcomeLabel = isInfReport
+    ? report.outcome === 'normal_landing'
+      ? 'INFINITY ARRIVAL'
+      : report.outcome === 'emergency_landing'
+        ? 'INFINITY DIVERSION'
+        : 'INFINITY INCIDENT'
+    : report.outcome === 'normal_landing'
       ? 'NORMAL LANDING'
       : report.outcome === 'emergency_landing'
         ? 'EMERGENCY LANDING'
@@ -2305,12 +2499,125 @@ function drawPostFlightReport(
 
   ctx.fillStyle = PALETTE.muted;
   ctx.textAlign = 'right';
-  ctx.fillText(world.reportPage === 0 ? '01 / REPORT' : '02 / LOGBOOK', width - pad, 20);
+  ctx.fillText(
+    world.reportPage === 0 ? (isInfReport ? '01 / SESSION' : '01 / REPORT') : '02 / LOGBOOK',
+    width - pad,
+    20
+  );
 
   ctx.fillStyle = PALETTE.hairline;
   ctx.fillRect(pad, 27, innerW, 1);
 
-  if (world.reportPage === 0) {
+  if (world.reportPage === 0 && isInfReport && report.infinityStats) {
+    const st = report.infinityStats;
+    const distKm = (st.distanceMeters / 1000).toFixed(1);
+    const avgComfort =
+      st.comfortSamples > 0
+        ? Math.round((st.comfortSum / st.comfortSamples) * 100)
+        : Math.round(report.categories.comfort);
+
+    ctx.fillStyle = PALETTE.ink;
+    ctx.font = `800 ${Math.min(36, Math.max(26, width * 0.095))}px ${FONT_MONO}`;
+    ctx.textAlign = 'left';
+    ctx.fillText(`${distKm} KM`, pad, 66);
+
+    const badgeW = 68;
+    const badgeH = 34;
+    const badgeX = width - pad - badgeW;
+    const badgeY = 36;
+    ctx.fillStyle = report.safetyFailed ? '#FEF2F2' : '#EFF6FF';
+    ctx.strokeStyle = report.safetyFailed ? PALETTE.alert : PALETTE.accent;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.roundRect(badgeX, badgeY, badgeW, badgeH, 6);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = report.safetyFailed ? PALETTE.alert : PALETTE.accent;
+    ctx.font = `800 10px ${FONT_MONO}`;
+    ctx.textAlign = 'center';
+    ctx.fillText('INFINITY', badgeX + badgeW * 0.5, badgeY + 15);
+    ctx.font = `600 7.5px ${FONT_MONO}`;
+    ctx.fillText('SANDBOX', badgeX + badgeW * 0.5, badgeY + 26.5);
+
+    ctx.fillStyle = PALETTE.muted;
+    ctx.font = `600 8px ${FONT_MONO}`;
+    ctx.textAlign = 'left';
+    ctx.fillText(
+      report.miltronAssisted
+        ? 'MILTRON OPERATED | RECORDS & ACHIEVEMENTS UNCHANGED'
+        : 'ENDLESS SANDBOX | RECORDS & ACHIEVEMENTS UNCHANGED',
+      pad,
+      84,
+      innerW
+    );
+
+    ctx.fillStyle = PALETTE.hairline;
+    ctx.fillRect(pad, 94, innerW, 1);
+
+    const halfW = (innerW - 14) * 0.5;
+    const metrics: [string, string][] = [
+      ['DURATION', formatDuration(st.flightDurationSec)],
+      ['DISTANCE', `${distKm} KM`],
+      ['AIRPORTS', `${st.airportsPassed}`],
+      ['TCAS RES', `${st.resolvedTrafficConflicts}`],
+      ['PEAK ALT', `${Math.round(st.peakAltitudeM)} M`],
+      ['MAX SPD', `${Math.round(st.maxSpeedKt)} KT`],
+      ['COMFORT', `${avgComfort}%`],
+      ['INTEGRITY', `${Math.round(report.aircraftIntegrity)}%`],
+      ['PAX SURV', `${report.passengersAlive}/${report.passengersTotal}`],
+      ['TD V/S', `${report.touchdownVerticalSpeed.toFixed(1)} m/s`],
+    ];
+
+    let curY = 112;
+    ctx.font = `600 8.5px ${FONT_MONO}`;
+    for (let i = 0; i < metrics.length; i += 1) {
+      const col = i % 2;
+      const row = Math.floor(i / 2);
+      const mx = pad + col * (halfW + 14);
+      const my = curY + row * 15.5;
+      ctx.fillStyle = PALETTE.muted;
+      ctx.textAlign = 'left';
+      ctx.fillText(metrics[i][0], mx, my);
+      ctx.fillStyle = PALETTE.ink;
+      ctx.textAlign = 'right';
+      ctx.fillText(metrics[i][1], mx + halfW, my);
+    }
+
+    curY += 5 * 15.5 + 10;
+    const eventsLabel =
+      st.encounteredEvents.length > 0
+        ? st.encounteredEvents.slice(0, 5).join(', ').toUpperCase()
+        : 'CALM SKIES';
+    const phenLabel =
+      st.rarePhenomenaSeen.length > 0
+        ? st.rarePhenomenaSeen.slice(0, 4).join(', ').toUpperCase()
+        : 'NONE OBSERVED';
+
+    const boxH = Math.min(64, Math.max(44, height - curY - 34));
+    ctx.fillStyle = PALETTE.alabaster;
+    ctx.strokeStyle = PALETTE.border;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(pad, curY, innerW, boxH, 7);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = PALETTE.muted;
+    ctx.font = `700 7px ${FONT_MONO}`;
+    ctx.textAlign = 'left';
+    ctx.fillText('ATMOSPHERIC CONDITIONS', pad + 10, curY + 13);
+    ctx.fillStyle = PALETTE.ink;
+    ctx.font = `600 8px ${FONT_MONO}`;
+    ctx.fillText(eventsLabel, pad + 10, curY + 25, innerW - 20);
+
+    ctx.fillStyle = PALETTE.muted;
+    ctx.font = `700 7px ${FONT_MONO}`;
+    ctx.fillText('RARE PHENOMENA WITNESSED', pad + 10, curY + 39);
+    ctx.fillStyle = PALETTE.accent;
+    ctx.font = `600 8px ${FONT_MONO}`;
+    ctx.fillText(phenLabel, pad + 10, curY + 51, innerW - 20);
+  } else if (world.reportPage === 0) {
     const ratingStr = `${report.overallRating.toFixed(1)}%`;
     ctx.fillStyle = PALETTE.ink;
     ctx.font = `800 ${Math.min(42, Math.max(30, width * 0.11))}px ${FONT_MONO}`;
@@ -2465,7 +2772,9 @@ function drawPostFlightReport(
     ctx.font = `500 8px ${FONT_MONO}`;
     ctx.textAlign = 'right';
     ctx.fillText(
-      `${preset.passengerCount} PAX | WIND ${preset.baseWindX > 0 ? '+' : ''}${preset.baseWindX}m/s`,
+      preset.mode === 'infinity'
+        ? 'ENDLESS | SANDBOX'
+        : `${preset.passengerCount} PAX | WIND ${preset.baseWindX > 0 ? '+' : ''}${preset.baseWindX}m/s`,
       width - pad - 10,
       63
     );
@@ -2520,10 +2829,20 @@ export function renderFlightCanvas(
   const vp = computeViewportCamera(world, width, height);
 
   ctx.save();
-  drawNocturnalSky(ctx, world, width, height);
-  drawAirflowLines(ctx, world, vp, width, height);
-  drawTerrainAndRunways(ctx, world, vp, width, height);
-  drawAircraft(ctx, world, vp);
+  if (world.infinity) {
+    drawInfinitySky(ctx, world, world.infinity, width, height);
+    drawAltitudeVernierTicks(ctx, world, width, height);
+    drawAirflowLines(ctx, world, vp, width, height);
+    drawInfinityTerrainAndAirports(ctx, world, world.infinity, vp, width, height);
+    drawInfinityTraffic(ctx, world, world.infinity, vp, width, height);
+    drawAircraft(ctx, world, vp);
+    drawInfinityWeatherOverlay(ctx, world, world.infinity, width, height);
+  } else {
+    drawNocturnalSky(ctx, world, width, height);
+    drawAirflowLines(ctx, world, vp, width, height);
+    drawTerrainAndRunways(ctx, world, vp, width, height);
+    drawAircraft(ctx, world, vp);
+  }
 
   if (world.debugEnabled && world.phase !== 'complete') {
     drawDebugOverlay(ctx, world, vp);

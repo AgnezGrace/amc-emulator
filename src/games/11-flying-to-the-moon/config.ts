@@ -117,10 +117,15 @@ export const DEFAULT_AIRCRAFT_CONFIG: Readonly<AircraftConfig> = {
  * Physically feasible scenarios progressing through meaningful physical challenges:
  * runway length, mass, fuel margin, wind, terrain elevation, and turbulence.
  */
+export const INFINITY_SCENARIO_ID = 'infinity';
+export const INFINITY_DAY_DURATION_SEC = 1200; // 20 real minutes = 24 in-game hours (50s / hour)
+export const INFINITY_SECONDS_PER_HOUR = INFINITY_DAY_DURATION_SEC / 24;
+
 export const SCENARIO_PRESETS: readonly ScenarioPreset[] = [
   {
     id: 'clear-skies',
     name: '01 CLEAR SKIES',
+    mode: 'standard',
     seed: 104729,
     routeDistance: 5600,
     departureRunwayLength: 1020,
@@ -137,6 +142,7 @@ export const SCENARIO_PRESETS: readonly ScenarioPreset[] = [
   {
     id: 'cross-ridge',
     name: '02 CROSS RIDGE',
+    mode: 'standard',
     seed: 224737,
     routeDistance: 6400,
     departureRunwayLength: 940,
@@ -153,6 +159,7 @@ export const SCENARIO_PRESETS: readonly ScenarioPreset[] = [
   {
     id: 'tailwind-valley',
     name: '03 TAILWIND VALLEY',
+    mode: 'standard',
     seed: 350377,
     routeDistance: 6200,
     departureRunwayLength: 880,
@@ -169,6 +176,7 @@ export const SCENARIO_PRESETS: readonly ScenarioPreset[] = [
   {
     id: 'heavy-highland',
     name: '04 HEAVY HIGHLAND',
+    mode: 'standard',
     seed: 479909,
     routeDistance: 6800,
     departureRunwayLength: 860,
@@ -185,6 +193,7 @@ export const SCENARIO_PRESETS: readonly ScenarioPreset[] = [
   {
     id: 'procedural-route',
     name: '05 PROCEDURAL',
+    mode: 'standard',
     seed: 611953,
     routeDistance: 6000,
     departureRunwayLength: 920,
@@ -197,6 +206,23 @@ export const SCENARIO_PRESETS: readonly ScenarioPreset[] = [
     baseWindY: 0.15,
     turbulenceIntensity: 0.32,
     windShearStrength: 3.5,
+  },
+  {
+    id: INFINITY_SCENARIO_ID,
+    name: '06 INFINITY',
+    mode: 'infinity',
+    seed: 884213,
+    routeDistance: 0,
+    departureRunwayLength: 1080,
+    arrivalRunwayLength: 1080,
+    arrivalElevation: 0,
+    terrainMaxHeight: 360,
+    passengerCount: 14,
+    initialFuelMass: 220, // physically stable mid-range fuel mass (never exhausts in Infinity)
+    baseWindX: -2.2,
+    baseWindY: 0,
+    turbulenceIntensity: 0.12,
+    windShearStrength: 1.4,
   },
 ];
 
