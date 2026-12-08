@@ -648,19 +648,23 @@ function drawDetailedPlanetaryRidge(
 
   ctx.restore(); // end mountain silhouette clip
 
-  // 4. Subtle volcanic summit mist wisps near tall volcanic peaks (outside clip so they float softly)
+  // 4. Delicate curved volcanic steam veil (zero hard oval shapes!)
   if (depthLayer === 0) {
     for (let i = 2; i < pts.length - 2; i += 3) {
       const p = pts[i];
       if (p.style === 'volcanic' && p.h > 52 && p.h >= pts[i - 1].h && p.h >= pts[i + 1].h) {
-        const drift = Math.sin(simTime * 0.35 + i) * 6;
-        const wispGrad = ctx.createRadialGradient(p.sx + drift, p.sy - 3, 2, p.sx + drift, p.sy - 3, 24);
-        wispGrad.addColorStop(0, rgbCss(cloudTopRgb, 0.22));
+        const drift = Math.sin(simTime * 0.32 + i) * 5;
+        const wispGrad = ctx.createLinearGradient(p.sx - 24 + drift, p.sy - 4, p.sx + 28 + drift, p.sy - 10);
+        wispGrad.addColorStop(0, rgbCss(cloudTopRgb, 0));
+        wispGrad.addColorStop(0.45, rgbCss(cloudTopRgb, 0.16));
         wispGrad.addColorStop(1, rgbCss(cloudTopRgb, 0));
-        ctx.fillStyle = wispGrad;
+        ctx.strokeStyle = wispGrad;
+        ctx.lineWidth = 4.5;
+        ctx.lineCap = 'round';
         ctx.beginPath();
-        ctx.ellipse(p.sx + drift, p.sy - 4, 24, 7, -0.06, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.moveTo(p.sx - 20 + drift, p.sy - 2);
+        ctx.quadraticCurveTo(p.sx + 2 + drift, p.sy - 9, p.sx + 24 + drift, p.sy - 11);
+        ctx.stroke();
       }
     }
   }
@@ -676,6 +680,498 @@ function drawDetailedPlanetaryRidge(
   ctx.stroke();
 
   ctx.restore();
+}
+
+/**
+ * Renders 5 pre-baked iconic world mountain Easter Eggs around the 180 km globe
+ * (Mount Fuji, Anak Krakatau, Matterhorn, Bromo-Tengger, Kilimanjaro) with
+ * authentic 24-hour sun/twilight/moon lighting and architectural/geological detail.
+ */
+function drawPlanetaryLandmarks(
+  ctx: CanvasRenderingContext2D,
+  inf: InfinityState,
+  globalCamX: number,
+  camY: number,
+  width: number,
+  height: number,
+  horizonRgb: Rgb,
+  cloudTopRgb: Rgb,
+  lightX: number,
+  simTime: number
+): void {
+  const planet = inf.planet;
+  if (!planet.landmarks || planet.landmarks.length === 0) return;
+
+  const pxPerMeter = 0.042;
+  const smoothCamY = Math.tanh(camY / 420);
+  const baseY = height * 0.72 + smoothCamY * 44;
+  if (baseY - 160 > height) return;
+
+  const daylight = inf.clock.daylight;
+  const twilight = inf.clock.twilight;
+  const darkness = inf.clock.darkness;
+  const lightFromRight = lightX >= width * 0.5;
+  const camWrapped = wrapPlanetX(globalCamX, planet.circumferenceM);
+
+  for (let i = 0; i < planet.landmarks.length; i += 1) {
+    const lm = planet.landmarks[i];
+    const dxMeters = wrappedDeltaX(camWrapped, lm.planetX, planet.circumferenceM);
+    const cx = width * 0.5 + dxMeters * pxPerMeter;
+    const halfW = lm.widthPx * 0.5;
+    if (cx + halfW + 40 < 0 || cx - halfW - 40 > width) continue;
+
+    const curveDrop = horizonCurvatureDropPx(cx, width, 18);
+    const groundY = baseY + curveDrop;
+    const H = lm.heightPx;
+    const peakY = groundY - H;
+
+    ctx.save();
+
+    if (lm.kind === 'mount-fuji') {
+      // 1. MOUNT FUJI (Japan) — iconic catenary silhouette, serrated snow fingers, Aka-Fuji twilight blush, lenticular cap & Chureito Pagoda
+      const baseSlopeDay: Rgb = [52, 74, 114];
+      const baseSlopeNight: Rgb = [18, 30, 56];
+      const akaFuji: Rgb = [176, 94, 104]; // Iconic rose-terracotta sunrise/sunset blush
+      let bodyRgb = lerpRgb(baseSlopeNight, baseSlopeDay, daylight);
+      if (twilight > 0.15) bodyRgb = lerpRgb(bodyRgb, akaFuji, twilight * 0.48);
+      bodyRgb = lerpRgb(bodyRgb, horizonRgb, 0.18);
+
+      const shadowRgb = lerpRgb(bodyRgb, [12, 20, 38], 0.36);
+      const litRgb = lerpRgb(bodyRgb, twilight > 0.2 ? [242, 166, 156] : [148, 178, 214], 0.34);
+      const snowRgb = lerpRgb(
+        lerpRgb([196, 218, 246], [252, 254, 255], daylight),
+        [255, 220, 212],
+        twilight * 0.42
+      );
+
+      // Symmetrical concave catenary cone with flat volcanic crater summit
+      const drawFujiPath = () => {
+        ctx.beginPath();
+        ctx.moveTo(cx - halfW, height + 4);
+        ctx.lineTo(cx - halfW, groundY + 6);
+        ctx.bezierCurveTo(
+          cx - halfW * 0.56,
+          groundY - H * 0.14,
+          cx - halfW * 0.24,
+          peakY + H * 0.38,
+          cx - 13,
+          peakY + 1
+        );
+        // Flat iconic crater lip with subtle double rim
+        ctx.lineTo(cx - 4, peakY + 2.5);
+        ctx.lineTo(cx + 5, peakY + 2.2);
+        ctx.lineTo(cx + 13, peakY);
+        ctx.bezierCurveTo(
+          cx + halfW * 0.24,
+          peakY + H * 0.38,
+          cx + halfW * 0.56,
+          groundY - H * 0.14,
+          cx + halfW,
+          groundY + 6
+        );
+        ctx.lineTo(cx + halfW, height + 4);
+        ctx.closePath();
+      };
+
+      drawFujiPath();
+      const bodyGrad = ctx.createLinearGradient(cx, peakY, cx, groundY + 14);
+      bodyGrad.addColorStop(0, rgbCss(bodyRgb));
+      bodyGrad.addColorStop(0.75, rgbCss(lerpRgb(bodyRgb, horizonRgb, 0.22)));
+      bodyGrad.addColorStop(1, rgbCss(horizonRgb, 0.85));
+      ctx.fillStyle = bodyGrad;
+      ctx.fill();
+
+      // Clip directional ridge light & serrated Fuji snowcap inside the cone
+      ctx.save();
+      drawFujiPath();
+      ctx.clip();
+
+      // Sunlit vs shaded half slope
+      ctx.fillStyle = lightFromRight ? rgbCss(shadowRgb, 0.34) : rgbCss(litRgb, 0.28);
+      ctx.beginPath();
+      ctx.moveTo(cx - 2, peakY);
+      ctx.lineTo(cx - halfW, groundY + 6);
+      ctx.lineTo(cx - 18, groundY + 6);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = lightFromRight ? rgbCss(litRgb, 0.30) : rgbCss(shadowRgb, 0.34);
+      ctx.beginPath();
+      ctx.moveTo(cx + 2, peakY);
+      ctx.lineTo(cx + halfW, groundY + 6);
+      ctx.lineTo(cx + 18, groundY + 6);
+      ctx.closePath();
+      ctx.fill();
+
+      // Iconic jagged Mount Fuji snowcap ("snow fingers" descending down the ravines)
+      const snowBaseY = peakY + H * 0.42;
+      ctx.fillStyle = rgbCss(snowRgb, 0.94);
+      ctx.beginPath();
+      ctx.moveTo(cx - 56, snowBaseY + 6);
+      ctx.lineTo(cx - 38, snowBaseY - 12);
+      ctx.lineTo(cx - 28, snowBaseY + 9);
+      ctx.lineTo(cx - 16, snowBaseY - 7);
+      ctx.lineTo(cx - 6, snowBaseY + 11);
+      ctx.lineTo(cx + 5, snowBaseY - 9);
+      ctx.lineTo(cx + 17, snowBaseY + 10);
+      ctx.lineTo(cx + 28, snowBaseY - 8);
+      ctx.lineTo(cx + 42, snowBaseY + 7);
+      ctx.lineTo(cx + 60, snowBaseY - 6);
+      ctx.lineTo(cx + 62, peakY - 4);
+      ctx.lineTo(cx - 62, peakY - 4);
+      ctx.closePath();
+      ctx.fill();
+
+      // Soft shadow tint on shaded half of snowcap
+      ctx.fillStyle = rgbCss(lerpRgb(snowRgb, shadowRgb, 0.42), 0.34);
+      ctx.fillRect(lightFromRight ? cx - 64 : cx, peakY - 4, 64, H * 0.52);
+
+      // Gentle foothills mist
+      const mist = ctx.createLinearGradient(0, groundY - 22, 0, groundY + 18);
+      mist.addColorStop(0, rgbCss(horizonRgb, 0));
+      mist.addColorStop(1, rgbCss(horizonRgb, 0.44));
+      ctx.fillStyle = mist;
+      ctx.fillRect(cx - halfW, groundY - 22, lm.widthPx, 42);
+      ctx.restore();
+
+      // Delicate lenticular cap cloud ("kasagumo") floating gracefully above Fuji's summit
+      const drift = Math.sin(simTime * 0.25) * 4;
+      const capGrad = ctx.createLinearGradient(cx - 34 + drift, peakY - 8, cx + 34 + drift, peakY - 8);
+      capGrad.addColorStop(0, rgbCss(cloudTopRgb, 0));
+      capGrad.addColorStop(0.5, rgbCss(cloudTopRgb, 0.34));
+      capGrad.addColorStop(1, rgbCss(cloudTopRgb, 0));
+      ctx.strokeStyle = capGrad;
+      ctx.lineWidth = 3.2;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(cx - 28 + drift, peakY - 6);
+      ctx.quadraticCurveTo(cx + drift, peakY - 12, cx + 28 + drift, peakY - 6);
+      ctx.stroke();
+
+      // Tiny 5-tier Chureito Pagoda Easter Egg silhouette on the right foreground shoulder
+      const px = cx + halfW * 0.56;
+      const py = groundY - 12;
+      ctx.fillStyle = rgbCss(lerpRgb([18, 24, 42], [68, 42, 54], daylight), 0.85);
+      for (let tier = 0; tier < 5; tier += 1) {
+        const ty = py - tier * 3.8;
+        const tw = 9.5 - tier * 1.1;
+        ctx.fillRect(px - tw * 0.38, ty - 2.4, tw * 0.76, 2.5);
+        ctx.beginPath();
+        ctx.moveTo(px - tw * 0.68, ty - 2.0);
+        ctx.lineTo(px, ty - 4.0);
+        ctx.lineTo(px + tw * 0.68, ty - 2.0);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.fillRect(px - 0.5, py - 24.5, 1, 6);
+    } else if (lm.kind === 'anak-krakatau') {
+      // 2. ANAK KRAKATAU (Sunda Strait, Indonesia) — active dark volcanic cone + ancient Rakata caldera wall + crater magma glow + soft rising volcanic plume
+      const basaltBody = lerpRgb(lerpRgb([14, 18, 30], [48, 54, 68], daylight), horizonRgb, 0.16);
+      const basaltLit = lerpRgb(basaltBody, [112, 118, 134], 0.35);
+      const basaltDark = lerpRgb(basaltBody, [8, 10, 18], 0.45);
+
+      // Ancient jagged Rakata caldera remnant wall rising on the left across the strait
+      ctx.fillStyle = rgbCss(lerpRgb(basaltBody, horizonRgb, 0.32));
+      ctx.beginPath();
+      ctx.moveTo(cx - halfW, groundY + 12);
+      ctx.lineTo(cx - halfW * 0.72, groundY - H * 0.46);
+      ctx.lineTo(cx - halfW * 0.46, groundY - H * 0.64);
+      ctx.lineTo(cx - halfW * 0.36, groundY - H * 0.24);
+      ctx.lineTo(cx - halfW * 0.22, groundY + 12);
+      ctx.closePath();
+      ctx.fill();
+
+      // Main active Anak Krakatau basalt stratocone
+      const coneCx = cx + 18;
+      const drawCone = () => {
+        ctx.beginPath();
+        ctx.moveTo(coneCx - 115, height + 4);
+        ctx.lineTo(coneCx - 115, groundY + 8);
+        ctx.quadraticCurveTo(coneCx - 58, groundY - H * 0.34, coneCx - 14, peakY + 4);
+        // Active breached summit caldera rim
+        ctx.lineTo(coneCx - 4, peakY + 10);
+        ctx.lineTo(coneCx + 6, peakY + 8);
+        ctx.lineTo(coneCx + 14, peakY + 2);
+        ctx.quadraticCurveTo(coneCx + 62, groundY - H * 0.36, coneCx + 112, groundY + 8);
+        ctx.lineTo(coneCx + 112, height + 4);
+        ctx.closePath();
+      };
+
+      drawCone();
+      ctx.fillStyle = rgbCss(basaltBody);
+      ctx.fill();
+
+      ctx.save();
+      drawCone();
+      ctx.clip();
+
+      // Grooved volcanic lava flanks
+      ctx.fillStyle = lightFromRight ? rgbCss(basaltLit, 0.34) : rgbCss(basaltDark, 0.40);
+      ctx.beginPath();
+      ctx.moveTo(coneCx, peakY + 6);
+      ctx.lineTo(coneCx + 112, groundY + 8);
+      ctx.lineTo(coneCx + 12, groundY + 8);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = lightFromRight ? rgbCss(basaltDark, 0.42) : rgbCss(basaltLit, 0.34);
+      ctx.beginPath();
+      ctx.moveTo(coneCx, peakY + 6);
+      ctx.lineTo(coneCx - 115, groundY + 8);
+      ctx.lineTo(coneCx - 12, groundY + 8);
+      ctx.closePath();
+      ctx.fill();
+
+      // Subtle glowing lava fissure lines near upper rim (most vivid at twilight/night!)
+      const magmaVis = clamp(0.28 + darkness * 0.68 + twilight * 0.40, 0.25, 0.96);
+      ctx.strokeStyle = `rgba(249, 115, 22, ${(magmaVis * 0.55).toFixed(2)})`;
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.moveTo(coneCx - 2, peakY + 10);
+      ctx.lineTo(coneCx - 9, peakY + 26);
+      ctx.moveTo(coneCx + 3, peakY + 9);
+      ctx.lineTo(coneCx + 11, peakY + 22);
+      ctx.stroke();
+      ctx.restore();
+
+      // Subtle warm volcanic caldera rim glow illuminating the base of the plume
+      const glowPulse = 0.85 + 0.15 * Math.sin(simTime * 2.1);
+      const glowVis = clamp(0.22 + darkness * 0.65 + twilight * 0.42, 0.2, 0.92) * glowPulse;
+      const craterGlow = ctx.createLinearGradient(coneCx, peakY + 10, coneCx, peakY - 28);
+      craterGlow.addColorStop(0, `rgba(239, 68, 68, ${(glowVis * 0.52).toFixed(2)})`);
+      craterGlow.addColorStop(0.45, `rgba(249, 115, 22, ${(glowVis * 0.22).toFixed(2)})`);
+      craterGlow.addColorStop(1, 'rgba(249, 115, 22, 0)');
+      ctx.fillStyle = craterGlow;
+      ctx.beginPath();
+      ctx.moveTo(coneCx - 12, peakY + 8);
+      ctx.lineTo(coneCx - 24, peakY - 26);
+      ctx.lineTo(coneCx + 28, peakY - 26);
+      ctx.lineTo(coneCx + 12, peakY + 8);
+      ctx.closePath();
+      ctx.fill();
+
+      // Soft organic rising volcanic steam plume (layered curved strokes, ZERO round ovals!)
+      const plumeRgb = lerpRgb([148, 163, 184], [226, 232, 240], daylight);
+      for (let s = 0; s < 3; s += 1) {
+        const sway = Math.sin(simTime * 0.55 + s * 1.4) * (5 + s * 3);
+        const pGrad = ctx.createLinearGradient(coneCx, peakY + 4, coneCx + 42 + sway, peakY - 56 - s * 12);
+        pGrad.addColorStop(0, rgbCss(plumeRgb, 0.24 - s * 0.05));
+        pGrad.addColorStop(0.55, rgbCss(plumeRgb, 0.14 - s * 0.03));
+        pGrad.addColorStop(1, rgbCss(plumeRgb, 0));
+        ctx.strokeStyle = pGrad;
+        ctx.lineWidth = 8 + s * 4.5;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(coneCx + (s - 1) * 3, peakY + 5);
+        ctx.bezierCurveTo(
+          coneCx + 6 + sway * 0.5,
+          peakY - 18,
+          coneCx + 20 + sway,
+          peakY - 36 - s * 6,
+          coneCx + 46 + sway * 1.2,
+          peakY - 54 - s * 11
+        );
+        ctx.stroke();
+      }
+    } else if (lm.kind === 'matterhorn') {
+      // 3. MATTERHORN (Swiss Alps) — unmistakable asymmetric hooked granite pyramid, razor Hörnli ridge & glacial flanks
+      const rockBody = lerpRgb(lerpRgb([22, 34, 58], [76, 92, 116], daylight), horizonRgb, 0.16);
+      const rockLit = lerpRgb(rockBody, [176, 196, 222], 0.42);
+      const rockDark = lerpRgb(rockBody, [12, 20, 38], 0.46);
+      const snowRgb = lerpRgb([196, 220, 248], [250, 253, 255], daylight);
+
+      const peakX = cx + 10; // Signature slight eastward hook
+      const drawHorn = () => {
+        ctx.beginPath();
+        ctx.moveTo(cx - halfW, height + 4);
+        ctx.lineTo(cx - halfW, groundY + 6);
+        ctx.lineTo(cx - halfW * 0.62, groundY - H * 0.34);
+        ctx.lineTo(cx - 32, peakY + H * 0.42);
+        // Steep concave west/north wall sweeping up to the hooked pinnacle
+        ctx.quadraticCurveTo(cx - 12, peakY + H * 0.14, peakX, peakY);
+        // Steep jagged east face dropping to Hörnli shoulder
+        ctx.lineTo(peakX + 16, peakY + H * 0.24);
+        ctx.lineTo(peakX + 36, peakY + H * 0.46);
+        ctx.lineTo(cx + halfW * 0.72, groundY - H * 0.26);
+        ctx.lineTo(cx + halfW, groundY + 6);
+        ctx.lineTo(cx + halfW, height + 4);
+        ctx.closePath();
+      };
+
+      drawHorn();
+      ctx.fillStyle = rgbCss(rockBody);
+      ctx.fill();
+
+      ctx.save();
+      drawHorn();
+      ctx.clip();
+
+      // Dramatic Hörnli central ridge spine dividing bright sunlit east face & steep dark north face
+      ctx.fillStyle = rgbCss(rockDark, 0.52);
+      ctx.beginPath();
+      ctx.moveTo(peakX, peakY);
+      ctx.lineTo(cx - 12, peakY + H * 0.56);
+      ctx.lineTo(cx - 48, groundY + 8);
+      ctx.lineTo(cx - halfW, groundY + 8);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = rgbCss(rockLit, 0.44);
+      ctx.beginPath();
+      ctx.moveTo(peakX, peakY);
+      ctx.lineTo(cx - 12, peakY + H * 0.56);
+      ctx.lineTo(cx + halfW, groundY + 8);
+      ctx.closePath();
+      ctx.fill();
+
+      // Crisp snow ribbons clinging to the Hörnli ridge & east ledges + basal glacier
+      ctx.fillStyle = rgbCss(snowRgb, 0.88);
+      ctx.beginPath();
+      ctx.moveTo(peakX, peakY);
+      ctx.lineTo(peakX + 11, peakY + H * 0.22);
+      ctx.lineTo(peakX + 2, peakY + H * 0.28);
+      ctx.lineTo(peakX + 24, peakY + H * 0.48);
+      ctx.lineTo(peakX + 10, peakY + H * 0.52);
+      ctx.lineTo(cx - 10, peakY + H * 0.54);
+      ctx.closePath();
+      ctx.fill();
+
+      // Basal alpine glacier apron
+      ctx.fillStyle = rgbCss(snowRgb, 0.62);
+      ctx.beginPath();
+      ctx.moveTo(cx - halfW * 0.8, groundY + 4);
+      ctx.lineTo(cx - 32, groundY - H * 0.24);
+      ctx.lineTo(cx + 12, groundY - H * 0.16);
+      ctx.lineTo(cx + halfW * 0.65, groundY - H * 0.22);
+      ctx.lineTo(cx + halfW * 0.9, groundY + 4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    } else if (lm.kind === 'bromo-tengger') {
+      // 4. BROMO - TENGGER - SEMERU (East Java, Indonesia) — distant towering Semeru, fluted Mount Batok cone & smoking Bromo crater!
+      const farVolc = lerpRgb(lerpRgb([20, 32, 56], [78, 96, 122], daylight), horizonRgb, 0.34);
+      const batokBody = lerpRgb(lerpRgb([22, 34, 46], [84, 96, 86], daylight), horizonRgb, 0.14);
+      const batokLit = lerpRgb(batokBody, [152, 168, 146], 0.36);
+      const batokDark = lerpRgb(batokBody, [16, 22, 30], 0.44);
+
+      // Towering Mount Semeru silhouette rising serenely behind the caldera
+      const semX = cx + 48;
+      ctx.fillStyle = rgbCss(farVolc);
+      ctx.beginPath();
+      ctx.moveTo(semX - 96, groundY + 10);
+      ctx.quadraticCurveTo(semX - 42, groundY - H * 0.46, semX - 8, peakY);
+      ctx.lineTo(semX + 8, peakY + 2);
+      ctx.quadraticCurveTo(semX + 46, groundY - H * 0.44, semX + 104, groundY + 10);
+      ctx.closePath();
+      ctx.fill();
+
+      // Wide smoking Mount Bromo caldera crater (right-center)
+      const bromoX = cx + 18;
+      const bromoY = groundY - H * 0.46;
+      ctx.fillStyle = rgbCss(lerpRgb(batokBody, [118, 102, 88], 0.35));
+      ctx.beginPath();
+      ctx.moveTo(bromoX - 72, groundY + 10);
+      ctx.lineTo(bromoX - 30, bromoY + 4);
+      ctx.lineTo(bromoX - 10, bromoY + 9);
+      ctx.lineTo(bromoX + 14, bromoY + 7);
+      ctx.lineTo(bromoX + 34, bromoY + 2);
+      ctx.lineTo(bromoX + 78, groundY + 10);
+      ctx.closePath();
+      ctx.fill();
+
+      // Gentle white sulfur steam rising from Bromo crater
+      const sway = Math.sin(simTime * 0.45) * 6;
+      const bPlume = ctx.createLinearGradient(bromoX, bromoY + 4, bromoX + 26 + sway, bromoY - 38);
+      bPlume.addColorStop(0, rgbCss(cloudTopRgb, 0.32));
+      bPlume.addColorStop(1, rgbCss(cloudTopRgb, 0));
+      ctx.strokeStyle = bPlume;
+      ctx.lineWidth = 9;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(bromoX, bromoY + 6);
+      ctx.quadraticCurveTo(bromoX + 10 + sway * 0.6, bromoY - 14, bromoX + 28 + sway, bromoY - 36);
+      ctx.stroke();
+
+      // Iconic deeply fluted Mount Batok cone in foreground-left
+      const batX = cx - 44;
+      const batTopY = groundY - H * 0.64;
+      ctx.fillStyle = rgbCss(batokBody);
+      ctx.beginPath();
+      ctx.moveTo(batX - 74, groundY + 10);
+      ctx.quadraticCurveTo(batX - 36, groundY - H * 0.28, batX - 10, batTopY);
+      ctx.lineTo(batX + 10, batTopY + 1);
+      ctx.quadraticCurveTo(batX + 36, groundY - H * 0.28, batX + 74, groundY + 10);
+      ctx.closePath();
+      ctx.fill();
+
+      // Characteristic radial fluted ribs of Mount Batok
+      ctx.lineWidth = 1.2;
+      for (let rib = -3; rib <= 3; rib += 1) {
+        ctx.strokeStyle = rib >= 0 ? rgbCss(batokLit, 0.34) : rgbCss(batokDark, 0.38);
+        ctx.beginPath();
+        ctx.moveTo(batX + rib * 2.2, batTopY + 2);
+        ctx.lineTo(batX + rib * 16, groundY + 4);
+        ctx.stroke();
+      }
+    } else if (lm.kind === 'kilimanjaro') {
+      // 5. MOUNT KILIMANJARO (Tanzania) — majestic broad volcanic shield rising to Kibo's wide flat glaciated ice-cap & jagged Mawenzi peak
+      const shieldBody = lerpRgb(lerpRgb([28, 34, 52], [96, 98, 112], daylight), horizonRgb, 0.20);
+      const shieldLit = lerpRgb(shieldBody, [172, 162, 154], 0.36);
+      const shieldDark = lerpRgb(shieldBody, [18, 22, 36], 0.42);
+      const iceRgb = lerpRgb([198, 222, 248], [250, 253, 255], daylight);
+
+      const kiboX = cx - 18;
+      const drawKili = () => {
+        ctx.beginPath();
+        ctx.moveTo(cx - halfW, height + 4);
+        ctx.lineTo(cx - halfW, groundY + 8);
+        ctx.quadraticCurveTo(cx - halfW * 0.54, groundY - H * 0.26, kiboX - 32, peakY + 4);
+        // Wide flat-topped Kibo summit plateau
+        ctx.lineTo(kiboX - 12, peakY);
+        ctx.lineTo(kiboX + 22, peakY + 1);
+        ctx.lineTo(kiboX + 38, peakY + 6);
+        // Saddle dipping down then rising into jagged Mawenzi peak on right shoulder
+        ctx.quadraticCurveTo(cx + 42, groundY - H * 0.50, cx + 66, groundY - H * 0.68);
+        ctx.lineTo(cx + 76, groundY - H * 0.56);
+        ctx.lineTo(cx + 88, groundY - H * 0.62);
+        ctx.quadraticCurveTo(cx + halfW * 0.78, groundY - H * 0.24, cx + halfW, groundY + 8);
+        ctx.lineTo(cx + halfW, height + 4);
+        ctx.closePath();
+      };
+
+      drawKili();
+      ctx.fillStyle = rgbCss(shieldBody);
+      ctx.fill();
+
+      ctx.save();
+      drawKili();
+      ctx.clip();
+
+      // Sunlit/shaded shield slope contrast
+      ctx.fillStyle = lightFromRight ? rgbCss(shieldDark, 0.36) : rgbCss(shieldLit, 0.32);
+      ctx.fillRect(cx - halfW, peakY, halfW - 14, H + 20);
+      ctx.fillStyle = lightFromRight ? rgbCss(shieldLit, 0.30) : rgbCss(shieldDark, 0.36);
+      ctx.fillRect(kiboX + 8, peakY, halfW + 14, H + 20);
+
+      // Iconic wide flat-topped Kibo equatorial summit ice-cap & hanging glaciers
+      ctx.fillStyle = rgbCss(iceRgb, 0.92);
+      ctx.beginPath();
+      ctx.moveTo(kiboX - 46, peakY + 26);
+      ctx.lineTo(kiboX - 30, peakY + 15);
+      ctx.lineTo(kiboX - 18, peakY + 28);
+      ctx.lineTo(kiboX - 2, peakY + 16);
+      ctx.lineTo(kiboX + 14, peakY + 29);
+      ctx.lineTo(kiboX + 28, peakY + 17);
+      ctx.lineTo(kiboX + 46, peakY + 24);
+      ctx.lineTo(kiboX + 48, peakY - 6);
+      ctx.lineTo(kiboX - 48, peakY - 6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    ctx.restore();
+  }
 }
 
 function drawAuroraCurtains(
@@ -823,7 +1319,7 @@ export function drawInfinitySky(
   }
 
   // 3. Polar Aurora (strictly gated by exclusive director in deep polar night!)
-  if (phenomena.auroraIntensity > 0.02 && clock.darkness > 0.55) {
+  if (phenomena.auroraIntensity > 0.02 && clock.phase === 'night' && clock.darkness > 0.78) {
     drawAuroraCurtains(
       ctx,
       world.simTime,
@@ -1041,6 +1537,20 @@ export function drawInfinitySky(
     dominantLightX,
     world.simTime,
     0
+  );
+
+  // Iconic World Mountain Easter Eggs (Mount Fuji, Anak Krakatau, Matterhorn, Bromo-Tengger, Kilimanjaro)
+  drawPlanetaryLandmarks(
+    ctx,
+    inf,
+    globalCamX,
+    world.camera.y,
+    width,
+    height,
+    pal.horizon,
+    pal.cloudTop,
+    dominantLightX,
+    world.simTime
   );
 
   drawDetailedPlanetaryRidge(
@@ -1838,9 +2348,9 @@ export function drawInfinityTerrainAndAirports(
 }
 
 /**
- * Renders autonomous civilian air traffic piloted by MILTRON-like peer bots
- * with 5 visibly distinct aircraft silhouettes (prop, bizjet, commuter, jetliner, heavy),
- * distinct non-yellow liveries, and clean aviation TCAS indicators.
+ * Renders autonomous air traffic piloted by MILTRON-like peer bots using the 6 custom
+ * studio-grade aircraft models (AERION-200, TITAN-C7, VANTA-X9, ALBATROSS-P4, SERAPH-G6, NOCTIS-B2)
+ * with player-grade 3D metallic shading, multi-color liveries, and ZERO diamond/cube markers.
  */
 export function drawInfinityTraffic(
   ctx: CanvasRenderingContext2D,
@@ -1853,29 +2363,30 @@ export function drawInfinityTraffic(
   const traffic = inf.traffic;
   if (traffic.length === 0) return;
 
-  const conflictId = inf.tcas.conflict?.trafficId ?? null;
-  const conflictSeverity = inf.tcas.conflict?.severity ?? null;
-
   for (let i = 0; i < traffic.length; i += 1) {
     const t: TrafficAircraft = traffic[i];
     const sx = worldToScreenX(t.x, vp);
     const sy = worldToScreenYCurved(t.x, t.y, vp);
-    if (sx < -48 || sx > width + 48 || sy < 34 || sy > height - 28) continue;
+    if (sx < -68 || sx > width + 68 || sy < 34 || sy > height - 28) continue;
 
+    // Match player-aircraft scale & visual prominence so NPCs never look secondary
     const sizeMult =
-      t.aircraftType === 'heavy'
-        ? 1.24
-        : t.aircraftType === 'jetliner'
-          ? 1.0
-          : t.aircraftType === 'bizjet'
-            ? 0.86
-            : t.aircraftType === 'commuter'
-              ? 0.82
-              : 0.74; // prop
-    const s = Math.max(vp.zoom, 2.25) * sizeMult;
+      t.aircraftType === 'titan-c7'
+        ? 1.18
+        : t.aircraftType === 'aerion-200'
+          ? 1.04
+          : t.aircraftType === 'noctis-b2'
+            ? 1.02
+            : t.aircraftType === 'vanta-x9'
+              ? 0.94
+              : t.aircraftType === 'seraph-g6'
+                ? 0.92
+                : 0.90; // albatross-p4
+    const s = Math.max(vp.zoom, 2.7) * sizeMult;
+
     const primary = t.isPriorityEmergency
       ? '#DC2626'
-      : t.liveryPrimary ?? (t.id % 2 === 0 ? '#0284C7' : '#334155');
+      : t.liveryPrimary ?? '#2563EB';
     const accent = t.isPriorityEmergency
       ? '#FB7185'
       : t.liveryAccent ?? '#38BDF8';
@@ -1885,271 +2396,613 @@ export function drawInfinityTraffic(
     ctx.scale(t.direction, 1);
     ctx.rotate(-t.pitch);
 
-    // 1. Contrails (dual contrails on widebody heavy, sleek single on jets, light wake on prop)
-    if (t.aircraftType === 'heavy') {
-      const trailGrad = ctx.createLinearGradient(-5 * s, 0, -30 * s, 0);
-      trailGrad.addColorStop(0, 'rgba(224, 242, 254, 0.36)');
+    // 1. Contrails (dual on heavy cargo, crisp single on jets/flying wing)
+    if (t.aircraftType === 'titan-c7') {
+      const trailGrad = ctx.createLinearGradient(-4 * s, 0, -28 * s, 0);
+      trailGrad.addColorStop(0, 'rgba(224, 242, 254, 0.34)');
       trailGrad.addColorStop(1, 'rgba(224, 242, 254, 0)');
       ctx.strokeStyle = trailGrad;
-      ctx.lineWidth = Math.max(1.25, 0.30 * s);
+      ctx.lineWidth = Math.max(1.3, 0.32 * s);
+      ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.moveTo(-4.8 * s, 0.1 * s);
-      ctx.lineTo(-30 * s, 0.1 * s);
-      ctx.moveTo(-4.8 * s, 0.9 * s);
-      ctx.lineTo(-27 * s, 0.9 * s);
+      ctx.moveTo(-2.2 * s, 1.05 * s);
+      ctx.lineTo(-28 * s, 1.05 * s);
+      ctx.moveTo(-3.4 * s, 1.55 * s);
+      ctx.lineTo(-24 * s, 1.55 * s);
       ctx.stroke();
-    } else if (t.aircraftType !== 'prop') {
-      const trailLen = t.aircraftType === 'bizjet' ? 20 : 25;
-      const trailGrad = ctx.createLinearGradient(-4.5 * s, 0, -trailLen * s, 0);
+    } else if (t.aircraftType !== 'albatross-p4') {
+      const trailLen = t.aircraftType === 'vanta-x9' ? 28 : 22;
+      const trailY =
+        t.aircraftType === 'seraph-g6'
+          ? -0.22 * s
+          : t.aircraftType === 'vanta-x9' || t.aircraftType === 'noctis-b2'
+            ? 0.08 * s
+            : 0.95 * s;
+      const trailGrad = ctx.createLinearGradient(-4 * s, trailY, -trailLen * s, trailY);
       trailGrad.addColorStop(0, 'rgba(224, 242, 254, 0.32)');
       trailGrad.addColorStop(1, 'rgba(224, 242, 254, 0)');
       ctx.strokeStyle = trailGrad;
-      ctx.lineWidth = Math.max(1.0, 0.28 * s);
+      ctx.lineWidth = Math.max(1.15, 0.28 * s);
+      ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.moveTo(-4.2 * s, 0.25 * s);
-      ctx.lineTo(-trailLen * s, 0.25 * s);
+      ctx.moveTo(-4.2 * s, trailY);
+      ctx.lineTo(-trailLen * s, trailY);
       ctx.stroke();
     }
 
-    // 2. Distinct aircraft silhouettes per type
-    if (t.aircraftType === 'prop') {
-      // Regional high-wing turboprop with T-tail & spinning propeller blur
-      ctx.fillStyle = primary;
+    // Shared 3D metallic pearl-white fuselage gradient (same finish as Lunarica L-12!)
+    const metalBodyGrad = (topY: number, botY: number) => {
+      const g = ctx.createLinearGradient(0, topY, 0, botY);
+      g.addColorStop(0, '#FFFFFF');
+      g.addColorStop(0.45, '#F1F5F9');
+      g.addColorStop(0.82, '#CBD5E1');
+      g.addColorStop(1, '#94A3B8');
+      return g;
+    };
+
+    if (t.aircraftType === 'aerion-200') {
+      // === 1. AERION-200 (Commercial Airliner) ===
+      // Far wing subtle depth shadow
+      ctx.fillStyle = '#64748B';
       ctx.beginPath();
-      ctx.moveTo(-3.8 * s, -0.2 * s);
-      ctx.lineTo(-5.8 * s, -2.7 * s);
-      ctx.lineTo(-4.6 * s, -2.7 * s);
-      ctx.lineTo(-2.8 * s, -0.3 * s);
+      ctx.moveTo(2.0 * s, -0.1 * s);
+      ctx.lineTo(-1.2 * s, -1.05 * s);
+      ctx.lineTo(-2.4 * s, -1.05 * s);
+      ctx.lineTo(-0.4 * s, -0.1 * s);
       ctx.closePath();
       ctx.fill();
-      // T-tail horizontal stabilizer bar
-      ctx.fillRect(-6.1 * s, -2.8 * s, 2.0 * s, 0.42 * s);
 
-      // Fuselage
+      // Swept vertical tailfin with livery ribbon
+      ctx.fillStyle = primary;
+      ctx.beginPath();
+      ctx.moveTo(-5.0 * s, -0.32 * s);
+      ctx.lineTo(-7.8 * s, -3.75 * s);
+      ctx.lineTo(-6.1 * s, -3.75 * s);
+      ctx.quadraticCurveTo(-4.6 * s, -1.8 * s, -3.1 * s, -0.52 * s);
+      ctx.closePath();
+      ctx.fill();
+
       ctx.fillStyle = '#F8FAFC';
-      ctx.strokeStyle = 'rgba(15, 23, 42, 0.48)';
+      ctx.beginPath();
+      ctx.moveTo(-5.8 * s, -1.2 * s);
+      ctx.lineTo(-7.2 * s, -3.2 * s);
+      ctx.lineTo(-6.6 * s, -3.2 * s);
+      ctx.lineTo(-5.2 * s, -1.2 * s);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = accent;
+      ctx.beginPath();
+      ctx.moveTo(-5.05 * s, -1.2 * s);
+      ctx.lineTo(-6.45 * s, -3.2 * s);
+      ctx.lineTo(-6.10 * s, -3.2 * s);
+      ctx.lineTo(-4.70 * s, -1.2 * s);
+      ctx.closePath();
+      ctx.fill();
+
+      // Horizontal stabilizer
+      ctx.fillStyle = '#CBD5E1';
+      ctx.beginPath();
+      ctx.moveTo(-5.8 * s, 0.1 * s);
+      ctx.lineTo(-8.4 * s, 0.55 * s);
+      ctx.lineTo(-7.6 * s, 0.72 * s);
+      ctx.lineTo(-5.1 * s, 0.35 * s);
+      ctx.closePath();
+      ctx.fill();
+
+      // Sculpted metallic fuselage
+      ctx.fillStyle = metalBodyGrad(-1.1 * s, 1.05 * s);
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.42)';
+      ctx.lineWidth = 0.7;
+      ctx.beginPath();
+      ctx.moveTo(7.4 * s, 0.25 * s);
+      ctx.bezierCurveTo(6.9 * s, -0.58 * s, 5.5 * s, -1.08 * s, 3.6 * s, -1.08 * s);
+      ctx.lineTo(-4.6 * s, -0.92 * s);
+      ctx.lineTo(-7.9 * s, -0.22 * s);
+      ctx.lineTo(-7.6 * s, 0.44 * s);
+      ctx.lineTo(-3.4 * s, 0.98 * s);
+      ctx.lineTo(4.6 * s, 0.98 * s);
+      ctx.bezierCurveTo(6.4 * s, 0.94 * s, 7.3 * s, 0.65 * s, 7.4 * s, 0.25 * s);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Livery cheatline & belly tint
+      ctx.fillStyle = primary;
+      ctx.fillRect(-5.2 * s, 0.22 * s, 10.6 * s, 0.22 * s);
+      ctx.fillStyle = accent;
+      ctx.fillRect(-5.0 * s, 0.04 * s, 10.2 * s, 0.14 * s);
+
+      // Cockpit windshield + glass glint
+      ctx.fillStyle = '#0F172A';
+      ctx.beginPath();
+      ctx.moveTo(6.35 * s, -0.22 * s);
+      ctx.lineTo(5.25 * s, -0.78 * s);
+      ctx.lineTo(4.65 * s, -0.78 * s);
+      ctx.lineTo(4.95 * s, -0.24 * s);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(224, 242, 254, 0.65)';
       ctx.lineWidth = 0.65;
       ctx.beginPath();
-      ctx.moveTo(5.2 * s, 0.1 * s);
-      ctx.lineTo(4.0 * s, -0.82 * s);
-      ctx.lineTo(-3.8 * s, -0.68 * s);
-      ctx.lineTo(-5.8 * s, -0.15 * s);
-      ctx.lineTo(-5.6 * s, 0.35 * s);
-      ctx.lineTo(3.8 * s, 0.72 * s);
+      ctx.moveTo(5.95 * s, -0.32 * s);
+      ctx.lineTo(5.32 * s, -0.66 * s);
+      ctx.stroke();
+
+      // 10 crisp commercial cabin windows
+      ctx.fillStyle = '#1E293B';
+      for (let w = 0; w < 10; w += 1) {
+        const wx = (3.7 - w * 0.82) * s;
+        ctx.fillRect(wx, -0.52 * s, 0.42 * s, 0.34 * s);
+      }
+
+      // Near swept wing + large under-wing metallic turbofan nacelle
+      ctx.fillStyle = '#94A3B8';
+      ctx.beginPath();
+      ctx.moveTo(1.9 * s, 0.15 * s);
+      ctx.lineTo(-2.5 * s, 2.05 * s);
+      ctx.lineTo(-4.1 * s, 2.05 * s);
+      ctx.lineTo(-1.2 * s, 0.48 * s);
       ctx.closePath();
       ctx.fill();
-      ctx.stroke();
 
-      // Livery cheatline & high wing
-      ctx.fillStyle = accent;
-      ctx.fillRect(-3.6 * s, -0.05 * s, 7.2 * s, 0.30 * s);
-      ctx.fillStyle = '#64748B';
-      ctx.fillRect(-1.4 * s, -1.05 * s, 3.6 * s, 0.42 * s);
-
-      // Spinning translucent propeller disc at nose
-      const propSpin = 0.72 + 0.28 * Math.sin(world.simTime * 42 + t.id);
-      ctx.strokeStyle = `rgba(226, 232, 240, ${(0.55 * propSpin).toFixed(2)})`;
-      ctx.lineWidth = Math.max(1.0, 0.35 * s);
+      // High-bypass turbofan nacelle + intake rim
+      ctx.fillStyle = '#475569';
       ctx.beginPath();
-      ctx.moveTo(5.45 * s, -1.45 * s);
-      ctx.lineTo(5.45 * s, 1.55 * s);
-      ctx.stroke();
-    } else if (t.aircraftType === 'bizjet') {
-      // Sleek executive business jet with swept T-tail & rear fuselage-mounted engines
+      ctx.roundRect(-0.5 * s, 0.72 * s, 2.6 * s, 0.86 * s, 0.30 * s);
+      ctx.fill();
+      ctx.fillStyle = primary;
+      ctx.fillRect(0.2 * s, 0.76 * s, 1.3 * s, 0.24 * s);
+      ctx.fillStyle = '#E2E8F0';
+      ctx.fillRect(1.95 * s, 0.78 * s, 0.26 * s, 0.72 * s);
+    } else if (t.aircraftType === 'titan-c7') {
+      // === 2. TITAN-C7 (Heavy Cargo Transport — High Wing, T-Tail, Upturned Rear Ramp, Twin Pods) ===
+      // Tall T-tail fin with livery stripe
       ctx.fillStyle = primary;
       ctx.beginPath();
-      ctx.moveTo(-3.8 * s, -0.25 * s);
-      ctx.lineTo(-6.4 * s, -2.85 * s);
-      ctx.lineTo(-5.0 * s, -2.85 * s);
-      ctx.lineTo(-2.6 * s, -0.3 * s);
+      ctx.moveTo(-5.0 * s, -0.65 * s);
+      ctx.lineTo(-7.3 * s, -4.15 * s);
+      ctx.lineTo(-5.3 * s, -4.15 * s);
+      ctx.lineTo(-3.2 * s, -0.95 * s);
       ctx.closePath();
       ctx.fill();
       ctx.fillStyle = accent;
-      ctx.fillRect(-6.8 * s, -2.95 * s, 2.2 * s, 0.38 * s);
+      ctx.beginPath();
+      ctx.moveTo(-5.7 * s, -1.6 * s);
+      ctx.lineTo(-6.9 * s, -3.7 * s);
+      ctx.lineTo(-6.2 * s, -3.7 * s);
+      ctx.lineTo(-5.0 * s, -1.6 * s);
+      ctx.closePath();
+      ctx.fill();
 
-      // Needle-sleek fuselage
-      ctx.fillStyle = '#F8FAFC';
+      // Swept T-tail horizontal stabilizer perched on top of fin
+      ctx.fillStyle = '#E2E8F0';
       ctx.strokeStyle = 'rgba(15, 23, 42, 0.45)';
       ctx.lineWidth = 0.65;
       ctx.beginPath();
-      ctx.moveTo(6.6 * s, 0.12 * s);
-      ctx.quadraticCurveTo(5.2 * s, -0.72 * s, 2.6 * s, -0.74 * s);
-      ctx.lineTo(-4.4 * s, -0.62 * s);
-      ctx.lineTo(-6.4 * s, -0.15 * s);
-      ctx.lineTo(-6.1 * s, 0.32 * s);
-      ctx.lineTo(3.8 * s, 0.62 * s);
-      ctx.quadraticCurveTo(5.8 * s, 0.56 * s, 6.6 * s, 0.12 * s);
+      ctx.moveTo(-7.9 * s, -4.10 * s);
+      ctx.lineTo(-5.0 * s, -4.28 * s);
+      ctx.lineTo(-4.1 * s, -3.92 * s);
+      ctx.lineTo(-7.2 * s, -3.74 * s);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
 
-      // Rear-mounted engine nacelle & sleek swept stripe
-      ctx.fillStyle = accent;
-      ctx.fillRect(-3.8 * s, 0.05 * s, 8.2 * s, 0.24 * s);
-      ctx.fillStyle = '#475569';
-      ctx.beginPath();
-      ctx.roundRect(-4.6 * s, -0.58 * s, 2.0 * s, 0.62 * s, 0.25 * s);
-      ctx.fill();
-      // Sleek wing
-      ctx.fillStyle = '#94A3B8';
-      ctx.beginPath();
-      ctx.moveTo(1.6 * s, 0.25 * s);
-      ctx.lineTo(-1.8 * s, 0.45 * s);
-      ctx.lineTo(-1.5 * s, 0.72 * s);
-      ctx.lineTo(1.8 * s, 0.52 * s);
-      ctx.closePath();
-      ctx.fill();
-    } else if (t.aircraftType === 'heavy') {
-      // Widebody twin-deck jumbo jet with distinctive upper-deck hump & twin under-wing engines
-      ctx.fillStyle = primary;
-      ctx.beginPath();
-      ctx.moveTo(-4.5 * s, -0.35 * s);
-      ctx.lineTo(-7.5 * s, -3.55 * s);
-      ctx.lineTo(-5.8 * s, -3.55 * s);
-      ctx.lineTo(-3.0 * s, -0.45 * s);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillStyle = accent;
-      ctx.beginPath();
-      ctx.moveTo(-5.2 * s, -0.9 * s);
-      ctx.lineTo(-6.9 * s, -3.0 * s);
-      ctx.lineTo(-6.2 * s, -3.0 * s);
-      ctx.lineTo(-4.5 * s, -0.9 * s);
-      ctx.closePath();
-      ctx.fill();
-
-      // Jumbo fuselage with upper-deck hump
-      ctx.fillStyle = '#F8FAFC';
+      // Muscular widebody cargo fuselage with angled rear cargo ramp bevel
+      ctx.fillStyle = metalBodyGrad(-1.6 * s, 1.35 * s);
       ctx.strokeStyle = 'rgba(15, 23, 42, 0.48)';
       ctx.lineWidth = 0.75;
       ctx.beginPath();
-      ctx.moveTo(6.8 * s, 0.25 * s);
-      ctx.quadraticCurveTo(6.0 * s, -0.82 * s, 4.4 * s, -1.18 * s);
-      ctx.lineTo(1.4 * s, -1.20 * s);
-      ctx.quadraticCurveTo(0.4 * s, -1.16 * s, -0.4 * s, -0.88 * s);
-      ctx.lineTo(-4.8 * s, -0.78 * s);
-      ctx.lineTo(-7.2 * s, -0.22 * s);
-      ctx.lineTo(-6.9 * s, 0.48 * s);
-      ctx.lineTo(4.6 * s, 0.96 * s);
-      ctx.quadraticCurveTo(6.3 * s, 0.88 * s, 6.8 * s, 0.25 * s);
+      ctx.moveTo(7.4 * s, 0.45 * s);
+      ctx.quadraticCurveTo(6.9 * s, -0.95 * s, 4.9 * s, -1.52 * s);
+      ctx.lineTo(-4.6 * s, -1.42 * s);
+      ctx.lineTo(-7.3 * s, -0.58 * s);
+      ctx.lineTo(-7.1 * s, 0.12 * s);
+      // Iconic upturned rear cargo loading ramp
+      ctx.lineTo(-4.2 * s, 1.24 * s);
+      ctx.lineTo(5.4 * s, 1.24 * s);
+      ctx.quadraticCurveTo(7.0 * s, 1.18 * s, 7.4 * s, 0.45 * s);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
 
-      // Livery belly stripe & cabin windows
+      // Cargo fleet livery stripe & panel seam
       ctx.fillStyle = primary;
-      ctx.fillRect(-4.6 * s, 0.22 * s, 9.6 * s, 0.34 * s);
-      ctx.fillStyle = '#1E293B';
-      ctx.fillRect(1.6 * s, -0.85 * s, 2.8 * s, 0.22 * s);
-      ctx.fillRect(-3.6 * s, -0.35 * s, 7.6 * s, 0.22 * s);
+      ctx.fillRect(-4.6 * s, 0.36 * s, 10.6 * s, 0.30 * s);
+      ctx.fillStyle = accent;
+      ctx.fillRect(-4.4 * s, 0.14 * s, 10.2 * s, 0.16 * s);
 
-      // Swept wing & twin under-wing high-bypass pods
+      // High cockpit windshield + side eyebrow window
+      ctx.fillStyle = '#0F172A';
+      ctx.beginPath();
+      ctx.moveTo(6.55 * s, -0.45 * s);
+      ctx.lineTo(5.65 * s, -1.08 * s);
+      ctx.lineTo(4.75 * s, -1.08 * s);
+      ctx.lineTo(5.05 * s, -0.45 * s);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(224, 242, 254, 0.55)';
+      ctx.lineWidth = 0.6;
+      ctx.beginPath();
+      ctx.moveTo(6.1 * s, -0.55 * s);
+      ctx.lineTo(5.6 * s, -0.96 * s);
+      ctx.stroke();
+
+      // High-mounted swept cargo wing sweeping downward
       ctx.fillStyle = '#94A3B8';
       ctx.beginPath();
-      ctx.moveTo(2.4 * s, 0.2 * s);
-      ctx.lineTo(-2.6 * s, 0.52 * s);
-      ctx.lineTo(-2.3 * s, 0.94 * s);
-      ctx.lineTo(2.6 * s, 0.62 * s);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillStyle = '#475569';
-      ctx.fillRect(0.5 * s, 0.68 * s, 1.5 * s, 0.58 * s);
-      ctx.fillRect(-1.3 * s, 0.78 * s, 1.2 * s, 0.48 * s);
-    } else {
-      // Commuter & commercial twin-jet airliner with custom peer-bot livery
-      ctx.fillStyle = primary;
-      ctx.beginPath();
-      ctx.moveTo(-4.2 * s, -0.3 * s);
-      ctx.lineTo(-6.8 * s, -3.1 * s);
-      ctx.lineTo(-5.3 * s, -3.1 * s);
-      ctx.lineTo(-2.8 * s, -0.4 * s);
+      ctx.moveTo(1.7 * s, -1.25 * s);
+      ctx.lineTo(-3.4 * s, 2.25 * s);
+      ctx.lineTo(-5.0 * s, 2.15 * s);
+      ctx.lineTo(-1.4 * s, -0.95 * s);
       ctx.closePath();
       ctx.fill();
 
-      ctx.fillStyle = '#F8FAFC';
+      // Twin under-wing turbofan engine pods (inboard + outboard)
+      ctx.fillStyle = '#475569';
+      ctx.beginPath();
+      ctx.roundRect(-0.8 * s, 0.55 * s, 2.2 * s, 0.80 * s, 0.25 * s);
+      ctx.roundRect(-2.8 * s, 1.25 * s, 1.9 * s, 0.68 * s, 0.22 * s);
+      ctx.fill();
+      ctx.fillStyle = '#E2E8F0';
+      ctx.fillRect(1.22 * s, 0.62 * s, 0.22 * s, 0.66 * s);
+      ctx.fillRect(-1.08 * s, 1.31 * s, 0.20 * s, 0.56 * s);
+    } else if (t.aircraftType === 'vanta-x9') {
+      // === 3. VANTA-X9 (Supersonic Interceptor Jet — Needle Nose, Bubble Canopy, Twin Fins, Delta Wing) ===
+      // Rear far vertical canted fin
+      ctx.fillStyle = '#334155';
+      ctx.beginPath();
+      ctx.moveTo(-4.0 * s, -0.35 * s);
+      ctx.lineTo(-5.7 * s, -2.55 * s);
+      ctx.lineTo(-4.3 * s, -2.55 * s);
+      ctx.lineTo(-2.5 * s, -0.35 * s);
+      ctx.closePath();
+      ctx.fill();
+
+      // Near canted vertical fin with bold livery flash
+      ctx.fillStyle = primary;
+      ctx.beginPath();
+      ctx.moveTo(-4.8 * s, -0.30 * s);
+      ctx.lineTo(-6.8 * s, -2.75 * s);
+      ctx.lineTo(-5.2 * s, -2.75 * s);
+      ctx.lineTo(-3.1 * s, -0.35 * s);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = accent;
+      ctx.beginPath();
+      ctx.moveTo(-5.4 * s, -0.95 * s);
+      ctx.lineTo(-6.4 * s, -2.40 * s);
+      ctx.lineTo(-5.8 * s, -2.40 * s);
+      ctx.lineTo(-4.8 * s, -0.95 * s);
+      ctx.closePath();
+      ctx.fill();
+
+      // Afterburner exhaust nozzle + subtle cool-cyan jet core
+      ctx.fillStyle = '#1E293B';
+      ctx.fillRect(-7.3 * s, -0.45 * s, 1.4 * s, 0.92 * s);
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.72)';
+      ctx.beginPath();
+      ctx.moveTo(-7.3 * s, -0.28 * s);
+      ctx.lineTo(-8.8 * s, 0.02 * s);
+      ctx.lineTo(-7.3 * s, 0.30 * s);
+      ctx.closePath();
+      ctx.fill();
+
+      // Tinted blue bubble canopy rising sleekly above forward fuselage
+      const canopyGrad = ctx.createLinearGradient(0, -1.65 * s, 0, -0.35 * s);
+      canopyGrad.addColorStop(0, '#93C5FD');
+      canopyGrad.addColorStop(0.55, '#3B82F6');
+      canopyGrad.addColorStop(1, '#1E3A8A');
+      ctx.fillStyle = canopyGrad;
+      ctx.beginPath();
+      ctx.moveTo(4.0 * s, -0.35 * s);
+      ctx.quadraticCurveTo(2.4 * s, -1.85 * s, 0.2 * s, -0.58 * s);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.65)';
+      ctx.lineWidth = 0.65;
+      ctx.beginPath();
+      ctx.moveTo(3.1 * s, -0.78 * s);
+      ctx.quadraticCurveTo(2.2 * s, -1.32 * s, 1.3 * s, -0.95 * s);
+      ctx.stroke();
+
+      // Razor-sharp interceptor fuselage
+      ctx.fillStyle = metalBodyGrad(-0.8 * s, 0.75 * s);
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.48)';
+      ctx.lineWidth = 0.68;
+      ctx.beginPath();
+      ctx.moveTo(8.3 * s, 0.12 * s); // Needle supersonic radome
+      ctx.lineTo(3.8 * s, -0.46 * s);
+      ctx.lineTo(-0.4 * s, -0.72 * s);
+      ctx.lineTo(-6.2 * s, -0.56 * s);
+      ctx.lineTo(-6.4 * s, 0.52 * s);
+      ctx.lineTo(3.4 * s, 0.66 * s);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Livery spine & side intake vent
+      ctx.fillStyle = primary;
+      ctx.fillRect(-5.2 * s, -0.15 * s, 7.6 * s, 0.24 * s);
+      ctx.fillStyle = '#0F172A';
+      ctx.fillRect(0.6 * s, 0.08 * s, 1.6 * s, 0.42 * s);
+
+      // Sweeping sharp delta wing
+      ctx.fillStyle = '#94A3B8';
+      ctx.beginPath();
+      ctx.moveTo(2.4 * s, 0.18 * s);
+      ctx.lineTo(-4.6 * s, 1.95 * s);
+      ctx.lineTo(-6.0 * s, 1.72 * s);
+      ctx.lineTo(-3.6 * s, 0.35 * s);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 0.85;
+      ctx.beginPath();
+      ctx.moveTo(2.1 * s, 0.22 * s);
+      ctx.lineTo(-4.5 * s, 1.88 * s);
+      ctx.stroke();
+    } else if (t.aircraftType === 'albatross-p4') {
+      // === 4. ALBATROSS-P4 (Regional Turboprop — High Wing, T-Tail, Under-Wing Prop Nacelle + Spinning Blades) ===
+      // T-tail vertical stabilizer + top horizontal bar
+      ctx.fillStyle = primary;
+      ctx.beginPath();
+      ctx.moveTo(-4.4 * s, -0.35 * s);
+      ctx.lineTo(-6.6 * s, -3.55 * s);
+      ctx.lineTo(-4.9 * s, -3.55 * s);
+      ctx.lineTo(-2.9 * s, -0.45 * s);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = accent;
+      ctx.fillRect(-7.2 * s, -3.65 * s, 2.7 * s, 0.46 * s);
+
+      // Regional turboprop fuselage
+      ctx.fillStyle = metalBodyGrad(-1.05 * s, 0.98 * s);
       ctx.strokeStyle = 'rgba(15, 23, 42, 0.45)';
       ctx.lineWidth = 0.7;
       ctx.beginPath();
-      ctx.moveTo(6.2 * s, 0.2 * s);
-      ctx.quadraticCurveTo(5.2 * s, -0.85 * s, 3.0 * s, -0.88 * s);
-      ctx.lineTo(-4.2 * s, -0.72 * s);
-      ctx.lineTo(-6.6 * s, -0.18 * s);
-      ctx.lineTo(-6.4 * s, 0.38 * s);
-      ctx.lineTo(4.0 * s, 0.82 * s);
-      ctx.quadraticCurveTo(5.8 * s, 0.78 * s, 6.2 * s, 0.2 * s);
+      ctx.moveTo(6.8 * s, 0.22 * s);
+      ctx.quadraticCurveTo(6.1 * s, -0.78 * s, 4.1 * s, -0.98 * s);
+      ctx.lineTo(-4.4 * s, -0.88 * s);
+      ctx.lineTo(-6.8 * s, -0.25 * s);
+      ctx.lineTo(-6.5 * s, 0.35 * s);
+      ctx.lineTo(-2.8 * s, 0.92 * s);
+      ctx.lineTo(4.6 * s, 0.92 * s);
+      ctx.quadraticCurveTo(6.4 * s, 0.86 * s, 6.8 * s, 0.22 * s);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
 
-      // Peer-bot livery stripe & cabin window line
+      // Livery belly stripe
+      ctx.fillStyle = primary;
+      ctx.fillRect(-4.6 * s, 0.24 * s, 9.6 * s, 0.22 * s);
       ctx.fillStyle = accent;
-      ctx.fillRect(-4.0 * s, 0.14 * s, 8.6 * s, 0.26 * s);
-      ctx.fillStyle = '#1E293B';
-      ctx.fillRect(-3.2 * s, -0.38 * s, 6.8 * s, 0.20 * s);
+      ctx.fillRect(-4.4 * s, 0.06 * s, 9.2 * s, 0.14 * s);
 
-      // Wing & under-wing engine nacelle
+      // Angled cockpit glass + 8 square cabin windows
+      ctx.fillStyle = '#0F172A';
+      ctx.beginPath();
+      ctx.moveTo(5.9 * s, -0.20 * s);
+      ctx.lineTo(4.85 * s, -0.74 * s);
+      ctx.lineTo(4.25 * s, -0.74 * s);
+      ctx.lineTo(4.55 * s, -0.22 * s);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#1E293B';
+      for (let w = 0; w < 8; w += 1) {
+        ctx.fillRect((3.35 - w * 0.86) * s, -0.48 * s, 0.46 * s, 0.36 * s);
+      }
+
+      // High-mounted wing + under-wing turboprop nacelle
       ctx.fillStyle = '#94A3B8';
       ctx.beginPath();
-      ctx.moveTo(1.8 * s, 0.1 * s);
-      ctx.lineTo(-2.1 * s, 0.35 * s);
-      ctx.lineTo(-1.9 * s, 0.72 * s);
-      ctx.lineTo(2.0 * s, 0.48 * s);
+      ctx.moveTo(1.4 * s, -0.92 * s);
+      ctx.lineTo(-1.4 * s, 1.55 * s);
+      ctx.lineTo(-2.9 * s, 1.55 * s);
+      ctx.lineTo(-1.0 * s, -0.85 * s);
       ctx.closePath();
       ctx.fill();
+
+      // Turboprop engine housing + spinner cone
       ctx.fillStyle = '#475569';
-      ctx.fillRect(0.0 * s, 0.52 * s, 1.35 * s, 0.46 * s);
-    }
-
-    // Tail strobe light
-    const blink = (world.simTime + t.id * 0.37) % 1.4 < 0.11;
-    if (blink) {
-      ctx.fillStyle = '#FFFFFF';
       ctx.beginPath();
-      ctx.arc(-6.3 * s, -0.1 * s, 1.5, 0, Math.PI * 2);
+      ctx.roundRect(-1.2 * s, 0.28 * s, 2.55 * s, 0.78 * s, 0.22 * s);
       ctx.fill();
-    }
-    ctx.restore();
-
-    // Clean TCAS / Peer-Bot proximity diamond & readout
-    const isConflict = t.id === conflictId;
-    const distM = Math.hypot(t.x - world.aircraft.x, t.y - world.aircraft.y);
-    if (isConflict || distM < 1850) {
-      const relAltM = Math.round(t.y - world.aircraft.y);
-      const tagColor = isConflict
-        ? conflictSeverity === 'RA'
-          ? '#DC2626'
-          : '#BE123C'
-        : primary;
-      ctx.save();
-      ctx.strokeStyle = tagColor;
-      ctx.lineWidth = isConflict ? 1.5 : 1.0;
-      const r = isConflict ? 9 : 6.5;
+      ctx.fillStyle = primary;
       ctx.beginPath();
-      ctx.moveTo(sx, sy - r);
-      ctx.lineTo(sx + r, sy);
-      ctx.lineTo(sx, sy + r);
-      ctx.lineTo(sx - r, sy);
+      ctx.moveTo(1.35 * s, 0.34 * s);
+      ctx.lineTo(2.0 * s, 0.66 * s);
+      ctx.lineTo(1.35 * s, 0.98 * s);
       ctx.closePath();
+      ctx.fill();
+
+      // Spinning metallic propeller disc & animated blades
+      const spinPhase = Math.sin(world.simTime * 46 + t.id);
+      ctx.strokeStyle = 'rgba(226, 232, 240, 0.78)';
+      ctx.lineWidth = Math.max(1.1, 0.34 * s);
+      ctx.beginPath();
+      ctx.moveTo(1.62 * s, -0.95 * s);
+      ctx.lineTo(1.62 * s, 2.28 * s);
+      ctx.stroke();
+      ctx.strokeStyle = `rgba(30, 41, 59, ${(0.55 + 0.35 * Math.abs(spinPhase)).toFixed(2)})`;
+      ctx.lineWidth = Math.max(0.9, 0.22 * s);
+      const bladeSpan = 1.15 + 0.45 * Math.abs(spinPhase);
+      ctx.beginPath();
+      ctx.moveTo(1.62 * s, (0.66 - bladeSpan) * s);
+      ctx.lineTo(1.62 * s, (0.66 + bladeSpan) * s);
+      ctx.stroke();
+    } else if (t.aircraftType === 'seraph-g6') {
+      // === 5. SERAPH-G6 (Executive Business Jet — Slender Fuselage, T-Tail, Rear-Mounted Jet Engines) ===
+      // Sleek swept T-tail
+      ctx.fillStyle = primary;
+      ctx.beginPath();
+      ctx.moveTo(-4.8 * s, -0.25 * s);
+      ctx.lineTo(-7.3 * s, -3.55 * s);
+      ctx.lineTo(-5.8 * s, -3.55 * s);
+      ctx.lineTo(-3.4 * s, -0.35 * s);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#E2E8F0';
+      ctx.beginPath();
+      ctx.moveTo(-8.1 * s, -3.50 * s);
+      ctx.lineTo(-5.3 * s, -3.66 * s);
+      ctx.lineTo(-4.7 * s, -3.32 * s);
+      ctx.lineTo(-7.4 * s, -3.18 * s);
+      ctx.closePath();
+      ctx.fill();
+
+      // Slender aerodynamic private jet fuselage
+      ctx.fillStyle = metalBodyGrad(-0.85 * s, 0.78 * s);
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.45)';
+      ctx.lineWidth = 0.68;
+      ctx.beginPath();
+      ctx.moveTo(7.5 * s, 0.16 * s);
+      ctx.bezierCurveTo(6.6 * s, -0.52 * s, 5.1 * s, -0.82 * s, 3.2 * s, -0.82 * s);
+      ctx.lineTo(-4.9 * s, -0.68 * s);
+      ctx.lineTo(-7.2 * s, -0.18 * s);
+      ctx.lineTo(-6.9 * s, 0.34 * s);
+      ctx.lineTo(4.4 * s, 0.72 * s);
+      ctx.bezierCurveTo(6.2 * s, 0.68 * s, 7.2 * s, 0.48 * s, 7.5 * s, 0.16 * s);
+      ctx.closePath();
+      ctx.fill();
       ctx.stroke();
 
-      ctx.fillStyle = isConflict ? tagColor : '#F8FAFC';
-      ctx.font = `700 7.5px ${FONT_MONO}`;
-      ctx.textAlign = 'center';
-      const botPrefix = t.botName ? `${t.botName} ` : '';
-      ctx.fillText(
-        `${botPrefix}${relAltM >= 0 ? '+' : ''}${relAltM}M`,
-        sx,
-        sy - r - 4
-      );
-      ctx.restore();
+      // Sweeping executive livery ribbon
+      ctx.fillStyle = primary;
+      ctx.fillRect(-4.8 * s, 0.14 * s, 10.2 * s, 0.18 * s);
+      ctx.fillStyle = accent;
+      ctx.fillRect(-4.6 * s, 0.0 * s, 9.8 * s, 0.11 * s);
+
+      // Cockpit glass + 7 signature large oval executive cabin windows
+      ctx.fillStyle = '#0F172A';
+      ctx.beginPath();
+      ctx.moveTo(6.5 * s, -0.14 * s);
+      ctx.lineTo(5.45 * s, -0.58 * s);
+      ctx.lineTo(4.85 * s, -0.58 * s);
+      ctx.lineTo(5.15 * s, -0.16 * s);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#1E293B';
+      for (let w = 0; w < 7; w += 1) {
+        ctx.beginPath();
+        ctx.ellipse((3.7 - w * 0.92) * s, -0.34 * s, 0.25 * s, 0.18 * s, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Rear fuselage-mounted jet nacelle (signature G6 look!)
+      ctx.fillStyle = '#475569';
+      ctx.beginPath();
+      ctx.roundRect(-5.6 * s, -0.64 * s, 2.45 * s, 0.72 * s, 0.28 * s);
+      ctx.fill();
+      ctx.fillStyle = '#E2E8F0';
+      ctx.fillRect(-3.35 * s, -0.58 * s, 0.24 * s, 0.60 * s);
+      ctx.fillStyle = accent;
+      ctx.fillRect(-4.9 * s, -0.52 * s, 1.2 * s, 0.16 * s);
+
+      // Sleek low swept wing
+      ctx.fillStyle = '#94A3B8';
+      ctx.beginPath();
+      ctx.moveTo(1.6 * s, 0.28 * s);
+      ctx.lineTo(-2.2 * s, 1.78 * s);
+      ctx.lineTo(-3.5 * s, 1.72 * s);
+      ctx.lineTo(-0.8 * s, 0.45 * s);
+      ctx.closePath();
+      ctx.fill();
+    } else {
+      // === 6. NOCTIS-B2 (Experimental Stealth Flying Wing — B-2 Inspired Faceted Silhouette & Sawtooth Edge) ===
+      // Deep faceted lower stealth wing body
+      const wingGrad = ctx.createLinearGradient(-7 * s, -1.4 * s, 7 * s, 2.2 * s);
+      wingGrad.addColorStop(0, '#475569');
+      wingGrad.addColorStop(0.5, '#64748B');
+      wingGrad.addColorStop(1, '#334155');
+      ctx.fillStyle = wingGrad;
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.65)';
+      ctx.lineWidth = 0.72;
+      ctx.beginPath();
+      ctx.moveTo(8.0 * s, 0.08 * s);    // Razor stealth beak
+      ctx.lineTo(1.8 * s, -1.18 * s);   // Blending dorsal spine
+      ctx.lineTo(-4.8 * s, -0.78 * s);
+      ctx.lineTo(-7.6 * s, -0.05 * s);  // Far wingtip
+      // Signature sawtooth stealth trailing edge (W-notches!)
+      ctx.lineTo(-5.8 * s, 1.65 * s);
+      ctx.lineTo(-3.2 * s, 1.25 * s);
+      ctx.lineTo(-1.0 * s, 2.15 * s);   // Near swept wingtip
+      ctx.lineTo(3.2 * s, 0.95 * s);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Bright metallic/livery upper stealth fuselage deck facet
+      ctx.fillStyle = metalBodyGrad(-1.2 * s, 0.35 * s);
+      ctx.beginPath();
+      ctx.moveTo(8.0 * s, 0.08 * s);
+      ctx.lineTo(1.8 * s, -1.18 * s);
+      ctx.lineTo(-3.4 * s, -0.72 * s);
+      ctx.lineTo(-5.4 * s, 0.05 * s);
+      ctx.lineTo(1.8 * s, 0.28 * s);
+      ctx.closePath();
+      ctx.fill();
+
+      // Colored stealth chine accent stripe
+      ctx.strokeStyle = primary;
+      ctx.lineWidth = Math.max(1.0, 0.26 * s);
+      ctx.beginPath();
+      ctx.moveTo(7.4 * s, 0.12 * s);
+      ctx.lineTo(1.8 * s, 0.28 * s);
+      ctx.lineTo(-5.2 * s, 0.06 * s);
+      ctx.stroke();
+
+      // Flush stealth cockpit glass & dorsal intake vent
+      ctx.fillStyle = '#0F172A';
+      ctx.beginPath();
+      ctx.moveTo(3.6 * s, -0.45 * s);
+      ctx.lineTo(2.1 * s, -0.96 * s);
+      ctx.lineTo(1.1 * s, -0.96 * s);
+      ctx.lineTo(1.5 * s, -0.42 * s);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 0.6;
+      ctx.beginPath();
+      ctx.moveTo(2.8 * s, -0.58 * s);
+      ctx.lineTo(2.0 * s, -0.88 * s);
+      ctx.stroke();
+
+      // Flush dark dorsal jet intake slot
+      ctx.fillStyle = '#1E293B';
+      ctx.beginPath();
+      ctx.moveTo(-0.4 * s, -0.35 * s);
+      ctx.lineTo(-2.4 * s, -0.28 * s);
+      ctx.lineTo(-2.1 * s, 0.02 * s);
+      ctx.lineTo(-0.2 * s, -0.05 * s);
+      ctx.closePath();
+      ctx.fill();
     }
+
+    // Crisp aviation anti-collision red beacon & white tail strobe (same realism as player aircraft!)
+    const strobeOn = (world.simTime + t.id * 0.37) % 1.45 < 0.10;
+    const beaconOn = (world.simTime + t.id * 0.61) % 1.2 < 0.22;
+    if (beaconOn && t.aircraftType !== 'noctis-b2') {
+      ctx.fillStyle = 'rgba(239, 68, 68, 0.88)';
+      ctx.beginPath();
+      ctx.arc(0.4 * s, -1.0 * s, 1.35, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    if (strobeOn) {
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(-6.6 * s, -0.1 * s, 1.55, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.restore();
   }
 }
 
 /**
  * Renders foreground stratified atmospheric immersion:
- * - Mid-altitude cloud-deck immersion (`inCloudFactor` — poor visibility & drifting wisps ONLY inside clouds!)
- * - Surface fog haze when low in fog
+ * - Seamless full-width mid-altitude cloud-stratum mist (`inCloudFactor`, ZERO circular/oval blobs!)
+ * - Soft surface fog haze when low in fog
  * - Close-up rain/snow streaks strictly gated by `precipIntensity` (zero above `cloudBaseM`!)
  */
 export function drawInfinityWeatherOverlay(
@@ -2161,45 +3014,51 @@ export function drawInfinityWeatherOverlay(
 ): void {
   const { atmosphere, clock } = inf;
 
-  // 1. Mid-altitude cloud immersion veil (genuinely obscures view ONLY while flying inside clouds!)
+  // 1. Mid-altitude cloud immersion veil (pure seamless horizontal strata, ZERO round/oval artifacts!)
   if (atmosphere.inCloudFactor > 0.03) {
     const ic = clamp(atmosphere.inCloudFactor, 0, 1);
     const cloudVeilRgb = lerpRgb([34, 52, 78], [234, 242, 250], clock.daylight);
+    const skySpan = Math.max(80, height - 68);
     ctx.save();
-    // Soft IMC veil
-    ctx.fillStyle = rgbCss(cloudVeilRgb, clamp(ic * 0.58, 0, 0.62));
-    ctx.fillRect(0, 38, width, height - 68);
 
-    // Fast-drifting volumetric cloud wisps passing right past the aircraft fuselage
-    const wispCount = 5;
-    for (let w = 0; w < wispCount; w += 1) {
-      const speed = 135 + w * 28;
-      const wx =
-        width + 90 - (((world.simTime * speed + w * 137) % (width + 220)) + (width + 220)) % (width + 220);
-      const wy = 66 + ((w * 79) % Math.max(80, height - 130));
-      const rx = 68 + (w % 3) * 28;
-      const ry = 20 + (w % 2) * 10;
-      const wGrad = ctx.createRadialGradient(wx, wy, 4, wx, wy, rx);
-      wGrad.addColorStop(0, rgbCss(cloudVeilRgb, clamp(ic * 0.42, 0, 0.42)));
-      wGrad.addColorStop(1, rgbCss(cloudVeilRgb, 0));
-      ctx.fillStyle = wGrad;
-      ctx.beginPath();
-      ctx.ellipse(wx, wy, rx, ry, 0, 0, Math.PI * 2);
-      ctx.fill();
+    // Base uniform soft IMC atmospheric haze
+    ctx.fillStyle = rgbCss(cloudVeilRgb, clamp(ic * 0.42, 0, 0.48));
+    ctx.fillRect(0, 38, width, skySpan);
+
+    // 3 seamless full-width feathered mist strata drifting gently vertically & breathing in opacity
+    for (let b = 0; b < 3; b += 1) {
+      const bandCenterY =
+        38 +
+        skySpan * (0.24 + b * 0.26) +
+        Math.sin(world.simTime * (0.45 + b * 0.15) + b * 2.1) * 18;
+      const bandHalfH = skySpan * (0.18 + b * 0.04);
+      const pulse = 0.72 + 0.28 * Math.sin(world.simTime * (0.85 + b * 0.25) + b * 1.7);
+      const bandAlpha = clamp(ic * 0.24 * pulse, 0, 0.26);
+
+      const bandGrad = ctx.createLinearGradient(0, bandCenterY - bandHalfH, 0, bandCenterY + bandHalfH);
+      bandGrad.addColorStop(0, rgbCss(cloudVeilRgb, 0));
+      bandGrad.addColorStop(0.5, rgbCss(cloudVeilRgb, bandAlpha));
+      bandGrad.addColorStop(1, rgbCss(cloudVeilRgb, 0));
+      ctx.fillStyle = bandGrad;
+      ctx.fillRect(0, Math.max(38, bandCenterY - bandHalfH), width, bandHalfH * 2);
     }
     ctx.restore();
   }
 
-  // 2. General low-visibility fog / mist haze (beyond what inCloudFactor already provides)
+  // 2. General low-visibility fog / mist haze (smooth vertical gradient, zero shapes)
   const fogFactor = clamp(
     1 - (atmosphere.visibilityM - 450) / 5200 - atmosphere.inCloudFactor * 0.65,
     0,
-    0.50
+    0.46
   );
   if (fogFactor > 0.03) {
     const fogRgb = lerpRgb([30, 48, 72], [218, 232, 244], clock.daylight);
     ctx.save();
-    ctx.fillStyle = rgbCss(fogRgb, fogFactor);
+    const fGrad = ctx.createLinearGradient(0, 38, 0, height - 30);
+    fGrad.addColorStop(0, rgbCss(fogRgb, fogFactor * 0.55));
+    fGrad.addColorStop(0.65, rgbCss(fogRgb, fogFactor * 0.88));
+    fGrad.addColorStop(1, rgbCss(fogRgb, fogFactor));
+    ctx.fillStyle = fGrad;
     ctx.fillRect(0, 38, width, height - 68);
     ctx.restore();
   }

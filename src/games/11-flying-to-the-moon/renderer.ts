@@ -723,44 +723,6 @@ function drawAltitudeVernierTicks(
   ctx.restore();
 }
 
-function drawAirflowLines(
-  ctx: CanvasRenderingContext2D,
-  world: FlightWorld,
-  vp: ViewportCamera,
-  width: number,
-  height: number
-): void {
-  const ac = world.aircraft;
-  if (ac.airspeed < 14) return;
-
-  const alpha = clamp((ac.airspeed - 14) / 110, 0, 0.22);
-  const vax = ac.forces.relativeAir.x;
-  const vay = ac.forces.relativeAir.y;
-  const speed = Math.max(1, Math.hypot(vax, vay));
-  const dx = -(vax / speed);
-  const dy = vay / speed;
-
-  ctx.save();
-  ctx.strokeStyle = 'rgba(191, 219, 254, 0.75)';
-  ctx.globalAlpha = alpha;
-  ctx.lineWidth = 1;
-
-  const count = 12;
-  const len = clamp(10 + ac.airspeed * 0.30, 12, 42);
-  const offsetX = vp.camX * vp.zoom * 0.9;
-  const offsetY = vp.camY * vp.zoom * 0.9;
-
-  ctx.beginPath();
-  for (let i = 0; i < count; i += 1) {
-    const seedX = ((i * 197.3 - offsetX) % (width + 80) + (width + 80)) % (width + 80) - 40;
-    const seedY = ((i * 131.7 + offsetY) % (height - 72) + (height - 72)) % (height - 72) + 38;
-    ctx.moveTo(seedX, seedY);
-    ctx.lineTo(seedX + dx * len, seedY + dy * len);
-  }
-  ctx.stroke();
-  ctx.restore();
-}
-
 function drawAirfieldTower(
   ctx: CanvasRenderingContext2D,
   worldX: number,
@@ -2832,14 +2794,12 @@ export function renderFlightCanvas(
   if (world.infinity) {
     drawInfinitySky(ctx, world, world.infinity, width, height);
     drawAltitudeVernierTicks(ctx, world, width, height);
-    drawAirflowLines(ctx, world, vp, width, height);
     drawInfinityTerrainAndAirports(ctx, world, world.infinity, vp, width, height);
     drawInfinityTraffic(ctx, world, world.infinity, vp, width, height);
     drawAircraft(ctx, world, vp);
     drawInfinityWeatherOverlay(ctx, world, world.infinity, width, height);
   } else {
     drawNocturnalSky(ctx, world, width, height);
-    drawAirflowLines(ctx, world, vp, width, height);
     drawTerrainAndRunways(ctx, world, vp, width, height);
     drawAircraft(ctx, world, vp);
   }

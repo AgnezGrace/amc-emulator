@@ -703,6 +703,21 @@ export type InfinityPlanetCloud = {
   minCloudCover: number;          // smooth fade-in threshold (0..0.85)
 };
 
+export type InfinityLandmarkKind =
+  | 'mount-fuji'
+  | 'anak-krakatau'
+  | 'matterhorn'
+  | 'bromo-tengger'
+  | 'kilimanjaro';
+
+export type InfinityPlanetLandmark = {
+  kind: InfinityLandmarkKind;
+  name: string;
+  planetX: number;                // fixed planetary longitude in [0, circumferenceM)
+  heightPx: number;               // iconic silhouette height at horizon layer
+  widthPx: number;                // iconic silhouette span at horizon layer
+};
+
 export type InfinityPlanetMap = {
   circumferenceM: number;         // total closed planetary circumference (180,000m)
   sampleStepM: number;            // exact uniform sampling pitch (20m)
@@ -717,9 +732,16 @@ export type InfinityPlanetMap = {
   airports: InfinityAirport[];    // all fixed planetary airports in [0, circumferenceM)
   props: InfinityPlanetProp[];    // all fixed planetary landmarks sorted by planetX
   clouds: InfinityPlanetCloud[];  // all fixed planetary cloud banks (monotonic drift, zero pop-in)
+  landmarks: InfinityPlanetLandmark[]; // rare iconic world mountain Easter Eggs pre-baked on the globe
 };
 
-export type TrafficAircraftType = 'prop' | 'bizjet' | 'commuter' | 'jetliner' | 'heavy';
+export type TrafficAircraftType =
+  | 'aerion-200'
+  | 'titan-c7'
+  | 'vanta-x9'
+  | 'albatross-p4'
+  | 'seraph-g6'
+  | 'noctis-b2';
 
 export type TrafficAircraft = {
   id: number;
