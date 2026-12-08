@@ -90,8 +90,9 @@ export class FlightAudioSystem {
   private coreFilter: BiquadFilterNode | null = null;
   private coreGain: GainNode | null = null;
 
-  // Engine Layer B: N1 turbine compressor spool whine (sweeps 480Hz -> 1950Hz)
+  // Engine Layer B: N1 turbine compressor spool whine (sweeps 460Hz -> 950Hz, tamed so it never whistles)
   private spoolOsc: OscillatorNode | null = null;
+  private spoolOsc2: OscillatorNode | null = null;
   private spoolFilter: BiquadFilterNode | null = null;
   private spoolGain: GainNode | null = null;
 
@@ -293,23 +294,31 @@ export class FlightAudioSystem {
       this.coreFilter = coreFilter;
       this.coreGain = coreGain;
 
-      // 1B. N1 Compressor / Turbine Spool Whine
+      // 1B. N1 Compressor / Turbine Spool Whine (tamed: capped sweep, low volume,
+      // widened bandpass + a slightly detuned second voice so it reads as turbine
+      // character, never a pure flute-like whistle)
       const spoolOsc = ctx.createOscillator();
       spoolOsc.type = 'sine';
       spoolOsc.frequency.value = 520;
+      const spoolOsc2 = ctx.createOscillator();
+      spoolOsc2.type = 'sine';
+      spoolOsc2.frequency.value = 524;
       const spoolFilter = ctx.createBiquadFilter();
       spoolFilter.type = 'bandpass';
       spoolFilter.frequency.value = 820;
-      spoolFilter.Q.value = 2.6;
+      spoolFilter.Q.value = 1.2;
       const spoolGain = ctx.createGain();
       spoolGain.gain.value = 0;
 
       spoolOsc.connect(spoolFilter);
+      spoolOsc2.connect(spoolFilter);
       spoolFilter.connect(spoolGain);
       spoolGain.connect(master);
       spoolOsc.start();
+      spoolOsc2.start();
 
       this.spoolOsc = spoolOsc;
+      this.spoolOsc2 = spoolOsc2;
       this.spoolFilter = spoolFilter;
       this.spoolGain = spoolGain;
 
@@ -1142,16 +1151,21 @@ export class FlightAudioSystem {
       this.coreOsc1.frequency.setTargetAtTime(baseFreq, now, 0.05);
       this.coreOsc2.frequency.setTargetAtTime(baseFreq * 2.008, now, 0.05);
       this.coreFilter.frequency.setTargetAtTime(140 + rpm * 460, now, 0.06);
-      const coreVol = aliveEngine ? (0.032 + rpm * 0.065 + ac.throttle * 0.04) * runningFactor : 0;
+      const coreVol = aliveEngine ? (0.04 + rpm * 0.08 + ac.throttle * 0.05) * runningFactor : 0;
       this.coreGain.gain.setTargetAtTime(coreVol, now, 0.06);
     }
 
-    // 1B. N1 turbine spool whine (characteristic real aircraft spool-up pitch sweep)
+    // 1B. N1 turbine spool whine (tamed: low capped sweep + quiet volume so the
+    // low rumble and exhaust roar dominate; the detuned second voice keeps it
+    // from sounding like a single pure whistle tone)
     if (this.spoolOsc && this.spoolFilter && this.spoolGain) {
-      const whineFreq = 460 + rpm * 1480;
+      const whineFreq = 460 + rpm * 490;
       this.spoolOsc.frequency.setTargetAtTime(whineFreq, now, 0.06);
+      if (this.spoolOsc2) {
+        this.spoolOsc2.frequency.setTargetAtTime(whineFreq * 1.007, now, 0.06);
+      }
       this.spoolFilter.frequency.setTargetAtTime(whineFreq, now, 0.06);
-      const whineVol = aliveEngine ? (0.008 + Math.pow(rpm, 1.4) * 0.048) * runningFactor : 0;
+      const whineVol = aliveEngine ? (0.004 + Math.pow(rpm, 1.4) * 0.012) * runningFactor : 0;
       this.spoolGain.gain.setTargetAtTime(whineVol, now, 0.07);
     }
 
@@ -1159,7 +1173,7 @@ export class FlightAudioSystem {
     if (this.exhaustFilter && this.exhaustGain) {
       const revBoost = ac.reverseThrust ? 1.55 : 1.0;
       this.exhaustFilter.frequency.setTargetAtTime((240 + rpm * 740) * (ac.reverseThrust ? 0.78 : 1), now, 0.06);
-      const exhaustVol = aliveEngine ? (0.02 + Math.pow(rpm, 1.3) * 0.14) * runningFactor * revBoost : 0;
+      const exhaustVol = aliveEngine ? (0.025 + Math.pow(rpm, 1.3) * 0.17) * runningFactor * revBoost : 0;
       this.exhaustGain.gain.setTargetAtTime(exhaustVol, now, 0.07);
     }
 
@@ -1402,6 +1416,7 @@ export class FlightAudioSystem {
       this.coreOsc1,
       this.coreOsc2,
       this.spoolOsc,
+      this.spoolOsc2,
       this.exhaustSource,
       this.windLowSource,
       this.windHighSource,
@@ -1460,6 +1475,7 @@ export class FlightAudioSystem {
     this.coreFilter = null;
     this.coreGain = null;
     this.spoolOsc = null;
+    this.spoolOsc2 = null;
     this.spoolFilter = null;
     this.spoolGain = null;
     this.exhaustSource = null;
