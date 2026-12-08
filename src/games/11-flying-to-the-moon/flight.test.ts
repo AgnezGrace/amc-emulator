@@ -1715,7 +1715,7 @@ test('38. Dynamic air traffic & predictive TCAS detect CPA conflicts, issue auth
   const cpa = predictTrafficCpa(0, 300, 75, 0, {
     id: 1,
     callsign: 'TST 1',
-    aircraftType: 'jetliner',
+    aircraftType: 'aerion-200',
     direction: -1,
     x: 1500,
     y: 305,
@@ -1757,7 +1757,7 @@ test('38. Dynamic air traffic & predictive TCAS detect CPA conflicts, issue auth
     {
       id: 99,
       callsign: 'SKY 401',
-      aircraftType: 'jetliner',
+      aircraftType: 'aerion-200',
       direction: -1,
       x: 4300,
       y: 318,
@@ -1808,7 +1808,7 @@ test('38. Dynamic air traffic & predictive TCAS detect CPA conflicts, issue auth
     {
       id: 100,
       callsign: 'AERO 999',
-      aircraftType: 'jetliner',
+      aircraftType: 'aerion-200',
       direction: -1,
       x: 2640,
       y: 320,
@@ -1870,7 +1870,7 @@ test('39. Interactive ATC Tower icon requests, sequences, handles occupied-runwa
     {
       id: 777,
       callsign: 'ORB 204',
-      aircraftType: 'jetliner',
+      aircraftType: 'aerion-200',
       direction: 1,
       x: rwyLocalStart + 240,
       y: assigned.elevation + 2,
@@ -2154,7 +2154,61 @@ test('43. 180 km 4-geology planet, altitude-stratified spatial weather, peer-bot
     `High altitude above severe-convective storm must still feel real anvil turbulence (got ${stormAnvilHigh.turbulenceLevel.toFixed(2)})`
   );
 
-  // 3. Peer-bot traffic diversity (names, non-yellow liveries, 5 aircraft types, balanced formations)
+  // 3. Iconic World Mountain Easter Eggs pre-baked around the 180 km globe
+  const landmarkKinds = new Set(planet.landmarks.map((l) => l.kind));
+  assert.ok(landmarkKinds.has('mount-fuji'), 'Planet must include Mount Fuji Easter Egg');
+  assert.ok(landmarkKinds.has('anak-krakatau'), 'Planet must include Anak Krakatau Easter Egg');
+  assert.ok(landmarkKinds.has('matterhorn'), 'Planet must include Matterhorn Easter Egg');
+  assert.ok(landmarkKinds.has('bromo-tengger'), 'Planet must include Bromo-Tengger Easter Egg');
+  assert.ok(landmarkKinds.has('kilimanjaro'), 'Planet must include Kilimanjaro Easter Egg');
+
+  // 4. Aurora strictly requires NIGHT + POLAR ZONE (|latitude| > 0.68)
+  const wAurora = createFlightWorld({ scenarioIndex: INFINITY_INDEX, seedOverride: 9123, miltronEnabled: true });
+  const infA = wAurora.infinity!;
+  wAurora.aircraft.onGround = false;
+  wAurora.aircraft.y = 340;
+  wAurora.aircraft.vx = 76;
+  wAurora.aircraft.airspeed = 76;
+  infA.weatherRegions = [];
+  // Set midnight clock (00:30 -> 25s)
+  Object.assign(infA.clock, computeInfinityClock(25, 0));
+  assert.equal(infA.clock.phase, 'night');
+  // Find a temperate non-polar index (|lat| < 0.25) -> Aurora MUST NOT trigger even at midnight!
+  const nonPolarIdx = infA.planet.latitudes.findIndex((lat) => Math.abs(lat) < 0.25);
+  assert.ok(nonPolarIdx >= 0);
+  wAurora.aircraft.x = nonPolarIdx * infA.planet.sampleStepM;
+  infA.phenomena.cooldownSec = 0;
+  for (let s = 0; s < 30 * 12; s += 1) {
+    stepFlightFixed(wAurora, IDLE_CONTROLS, 1 / 30);
+    Object.assign(infA.clock, computeInfinityClock(25, 0));
+    wAurora.aircraft.x = nonPolarIdx * infA.planet.sampleStepM;
+  }
+  assert.equal(infA.phenomena.auroraIntensity, 0, 'Aurora must NOT appear outside polar latitudes even at midnight');
+
+  // Move to true polar zone (|lat| > 0.72) at midnight -> Aurora MUST activate naturally!
+  const polarIdx = infA.planet.latitudes.findIndex((lat) => Math.abs(lat) > 0.72);
+  assert.ok(polarIdx >= 0);
+  infA.phenomena.activeKind = 'none';
+  infA.phenomena.cooldownSec = 0;
+  for (let s = 0; s < 30 * 10; s += 1) {
+    wAurora.aircraft.x = polarIdx * infA.planet.sampleStepM;
+    Object.assign(infA.clock, computeInfinityClock(25, 0));
+    stepFlightFixed(wAurora, IDLE_CONTROLS, 1 / 30);
+  }
+  assert.ok(
+    infA.phenomena.auroraIntensity > 0.35,
+    `Aurora must emerge naturally when flying over polar latitudes at night (got ${infA.phenomena.auroraIntensity.toFixed(2)})`
+  );
+
+  // 5. Peer-bot traffic diversity (names, non-yellow liveries, 6 reference models, balanced formations)
+  const validModels = new Set([
+    'aerion-200',
+    'titan-c7',
+    'vanta-x9',
+    'albatross-p4',
+    'seraph-g6',
+    'noctis-b2',
+  ]);
   const seenBots = new Set<string>();
   const seenTypes = new Set<string>();
   let sawFormation = false;
@@ -2162,9 +2216,10 @@ test('43. 180 km 4-geology planet, altitude-stratified spatial weather, peer-bot
   w.aircraft.y = 340;
   w.aircraft.vx = 76;
   w.aircraft.airspeed = 76;
-  for (let step = 0; step < 30 * 240; step += 1) {
+  for (let step = 0; step < 30 * 260; step += 1) {
     stepFlightFixed(w, IDLE_CONTROLS, 1 / 30);
     for (const tr of inf.traffic) {
+      assert.ok(validModels.has(tr.aircraftType), `Unexpected aircraft model: ${tr.aircraftType}`);
       if (tr.botName) seenBots.add(tr.botName);
       seenTypes.add(tr.aircraftType);
       if (tr.formationGroupId != null) sawFormation = true;
@@ -2172,10 +2227,10 @@ test('43. 180 km 4-geology planet, altitude-stratified spatial weather, peer-bot
     if (seenBots.size >= 4 && seenTypes.size >= 4 && sawFormation) break;
   }
   assert.ok(seenBots.size >= 3, `Expected multiple MILTRON-like peer bots (got ${seenBots.size})`);
-  assert.ok(seenTypes.size >= 3, `Expected diverse AI aircraft silhouettes (got ${[...seenTypes].join(',')})`);
+  assert.ok(seenTypes.size >= 4, `Expected diverse 6-model AI aircraft fleet (got ${[...seenTypes].join(',')})`);
   assert.ok(sawFormation, 'Expected coordinated multi-aircraft peer-bot formation moment');
 
-  // 4. Busy-airport landing rejection -> ATC commands climb-out & diverts to next open field
+  // 6. Busy-airport landing rejection -> ATC commands climb-out & diverts to next open field
   const wBusy = createFlightWorld({ scenarioIndex: INFINITY_INDEX, seedOverride: 4242, miltronEnabled: false });
   const infBusy = wBusy.infinity!;
   wBusy.aircraft.onGround = false;
@@ -2197,7 +2252,7 @@ test('43. 180 km 4-geology planet, altitude-stratified spatial weather, peer-bot
       botName: 'ASTRON',
       liveryPrimary: '#2563EB',
       liveryAccent: '#38BDF8',
-      aircraftType: 'jetliner',
+      aircraftType: 'aerion-200',
       direction: 1,
       x: firstApt.worldStartX - infBusy.originOffsetX - 300,
       y: firstApt.elevation + 25,
@@ -2217,7 +2272,7 @@ test('43. 180 km 4-geology planet, altitude-stratified spatial weather, peer-bot
       botName: 'VELOX',
       liveryPrimary: '#059669',
       liveryAccent: '#34D399',
-      aircraftType: 'commuter',
+      aircraftType: 'albatross-p4',
       direction: 1,
       x: firstApt.worldStartX - infBusy.originOffsetX + 350,
       y: firstApt.elevation + 18,

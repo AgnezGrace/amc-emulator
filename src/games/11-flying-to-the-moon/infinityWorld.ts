@@ -11,6 +11,7 @@ import type {
   InfinityClockState,
   InfinityMountainStyle,
   InfinityPlanetCloud,
+  InfinityPlanetLandmark,
   InfinityPlanetMap,
   InfinityPlanetProp,
   InfinityState,
@@ -644,6 +645,46 @@ export function buildInfinityPlanetMap(seed: number): InfinityPlanetMap {
     });
   }
 
+  // 5. Pre-bake 5 iconic world mountain Easter Egg landmarks spaced gracefully around the 180 km globe
+  const landmarkRng = createSeededRng((seed ^ 0x4a7f21) >>> 0);
+  const landmarks: InfinityPlanetLandmark[] = [
+    {
+      kind: 'mount-fuji',
+      name: 'MOUNT FUJI',
+      planetX: wrapPlanetX(15_600 + landmarkRng() * 2_400, circumferenceM),
+      heightPx: 128,
+      widthPx: 290,
+    },
+    {
+      kind: 'anak-krakatau',
+      name: 'ANAK KRAKATAU',
+      planetX: wrapPlanetX(45_200 + landmarkRng() * 3_600, circumferenceM),
+      heightPx: 112,
+      widthPx: 265,
+    },
+    {
+      kind: 'matterhorn',
+      name: 'MATTERHORN',
+      planetX: wrapPlanetX(81_000 + landmarkRng() * 4_000, circumferenceM),
+      heightPx: 136,
+      widthPx: 245,
+    },
+    {
+      kind: 'bromo-tengger',
+      name: 'BROMO TENGGER',
+      planetX: wrapPlanetX(117_000 + landmarkRng() * 4_200, circumferenceM),
+      heightPx: 116,
+      widthPx: 310,
+    },
+    {
+      kind: 'kilimanjaro',
+      name: 'KILIMANJARO',
+      planetX: wrapPlanetX(151_500 + landmarkRng() * 4_000, circumferenceM),
+      heightPx: 120,
+      widthPx: 335,
+    },
+  ];
+
   return {
     circumferenceM,
     sampleStepM,
@@ -658,6 +699,7 @@ export function buildInfinityPlanetMap(seed: number): InfinityPlanetMap {
     airports,
     props,
     clouds,
+    landmarks,
   };
 }
 
@@ -1448,11 +1490,13 @@ function stepInfinityPhenomena(inf: InfinityState, world: FlightWorld, dt: numbe
 
   // Check strict, mutually coherent environmental eligibility for each rare phenomenon
   const aboveClouds = world.aircraft.altitude > 260;
+  const inPolarZone = Math.abs(latitude) > 0.68;
   const auroraEligible =
-    clk.darkness > 0.78 &&
-    clk.sunElevation < -0.16 &&
-    Math.abs(latitude) > 0.45 &&
-    atm.cloudCover < 0.48 &&
+    clk.phase === 'night' &&
+    clk.darkness > 0.85 &&
+    clk.sunElevation < -0.18 &&
+    inPolarZone &&
+    atm.cloudCover < 0.52 &&
     atm.stormIntensity < 0.15;
   const moonHaloEligible =
     clk.darkness > 0.72 &&
@@ -1504,6 +1548,10 @@ function stepInfinityPhenomena(inf: InfinityState, world: FlightWorld, dt: numbe
       ph.cooldownSec = 65 + rng() * 50; // 65..115s of serene sky before next rare discovery
     }
   } else {
+    // When entering clear polar night skies, shorten idle wait so polar aurora can unfold naturally
+    if (auroraEligible && !world.aircraft.onGround && ph.cooldownSec > 4) {
+      ph.cooldownSec = Math.min(ph.cooldownSec, 4);
+    }
     ph.cooldownSec = Math.max(0, ph.cooldownSec - dt);
     if (ph.cooldownSec <= 0 && !world.aircraft.onGround) {
       const candidates: RarePhenomenonKind[] = [];
@@ -1515,8 +1563,10 @@ function stepInfinityPhenomena(inf: InfinityState, world: FlightWorld, dt: numbe
 
       if (candidates.length > 0) {
         const rng = createSeededRng((inf.seed ^ Math.floor(world.simTime * 97)) >>> 0);
-        // Pick ONE contextual phenomenon and let it unfold calmly for 30..45 seconds
-        ph.activeKind = candidates[Math.floor(rng() * candidates.length) % candidates.length];
+        // Crossing the poles at night prioritizes Aurora Borealis/Australis as the signature polar sight
+        ph.activeKind = auroraEligible
+          ? 'aurora'
+          : candidates[Math.floor(rng() * candidates.length) % candidates.length];
         ph.activeTimerSec = 30 + rng() * 15;
       } else {
         ph.cooldownSec = 10;

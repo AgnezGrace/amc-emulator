@@ -11,18 +11,22 @@ import type {
 const AIRLINE_PREFIXES = ['Skyline', 'Nordic', 'Pacific', 'Aurora', 'Meridian', 'Coastal', 'Horizon'];
 const DIGIT_WORDS = ['Zero', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine'];
 
-// Peer autonomous flight bots (cousins of MILTRON, each with distinct name & zero-yellow livery)
+// Peer autonomous flight bots (cousins of MILTRON, each with distinct name & zero-yellow color livery)
 export const PEER_BOT_PROFILES: ReadonlyArray<{
   botName: string;
   liveryPrimary: string;
   liveryAccent: string;
 }> = [
-  { botName: 'ASTRON', liveryPrimary: '#2563EB', liveryAccent: '#38BDF8' },
-  { botName: 'VELOX', liveryPrimary: '#059669', liveryAccent: '#34D399' },
-  { botName: 'ORION', liveryPrimary: '#4F46E5', liveryAccent: '#818CF8' },
-  { botName: 'SOLARIS', liveryPrimary: '#DC2626', liveryAccent: '#FB7185' },
-  { botName: 'ZENITH', liveryPrimary: '#0D9488', liveryAccent: '#2DD4BF' },
-  { botName: 'KESTREL', liveryPrimary: '#334155', liveryAccent: '#94A3B8' },
+  { botName: 'ASTRON', liveryPrimary: '#2563EB', liveryAccent: '#38BDF8' },  // Cobalt / Sky
+  { botName: 'VELOX', liveryPrimary: '#059669', liveryAccent: '#34D399' },   // Emerald / Mint
+  { botName: 'ORION', liveryPrimary: '#4F46E5', liveryAccent: '#818CF8' },   // Indigo / Periwinkle
+  { botName: 'SOLARIS', liveryPrimary: '#DC2626', liveryAccent: '#FB7185' }, // Crimson / Rose
+  { botName: 'ZENITH', liveryPrimary: '#0D9488', liveryAccent: '#2DD4BF' },  // Deep Teal / Aqua
+  { botName: 'KESTREL', liveryPrimary: '#334155', liveryAccent: '#94A3B8' }, // Graphite / Silver
+  { botName: 'LYRA', liveryPrimary: '#7C3AED', liveryAccent: '#C084FC' },    // Royal Violet / Lilac
+  { botName: 'BOREAL', liveryPrimary: '#0284C7', liveryAccent: '#7DD3FC' },  // Glacier Blue / Ice
+  { botName: 'VALKYR', liveryPrimary: '#BE123C', liveryAccent: '#F43F5E' },  // Ruby / Coral Red
+  { botName: 'COBALT', liveryPrimary: '#1E3A8A', liveryAccent: '#60A5FA' },  // Midnight Navy / Azure
 ];
 
 const MAX_ACTIVE_TRAFFIC = 8;
@@ -41,25 +45,28 @@ function formatIcaoCallsign(airlineIdx: number, d1: number, d2: number): { short
 
 function pickTrafficAircraftType(rng: () => number): TrafficAircraft['aircraftType'] {
   const roll = rng();
-  if (roll < 0.16) return 'prop';
-  if (roll < 0.34) return 'bizjet';
-  if (roll < 0.56) return 'commuter';
-  if (roll < 0.82) return 'jetliner';
-  return 'heavy';
+  if (roll < 0.24) return 'aerion-200';
+  if (roll < 0.42) return 'titan-c7';
+  if (roll < 0.58) return 'albatross-p4';
+  if (roll < 0.75) return 'seraph-g6';
+  if (roll < 0.89) return 'vanta-x9';
+  return 'noctis-b2';
 }
 
 function pickCruiseSpeedForType(type: TrafficAircraft['aircraftType'], rng: () => number): number {
   switch (type) {
-    case 'prop':
-      return 52 + rng() * 9;
-    case 'commuter':
-      return 62 + rng() * 10;
-    case 'jetliner':
+    case 'albatross-p4':
+      return 54 + rng() * 9;
+    case 'titan-c7':
+      return 70 + rng() * 10;
+    case 'aerion-200':
       return 74 + rng() * 11;
-    case 'bizjet':
-      return 80 + rng() * 14;
-    case 'heavy':
-      return 78 + rng() * 12;
+    case 'seraph-g6':
+      return 82 + rng() * 11;
+    case 'noctis-b2':
+      return 84 + rng() * 12;
+    case 'vanta-x9':
+      return 94 + rng() * 16;
   }
 }
 
