@@ -1,5 +1,4 @@
 import { MPS_TO_KNOTS, RAD_TO_DEG, clamp } from './config';
-import { numberWordClips, windWordClips } from './atcVoiceClips';
 import type {
   AircraftState,
   ApproachGuidanceState,
@@ -238,7 +237,6 @@ export function updateApproachGuidance(
       terrain.arrivalElevation >= 15
         ? ` Field elevation ${Math.round(terrain.arrivalElevation)} meters.`
         : '';
-    const elevRounded = Math.round(terrain.arrivalElevation);
     issueAtcMessage(
       state,
       {
@@ -247,15 +245,6 @@ export function updateApproachGuidance(
         frequency: '118.7',
         bannerText: `Approach RWY 27 | Begin descent${elevNote}`,
         spokenText: `Lunarica one two, approach runway two seven, begin descent.${spokenElev}`,
-        clipIds:
-          terrain.arrivalElevation >= 15
-            ? [
-                'tower_approach_descent',
-                'frag_field_elevation',
-                ...numberWordClips(elevRounded),
-                'word_meters',
-              ]
-            : ['tower_approach_descent'],
         severity: 'info',
         duration: 5.5,
       },
@@ -281,7 +270,6 @@ export function updateApproachGuidance(
         frequency: '118.7',
         bannerText: `Cleared to land RWY 27 | ${wind.banner}`,
         spokenText: `Lunarica one two, runway two seven, cleared to land, ${wind.spoken}.`,
-        clipIds: ['frag_cleared_land_prefix', ...windWordClips(terrain.baseWindX)],
         severity: 'cleared',
         duration: 6.5,
       },
@@ -313,7 +301,6 @@ export function updateApproachGuidance(
         spokenText: passedEnd
           ? 'Lunarica one two, runway passed, go around.'
           : 'Lunarica one two, caution, runway end ahead.',
-        clipIds: passedEnd ? ['tower_go_around'] : ['tower_long_landing'],
         severity: 'advisory',
         duration: 5.0,
       },
