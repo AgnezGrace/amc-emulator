@@ -1568,7 +1568,7 @@ test('35. Infinity Mode removes fuel exhaustion with stable mass while keeping e
   assert.equal(failWorld.report?.outcome, 'catastrophic_crash', 'Infinity Mode must NOT grant invulnerability');
 });
 
-test('36. Infinity procedural world is deterministic, C1-continuous across chunk seams, multi-biome, memory-bounded, and floating-origin stable', () => {
+test('36. Infinity procedural world is deterministic, C1-continuous across chunk seams, flat-green single-biome, memory-bounded, and floating-origin stable', () => {
   const wA = createFlightWorld({ scenarioIndex: INFINITY_INDEX, seedOverride: 424242 });
   const wB = createFlightWorld({ scenarioIndex: INFINITY_INDEX, seedOverride: 424242 });
   const infA = wA.infinity!;
@@ -1601,7 +1601,11 @@ test('36. Infinity procedural world is deterministic, C1-continuous across chunk
   }
 
   assert.ok(maxSlopeMPerM < 0.75, `Terrain must have no abrupt vertical cliffs/seams (max slope=${maxSlopeMPerM.toFixed(2)})`);
-  assert.ok(biomesFound.size >= 5, `Expected diverse environmental biomes over 32km, found: ${[...biomesFound].join(', ')}`);
+  assert.deepEqual(
+    [...biomesFound].sort(),
+    ['airport', 'grasslands'],
+    `Flat-green planet must show only grasslands + airport biomes over 32km, found: ${[...biomesFound].join(', ')}`
+  );
   assert.ok(infA.airports.size >= 3, `Expected procedural airports along world, found ${infA.airports.size}`);
 
   // Verify every generated procedural airport has a strictly flat runway surface
@@ -2000,19 +2004,20 @@ test('41. Infinity Mode strictly isolates sandbox state from achievements & save
   audio.dispose();
 });
 
-test('42. Pre-baked spherical Earth planet wraps seamlessly, locks props/ridges/clouds smoothly, and enforces at most 1 rare phenomenon at a time', () => {
+test('42. Pre-baked spherical Earth planet wraps seamlessly, locks flat ridges/clouds smoothly with no props, and enforces at most 1 rare phenomenon at a time', () => {
   const w = createFlightWorld({ scenarioIndex: INFINITY_INDEX, seedOverride: 7777, miltronEnabled: true });
   const inf = w.infinity!;
   const planet = inf.planet;
 
-  // 1. Exact wrap-around continuity at 0 <-> circumferenceM (96,000m)
+  // 1. Exact wrap-around continuity at 0 <-> circumferenceM (180,000m)
   const h0 = sampleInfinityHeightGlobal(inf, 0);
   const hWrap = sampleInfinityHeightGlobal(inf, planet.circumferenceM);
   const hJustBefore = sampleInfinityHeightGlobal(inf, planet.circumferenceM - 20);
   assert.equal(h0, hWrap, 'Planetary elevation must wrap seamlessly at 0 <-> circumferenceM');
   assert.ok(Math.abs(h0 - hJustBefore) < 5, `Seam across wrap-around must be smooth (delta=${Math.abs(h0 - hJustBefore).toFixed(2)}m)`);
 
-  // 2. Pre-baked far/mid mountain ridges never jump discontinuously across biome transitions
+  // 2. Flat-green planet: ridge layers stay exactly zero (no mountain silhouettes),
+  // no props at all, clouds still pre-baked
   let maxFarJump = 0;
   let maxMidJump = 0;
   for (let i = 0; i < planet.sampleCount; i += 1) {
@@ -2022,7 +2027,8 @@ test('42. Pre-baked spherical Earth planet wraps seamlessly, locks props/ridges/
   }
   assert.ok(maxFarJump < 4.5, `Pre-baked far ridge must have zero sudden jumps (maxJump=${maxFarJump.toFixed(2)})`);
   assert.ok(maxMidJump < 3.5, `Pre-baked mid ridge must have zero sudden jumps (maxJump=${maxMidJump.toFixed(2)})`);
-  assert.ok(planet.props.length > 500, 'Pre-baked planet must contain fixed landmark props');
+  assert.equal(planet.ultraFarRidge[0], 0, 'Ultra-far ridge must be flat zero on the flat-green planet');
+  assert.equal(planet.props.length, 0, 'Flat-green planet must contain no landmark props');
   assert.ok(planet.clouds.length > 100, 'Pre-baked planet must contain fixed cloud banks');
 
   // 3. Monotonic cloud drift (never reverses left-right) + exclusive phenomenon director (max 1 active at a time, zero sunrise aurora)
@@ -2051,21 +2057,22 @@ test('42. Pre-baked spherical Earth planet wraps seamlessly, locks props/ridges/
   }
 });
 
-test('43. 180 km 4-geology planet, altitude-stratified spatial weather, peer-bot traffic formations, and busy-airport landing refusal', () => {
+test('43. 180 km flat-green planet, altitude-stratified spatial weather, peer-bot traffic formations, and busy-airport landing refusal', () => {
   const w = createFlightWorld({ scenarioIndex: INFINITY_INDEX, seedOverride: 9123, miltronEnabled: true });
   const inf = w.infinity!;
   const planet = inf.planet;
 
-  // 1. 180 km planetary scale + all 4 geological mountain styles + richer biome props
+  // 1. 180 km planetary scale, flat-green surface, no mountains, no props
   assert.equal(planet.circumferenceM, 180_000, 'Planet circumference must be 180 km');
   assert.equal(planet.airports.length, 18, '180 km planet should pre-bake 18 fixed airports');
   const stylesFound = new Set(planet.mountainStyles);
-  assert.ok(stylesFound.has('alpine'), 'Planet must include alpine geology');
-  assert.ok(stylesFound.has('volcanic'), 'Planet must include volcanic geology');
-  assert.ok(stylesFound.has('mesa'), 'Planet must include mesa geology');
-  assert.ok(stylesFound.has('highland'), 'Planet must include highland geology');
-  const propKinds = new Set(planet.props.map((p) => p.kind));
-  assert.ok(propKinds.has('pine') && propKinds.has('palm') && propKinds.has('cactus'), 'Planet props must include pines, palms, and cacti');
+  assert.deepEqual([...stylesFound], ['highland'], 'Flat-green planet must report only the neutral highland style');
+  assert.equal(planet.props.length, 0, 'Flat-green planet must have no props');
+  let maxHeight = 0;
+  for (let i = 0; i < planet.sampleCount; i += 1) {
+    maxHeight = Math.max(maxHeight, planet.heights[i]);
+  }
+  assert.equal(maxHeight, 0, 'Flat-green planet surface must be exactly 0 m everywhere');
 
   let maxUltraJump = 0;
   for (let i = 0; i < planet.sampleCount; i += 1) {
@@ -2154,13 +2161,8 @@ test('43. 180 km 4-geology planet, altitude-stratified spatial weather, peer-bot
     `High altitude above severe-convective storm must still feel real anvil turbulence (got ${stormAnvilHigh.turbulenceLevel.toFixed(2)})`
   );
 
-  // 3. Iconic World Mountain Easter Eggs pre-baked around the 180 km globe
-  const landmarkKinds = new Set(planet.landmarks.map((l) => l.kind));
-  assert.ok(landmarkKinds.has('mount-fuji'), 'Planet must include Mount Fuji Easter Egg');
-  assert.ok(landmarkKinds.has('anak-krakatau'), 'Planet must include Anak Krakatau Easter Egg');
-  assert.ok(landmarkKinds.has('matterhorn'), 'Planet must include Matterhorn Easter Egg');
-  assert.ok(landmarkKinds.has('bromo-tengger'), 'Planet must include Bromo-Tengger Easter Egg');
-  assert.ok(landmarkKinds.has('kilimanjaro'), 'Planet must include Kilimanjaro Easter Egg');
+  // 3. Flat-green planet: no mountain Easter Egg landmarks
+  assert.equal(planet.landmarks.length, 0, 'Flat-green planet must have no mountain landmarks');
 
   // 4. Aurora strictly requires NIGHT + POLAR ZONE (|latitude| > 0.68)
   const wAurora = createFlightWorld({ scenarioIndex: INFINITY_INDEX, seedOverride: 9123, miltronEnabled: true });
