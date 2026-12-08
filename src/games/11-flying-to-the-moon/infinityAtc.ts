@@ -369,6 +369,46 @@ export function stepInfinityAtc(world: FlightWorld, dt: number): void {
     }
   }
 
+  // 4b. Busy airport landing refusal (rare authentic detail when runway/pattern is saturated by traffic)
+  if (
+    !ac.onGround &&
+    !atc.landingClearedIssued &&
+    atc.goAroundCount < 1 &&
+    distToThresh > 650 &&
+    distToThresh < 3200
+  ) {
+    const activeFieldTraffic = inf.traffic.filter(
+      (t) =>
+        t.assignedAirportId === apt.id &&
+        (t.phase === 'approach' || t.phase === 'takeoff' || t.phase === 'emergency')
+    ).length;
+    const airportSaturated =
+      apt.status === 'congested' &&
+      (activeFieldTraffic >= 2 || (apt.occupiedByTrafficId !== null && distToThresh < 2200));
+    if (airportSaturated) {
+      const climbAlt = Math.round(clamp(Math.max(ac.altitude + 110, apt.elevation + 240), 260, 520) / 10) * 10;
+      atc.status = 'go-around';
+      atc.goAroundCount += 1;
+      atc.assignedAltitudeM = climbAlt;
+      atc.recheckTimer = 2.6;
+      atc.statusTag = 'DIV';
+      bindAssignedAirportToTerrain(world, null);
+      resetApproachFlagsForNewAssignment(world);
+      if (world.phase === 'approach') {
+        world.phase = 'en-route';
+      }
+      pushInfinityAtcRadio(
+        world,
+        'GO_AROUND',
+        `${apt.code} busy traffic | Unable landing, climb ${climbAlt}M`,
+        `Lunarica one two, ${apt.name.toLowerCase()} saturated with departures and arrivals, unable landing clearance. Climb and maintain ${climbAlt} meters, diverting next open field.`,
+        'advisory',
+        6.2
+      );
+      return;
+    }
+  }
+
   // 5. Cleared for approach inside 3.2 km
   if (!atc.approachClearedIssued && !ac.onGround && distToThresh <= 3200 && distToThresh > 1350) {
     atc.approachClearedIssued = true;

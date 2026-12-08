@@ -34,12 +34,13 @@ import { acceptsFlightSave, deserializeFlightSave, serializeFlightSave } from '.
 import {
   computeInfinityClock,
   ensureInfinityChunks,
+  sampleInfinityAtmosphere,
   sampleInfinityBiomeLocal,
   sampleInfinityHeightGlobal,
   sampleInfinityHeightLocal,
   stepInfinityClock,
 } from './infinityWorld';
-import { toggleInfinityLandingRequest } from './infinityAtc';
+import { stepInfinityAtc, toggleInfinityLandingRequest } from './infinityAtc';
 import { predictTrafficCpa } from './traffic';
 import flyingToTheMoonGame from './index';
 import type {
@@ -1492,6 +1493,12 @@ test('34. Infinity Mode integrates into existing map selector with an exact 20-m
   }
   assert.equal(clock.dayCount, 1, 'Advancing 1200 real seconds must complete exactly 1 in-game day');
   assert.ok(Math.abs(clock.hourOfDay) < 0.01, 'Hour of day must wrap cleanly back to 00:00');
+  const noonClock = computeInfinityClock(600, 0); // 12:00 midday
+  const midnightClock = computeInfinityClock(0, 0); // 00:00 midnight
+  assert.equal(noonClock.daylight, 1, 'Midday must have daylight = 1');
+  assert.equal(noonClock.darkness, 0, 'Midday must have darkness = 0 (no daytime stars or aurora!)');
+  assert.equal(midnightClock.daylight, 0, 'Midnight must have daylight = 0');
+  assert.equal(midnightClock.darkness, 1, 'Midnight must have darkness = 1');
   for (const required of [
     'dawn',
     'sunrise',
@@ -1992,6 +1999,257 @@ test('41. Infinity Mode strictly isolates sandbox state from achievements & save
   );
   audio.dispose();
 });
+
+test('42. Pre-baked spherical Earth planet wraps seamlessly, locks props/ridges/clouds smoothly, and enforces at most 1 rare phenomenon at a time', () => {
+  const w = createFlightWorld({ scenarioIndex: INFINITY_INDEX, seedOverride: 7777, miltronEnabled: true });
+  const inf = w.infinity!;
+  const planet = inf.planet;
+
+  // 1. Exact wrap-around continuity at 0 <-> circumferenceM (96,000m)
+  const h0 = sampleInfinityHeightGlobal(inf, 0);
+  const hWrap = sampleInfinityHeightGlobal(inf, planet.circumferenceM);
+  const hJustBefore = sampleInfinityHeightGlobal(inf, planet.circumferenceM - 20);
+  assert.equal(h0, hWrap, 'Planetary elevation must wrap seamlessly at 0 <-> circumferenceM');
+  assert.ok(Math.abs(h0 - hJustBefore) < 5, `Seam across wrap-around must be smooth (delta=${Math.abs(h0 - hJustBefore).toFixed(2)}m)`);
+
+  // 2. Pre-baked far/mid mountain ridges never jump discontinuously across biome transitions
+  let maxFarJump = 0;
+  let maxMidJump = 0;
+  for (let i = 0; i < planet.sampleCount; i += 1) {
+    const next = (i + 1) % planet.sampleCount;
+    maxFarJump = Math.max(maxFarJump, Math.abs(planet.farRidge[next] - planet.farRidge[i]));
+    maxMidJump = Math.max(maxMidJump, Math.abs(planet.midRidge[next] - planet.midRidge[i]));
+  }
+  assert.ok(maxFarJump < 4.5, `Pre-baked far ridge must have zero sudden jumps (maxJump=${maxFarJump.toFixed(2)})`);
+  assert.ok(maxMidJump < 3.5, `Pre-baked mid ridge must have zero sudden jumps (maxJump=${maxMidJump.toFixed(2)})`);
+  assert.ok(planet.props.length > 500, 'Pre-baked planet must contain fixed landmark props');
+  assert.ok(planet.clouds.length > 100, 'Pre-baked planet must contain fixed cloud banks');
+
+  // 3. Monotonic cloud drift (never reverses left-right) + exclusive phenomenon director (max 1 active at a time, zero sunrise aurora)
+  let prevDrift = inf.cloudDriftM;
+  for (let step = 0; step < 30 * 1200; step += 1) {
+    stepFlightFixed(w, IDLE_CONTROLS, 1 / 30);
+    const curDrift = inf.cloudDriftM;
+    const deltaDrift = (curDrift - prevDrift + planet.circumferenceM) % planet.circumferenceM;
+    assert.ok(deltaDrift > 0 && deltaDrift < 2, `Cloud drift must advance smoothly & monotonically (delta=${deltaDrift.toFixed(3)})`);
+    prevDrift = curDrift;
+
+    // Count simultaneously active rare phenomena (> 0.25 intensity)
+    const ph = inf.phenomena;
+    let activeCount = 0;
+    if (ph.auroraIntensity > 0.25) activeCount += 1;
+    if (ph.moonHaloIntensity > 0.25) activeCount += 1;
+    if (ph.rainbowIntensity > 0.25) activeCount += 1;
+    if (ph.sunbeamsIntensity > 0.25) activeCount += 1;
+    if (ph.meteorShowerActive) activeCount += 1;
+    assert.ok(activeCount <= 1, `At most ONE rare phenomenon may be active at once (got ${activeCount} at t=${w.simTime.toFixed(1)}s)`);
+
+    // Aurora must never glow during sunrise/daytime
+    if (inf.clock.daylight > 0.15) {
+      assert.ok(ph.auroraIntensity < 0.05, `Aurora must not appear during sunrise/daytime (aurora=${ph.auroraIntensity.toFixed(2)})`);
+    }
+  }
+});
+
+test('43. 180 km 4-geology planet, altitude-stratified spatial weather, peer-bot traffic formations, and busy-airport landing refusal', () => {
+  const w = createFlightWorld({ scenarioIndex: INFINITY_INDEX, seedOverride: 9123, miltronEnabled: true });
+  const inf = w.infinity!;
+  const planet = inf.planet;
+
+  // 1. 180 km planetary scale + all 4 geological mountain styles + richer biome props
+  assert.equal(planet.circumferenceM, 180_000, 'Planet circumference must be 180 km');
+  assert.equal(planet.airports.length, 18, '180 km planet should pre-bake 18 fixed airports');
+  const stylesFound = new Set(planet.mountainStyles);
+  assert.ok(stylesFound.has('alpine'), 'Planet must include alpine geology');
+  assert.ok(stylesFound.has('volcanic'), 'Planet must include volcanic geology');
+  assert.ok(stylesFound.has('mesa'), 'Planet must include mesa geology');
+  assert.ok(stylesFound.has('highland'), 'Planet must include highland geology');
+  const propKinds = new Set(planet.props.map((p) => p.kind));
+  assert.ok(propKinds.has('pine') && propKinds.has('palm') && propKinds.has('cactus'), 'Planet props must include pines, palms, and cacti');
+
+  let maxUltraJump = 0;
+  for (let i = 0; i < planet.sampleCount; i += 1) {
+    const next = (i + 1) % planet.sampleCount;
+    maxUltraJump = Math.max(maxUltraJump, Math.abs(planet.ultraFarRidge[next] - planet.ultraFarRidge[i]));
+  }
+  assert.ok(maxUltraJump < 8.5, `ultraFarRidge must stay smooth (maxJump=${maxUltraJump.toFixed(2)})`);
+
+  // 2. Spatial altitude-stratified weather (weather lives in the atmosphere, not glued to aircraft)
+  inf.weatherRegions = [
+    {
+      id: 901,
+      type: 'rain',
+      worldCenterX: 1800,
+      radiusM: 2400,
+      baseAltM: 0,
+      topAltM: 560,
+      cloudBaseM: 230,
+      cloudTopM: 460,
+      anvilTopM: 490,
+      driftMps: 0,
+      intensity: 0.9,
+      ageSec: 60,
+      durationSec: 240,
+      windX: -4,
+      windY: 0,
+      turbulence: 0.22,
+      shear: 1.5,
+      pressureDeltaHpa: -9,
+      visibilityM: 3800,
+      precipRate: 0.85,
+      cloudCover: 0.85,
+    },
+    {
+      id: 902,
+      type: 'severe-convective',
+      worldCenterX: 24000,
+      radiusM: 2600,
+      baseAltM: 0,
+      topAltM: 880,
+      cloudBaseM: 200,
+      cloudTopM: 520,
+      anvilTopM: 880,
+      driftMps: 0,
+      intensity: 0.95,
+      ageSec: 60,
+      durationSec: 240,
+      windX: -9,
+      windY: -2.6,
+      turbulence: 0.88,
+      shear: 7.0,
+      pressureDeltaHpa: -22,
+      visibilityM: 900,
+      precipRate: 0.95,
+      cloudCover: 0.98,
+    },
+  ];
+
+  // Low altitude inside rain cell -> physical rain below cloudBaseM
+  const rainLow = sampleInfinityAtmosphere(inf, 1800, 120, 60);
+  assert.equal(rainLow.precipType, 'rain', 'Low altitude inside temperate rain cell must get rain');
+  assert.ok(rainLow.precipIntensity > 0.35, `Expected low-alt rain (got ${rainLow.precipIntensity.toFixed(2)})`);
+  assert.ok(rainLow.inCloudFactor < 0.12, `Below cloudBaseM must not be immersed in cloud deck (got ${rainLow.inCloudFactor.toFixed(2)})`);
+
+  // Mid altitude inside rain cell -> physically inside cloud deck (poor IMC visibility, no rain)
+  const rainMid = sampleInfinityAtmosphere(inf, 1800, 340, 60);
+  assert.ok(rainMid.inCloudFactor > 0.45, `Mid altitude inside cloud deck must have high inCloudFactor (got ${rainMid.inCloudFactor.toFixed(2)})`);
+  assert.ok(rainMid.visibilityM < 6000, `Inside mid clouds must degrade visibility (got ${rainMid.visibilityM.toFixed(0)}m)`);
+  assert.ok(rainMid.precipIntensity < 0.05, `Above cloudBaseM should exit falling rain curtain (got ${rainMid.precipIntensity.toFixed(2)})`);
+
+  // High altitude above rain cell -> clear skies & calm
+  const rainHigh = sampleInfinityAtmosphere(inf, 1800, 620, 60);
+  assert.equal(rainHigh.precipIntensity, 0, 'High altitude above rain cloud must have zero rain');
+  assert.equal(rainHigh.inCloudFactor, 0, 'High altitude above cloudTopM must have zero inCloudFactor');
+  assert.ok(rainHigh.visibilityM > 18000, `High altitude above ordinary rain must be clear (got ${rainHigh.visibilityM.toFixed(0)}m)`);
+
+  // Outside weather cell -> weather stays in atmosphere, not glued to aircraft
+  const outsideClear = sampleInfinityAtmosphere(inf, 12500, 120, 60);
+  assert.equal(outsideClear.precipIntensity, 0, 'Clear air between weather systems must have zero rain');
+
+  // High altitude above convective storm cloudTopM (inside anvil overshoot) -> STILL produces turbulence!
+  const stormAnvilHigh = sampleInfinityAtmosphere(inf, 24000, 670, 60);
+  assert.equal(stormAnvilHigh.precipIntensity, 0, 'Anvil altitude above storm cloudBaseM has no low rain');
+  assert.ok(
+    stormAnvilHigh.turbulenceLevel > 0.20,
+    `High altitude above severe-convective storm must still feel real anvil turbulence (got ${stormAnvilHigh.turbulenceLevel.toFixed(2)})`
+  );
+
+  // 3. Peer-bot traffic diversity (names, non-yellow liveries, 5 aircraft types, balanced formations)
+  const seenBots = new Set<string>();
+  const seenTypes = new Set<string>();
+  let sawFormation = false;
+  w.aircraft.onGround = false;
+  w.aircraft.y = 340;
+  w.aircraft.vx = 76;
+  w.aircraft.airspeed = 76;
+  for (let step = 0; step < 30 * 240; step += 1) {
+    stepFlightFixed(w, IDLE_CONTROLS, 1 / 30);
+    for (const tr of inf.traffic) {
+      if (tr.botName) seenBots.add(tr.botName);
+      seenTypes.add(tr.aircraftType);
+      if (tr.formationGroupId != null) sawFormation = true;
+    }
+    if (seenBots.size >= 4 && seenTypes.size >= 4 && sawFormation) break;
+  }
+  assert.ok(seenBots.size >= 3, `Expected multiple MILTRON-like peer bots (got ${seenBots.size})`);
+  assert.ok(seenTypes.size >= 3, `Expected diverse AI aircraft silhouettes (got ${[...seenTypes].join(',')})`);
+  assert.ok(sawFormation, 'Expected coordinated multi-aircraft peer-bot formation moment');
+
+  // 4. Busy-airport landing rejection -> ATC commands climb-out & diverts to next open field
+  const wBusy = createFlightWorld({ scenarioIndex: INFINITY_INDEX, seedOverride: 4242, miltronEnabled: false });
+  const infBusy = wBusy.infinity!;
+  wBusy.aircraft.onGround = false;
+  wBusy.aircraft.x = 3000;
+  wBusy.aircraft.y = 260;
+  wBusy.aircraft.vx = 72;
+  wBusy.aircraft.airspeed = 72;
+  toggleInfinityLandingRequest(wBusy);
+  const firstApt = infBusy.atc.assignedAirport;
+  assert.ok(firstApt !== null, 'ATC must assign an initial arrival airport');
+
+  // Place player ~1800m before threshold while airport is saturated by 2 active AI aircraft
+  wBusy.aircraft.x = firstApt.worldStartX - infBusy.originOffsetX - 1800;
+  firstApt.status = 'congested';
+  infBusy.traffic = [
+    {
+      id: 801,
+      callsign: 'Skyline Four Two',
+      botName: 'ASTRON',
+      liveryPrimary: '#2563EB',
+      liveryAccent: '#38BDF8',
+      aircraftType: 'jetliner',
+      direction: 1,
+      x: firstApt.worldStartX - infBusy.originOffsetX - 300,
+      y: firstApt.elevation + 25,
+      vx: 62,
+      vy: -2.5,
+      pitch: 0,
+      targetAlt: firstApt.elevation + 2,
+      targetSpeed: 60,
+      phase: 'approach',
+      assignedAirportId: firstApt.id,
+      isPriorityEmergency: false,
+      announced: true,
+    },
+    {
+      id: 802,
+      callsign: 'Nordic One Eight',
+      botName: 'VELOX',
+      liveryPrimary: '#059669',
+      liveryAccent: '#34D399',
+      aircraftType: 'commuter',
+      direction: 1,
+      x: firstApt.worldStartX - infBusy.originOffsetX + 350,
+      y: firstApt.elevation + 18,
+      vx: 68,
+      vy: 4.5,
+      pitch: 0.1,
+      targetAlt: firstApt.elevation + 300,
+      targetSpeed: 72,
+      phase: 'takeoff',
+      assignedAirportId: firstApt.id,
+      isPriorityEmergency: false,
+      announced: true,
+    },
+  ];
+  stepInfinityAtc(wBusy, 0.1);
+  assert.equal(infBusy.atc.status, 'go-around', 'Busy saturated airport must refuse landing & trigger climb-out/go-around');
+  assert.equal(infBusy.atc.statusTag, 'DIV', 'Status tag must show DIV during busy-airport diversion');
+  assert.equal(wBusy.terrain.hasAssignedArrival, false, 'Runway binding must clear while climbing out to next airport');
+  assert.ok(
+    wBusy.approach.activeAtcMessage?.spokenText.toLowerCase().includes('unable landing clearance'),
+    `Expected ATC busy refusal phrase (got "${wBusy.approach.activeAtcMessage?.spokenText}")`
+  );
+
+  // Advance recheckTimer -> ATC diverts to a different open airport ahead!
+  stepInfinityAtc(wBusy, 3.0);
+  assert.ok(
+    infBusy.atc.assignedAirport !== null && infBusy.atc.assignedAirport.id !== firstApt.id,
+    'ATC must divert to the next open airport ahead after busy refusal'
+  );
+});
+
+
 
 
 
