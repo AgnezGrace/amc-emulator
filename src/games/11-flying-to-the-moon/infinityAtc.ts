@@ -1,4 +1,5 @@
 import { clamp } from './config';
+import { airportWordClip, callsignWordClips, numberWordClips } from './atcVoiceClips';
 import {
   ensureInfinityChunks,
   sampleInfinityAtmosphere,
@@ -15,7 +16,8 @@ function pushInfinityAtcRadio(
   bannerText: string,
   spokenText: string,
   severity: AtcMessage['severity'],
-  duration = 5.5
+  duration = 5.5,
+  clipIds?: string[]
 ): void {
   const msg: AtcMessage = {
     id,
@@ -23,6 +25,7 @@ function pushInfinityAtcRadio(
     frequency: '118.7',
     bannerText,
     spokenText,
+    clipIds,
     severity,
     duration,
   };
@@ -163,7 +166,8 @@ export function toggleInfinityLandingRequest(world: FlightWorld): boolean {
       'Landing request cancelled | Own navigation',
       'Lunarica one two, landing request cancelled, resume own navigation.',
       'info',
-      4.5
+      4.5,
+      ['tower_landing_cancelled']
     );
     return false;
   }
@@ -192,7 +196,8 @@ export function toggleInfinityLandingRequest(world: FlightWorld): boolean {
       'Radar contact | Searching suitable field ahead',
       'Lunarica one two, radar contact. Maintain altitude, standby for suitable arrival airport.',
       'info',
-      5.5
+      5.5,
+      ['tower_searching_field']
     );
   }
 
@@ -231,7 +236,14 @@ function assignAirportToAtc(
       `Divert ${apt.code} ${apt.name} | ${distKm.toFixed(1)}KM | ALT ${altRounded}M`,
       `Lunarica one two, diverting to ${apt.name.toLowerCase()}, descend and maintain ${altRounded} meters.`,
       'advisory',
-      6.0
+      6.0,
+      [
+        'frag_divert_prefix',
+        airportWordClip(apt.name),
+        'frag_descend_maintain',
+        ...numberWordClips(altRounded),
+        'frag_meters_end',
+      ]
     );
   } else {
     pushInfinityAtcRadio(
@@ -240,7 +252,13 @@ function assignAirportToAtc(
       `Radar contact | ${apt.code} ${apt.name} (${distKm.toFixed(1)}KM) | ALT ${altRounded}M`,
       `Lunarica one two, radar contact. Descend and maintain ${altRounded} meters for ${apt.name.toLowerCase()}.`,
       'info',
-      6.0
+      6.0,
+      [
+        'frag_assign_prefix',
+        ...numberWordClips(altRounded),
+        'frag_meters_for',
+        airportWordClip(apt.name),
+      ]
     );
   }
 }
@@ -261,7 +279,15 @@ export function stepInfinityAtc(world: FlightWorld, dt: number): void {
     world.approach.activeAtcTimer <= 0.1
   ) {
     const call = inf.tcas.pendingAtcTrafficCall;
-    pushInfinityAtcRadio(world, 'APPROACH_DESCENT', call.text, call.spoken, 'info', 4.8);
+    pushInfinityAtcRadio(
+      world,
+      'APPROACH_DESCENT',
+      call.text,
+      call.spoken,
+      'info',
+      4.8,
+      [...callsignWordClips(call.callsign), 'frag_priority_suffix']
+    );
   }
 
   if (!atc.requested) {
@@ -318,7 +344,8 @@ export function stepInfinityAtc(world: FlightWorld, dt: number): void {
         `${apt.code} weather closed | Standby alternate`,
         'Lunarica one two, runway closed due to severe weather, maintain altitude for alternate airport.',
         'advisory',
-        5.5
+        5.5,
+        ['tower_runway_closed_weather']
       );
     }
     return;
@@ -340,7 +367,8 @@ export function stepInfinityAtc(world: FlightWorld, dt: number): void {
       'Missed approach | Go around, re-sequencing',
       'Lunarica one two, runway passed, go around.',
       'advisory',
-      5.2
+      5.2,
+      ['tower_go_around']
     );
     return;
   }
@@ -364,7 +392,8 @@ export function stepInfinityAtc(world: FlightWorld, dt: number): void {
         'Traffic ahead | Reduce speed 115KT',
         'Lunarica one two, traffic ahead, adjust speed.',
         'advisory',
-        4.8
+        4.8,
+        ['tower_traffic_ahead']
       );
     }
   }
@@ -403,7 +432,14 @@ export function stepInfinityAtc(world: FlightWorld, dt: number): void {
         `${apt.code} busy traffic | Unable landing, climb ${climbAlt}M`,
         `Lunarica one two, ${apt.name.toLowerCase()} saturated with departures and arrivals, unable landing clearance. Climb and maintain ${climbAlt} meters, diverting next open field.`,
         'advisory',
-        6.2
+        6.2,
+        [
+          'frag_tower_prefix',
+          airportWordClip(apt.name),
+          'frag_saturated',
+          ...numberWordClips(climbAlt),
+          'frag_meters_diverting',
+        ]
       );
       return;
     }
@@ -421,7 +457,8 @@ export function stepInfinityAtc(world: FlightWorld, dt: number): void {
       `Cleared for approach | ${apt.code} RWY 27`,
       'Lunarica one two, cleared for approach, runway two seven.',
       'info',
-      5.2
+      5.2,
+      ['tower_cleared_approach']
     );
   }
 
@@ -445,7 +482,8 @@ export function stepInfinityAtc(world: FlightWorld, dt: number): void {
           `${apt.code} runway occupied | Go around`,
           'Lunarica one two, runway occupied, go around.',
           'advisory',
-          5.5
+          5.5,
+          ['tower_runway_occupied']
         );
       } else if (!atc.continueIssued) {
         atc.continueIssued = true;
@@ -456,7 +494,8 @@ export function stepInfinityAtc(world: FlightWorld, dt: number): void {
           `${apt.code} traffic on runway | Continue approach`,
           'Lunarica one two, continue approach, traffic vacating runway.',
           'advisory',
-          4.8
+          4.8,
+          ['tower_continue_approach']
         );
       }
     } else if (!atc.landingClearedIssued) {
@@ -471,7 +510,8 @@ export function stepInfinityAtc(world: FlightWorld, dt: number): void {
         `Cleared to land | ${apt.code} RWY 27`,
         'Lunarica one two, runway two seven, cleared to land.',
         'cleared',
-        6.0
+        6.0,
+        ['tower_cleared_land']
       );
     }
   }
