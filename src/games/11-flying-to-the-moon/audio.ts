@@ -1,10 +1,4 @@
 import { amcAudio } from '../../core/audioSynth';
-import {
-  ATC_VOICE_BASE_URL,
-  RA_CLIP_IDS,
-  TCAS_CLIP_IDS,
-  WARNING_CLIP_IDS,
-} from './atcVoiceClips';
 import { clamp } from './config';
 import type {
   AircraftState,
@@ -143,15 +137,6 @@ export class FlightAudioSystem {
   private activeWarningNodes: AudioNode[] = [];
   private activeAtcNodes: AudioNode[] = [];
   private activeAtcCloseTimer: ReturnType<typeof setTimeout> | null = null;
-
-  // Pre-recorded voice clips (Qwen3-TTS): decoded buffers are cached per clip id,
-  // and every currently playing clip source is tracked so a higher-priority
-  // cue can interrupt it exactly like the old speechSynthesis.cancel() did.
-  private voiceClipCache = new Map<string, AudioBuffer>();
-  private voiceClipLoading = new Map<string, Promise<AudioBuffer | null>>();
-  private activeVoiceSources: AudioBufferSourceNode[] = [];
-  private activeVoiceGains: GainNode[] = [];
-  private voiceGeneration = 0;
   private warningSpeechLockTimer = 0;
   private creakCooldown = 0;
   private gaspCooldown = 0;
@@ -202,184 +187,29 @@ export class FlightAudioSystem {
     }
   }
 
-  /**
-   * Stops any pre-recorded voice clip sequence currently playing (and any
-   * in-flight load that resolves later, via the generation guard). Mirrors
-   * speechSynthesis.cancel(): every higher-priority cue calls this before
-   * speaking, so warnings interrupt ATC/TCAS/RA, TCAS interrupts ATC/RA,
-   * and a new ATC cue interrupts the previous one.
-   */
-  private stopVoiceClips(): void {
-    this.voiceGeneration += 1;
-    for (const src of this.activeVoiceSources) {
-      try {
-        src.stop();
-      } catch {
-        // Already stopped.
-      }
-      try {
-        src.disconnect();
-      } catch {
-        // Already disconnected.
-      }
-    }
-    this.activeVoiceSources.length = 0;
-    for (const gain of this.activeVoiceGains) {
-      try {
-        gain.disconnect();
-      } catch {
-        // Already disconnected.
-      }
-    }
-    this.activeVoiceGains.length = 0;
-  }
-
-  private loadVoiceClip(ctx: AudioContext, id: string): Promise<AudioBuffer | null> {
-    const cached = this.voiceClipCache.get(id);
-    if (cached) return Promise.resolve(cached);
-    const inFlight = this.voiceClipLoading.get(id);
-    if (inFlight) return inFlight;
-    const promise = fetch(`${ATC_VOICE_BASE_URL}/${id}.mp3`)
-      .then((res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return res.arrayBuffer();
-      })
-      .then((arrayBuffer) => ctx.decodeAudioData(arrayBuffer))
-      .then((decoded) => {
-        this.voiceClipCache.set(id, decoded);
-        this.voiceClipLoading.delete(id);
-        return decoded;
-      })
-      .catch(() => {
-        this.voiceClipLoading.delete(id);
-        return null;
-      });
-    this.voiceClipLoading.set(id, promise);
-    return promise;
-  }
-
-  /**
-   * Plays pre-recorded voice clips in sequence (stitching fragment + word
-   * clips for slotted templates, with a short radio-cadence gap between
-   * them). `speakFallback` runs the old speechSynthesis path if any clip is
-   * missing or fails to decode, so the game never goes silent. The sequence
-   * is generation-guarded: an interruption abandons it silently, including
-   * its fallback and its onEnd callback.
-   */
-  private playVoiceClips(
-    ctx: AudioContext,
-    clipIds: string[],
-    opts: {
-      volume: number;
-      speakFallback: () => void;
-      onEnd?: () => void;
-    }
-  ): void {
-    const generation = this.voiceGeneration;
-    Promise.all(clipIds.map((id) => this.loadVoiceClip(ctx, id)))
-      .then((buffers) => {
-        if (this.disposed || generation !== this.voiceGeneration) return;
-        const decoded: AudioBuffer[] = [];
-        for (const buffer of buffers) {
-          if (!buffer) {
-            opts.speakFallback();
-            return;
-          }
-          decoded.push(buffer);
-        }
-        if (!this.masterGain) {
-          opts.speakFallback();
-          return;
-        }
-        // Clips run through the Web Audio master (unlike speechSynthesis),
-        // which already scales by effectiveVolume * 0.62 — compensate so a
-        // clip is as loud as the old TTS voice at the same volume setting.
-        const gain = ctx.createGain();
-        gain.gain.value = clamp((amcAudio.getEffectiveVolume() * opts.volume) / 0.62, 0, 1.8);
-        gain.connect(this.masterGain);
-        this.activeVoiceGains.push(gain);
-
-        let startAt = ctx.currentTime + 0.03;
-        const sources: AudioBufferSourceNode[] = [];
-        for (const buffer of decoded) {
-          const src = ctx.createBufferSource();
-          src.buffer = buffer;
-          src.connect(gain);
-          src.start(startAt);
-          sources.push(src);
-          startAt += buffer.duration + 0.06;
-        }
-        this.activeVoiceSources.push(...sources);
-        const last = sources[sources.length - 1];
-        if (last) {
-          last.onended = () => {
-            if (generation !== this.voiceGeneration) return;
-            this.activeVoiceSources = this.activeVoiceSources.filter((s) => !sources.includes(s));
-            this.activeVoiceGains = this.activeVoiceGains.filter((g) => g !== gain);
-            try {
-              gain.disconnect();
-            } catch {
-              // Already disconnected.
-            }
-            opts.onEnd?.();
-          };
-        }
-      })
-      .catch(() => {
-        if (!this.disposed && generation === this.voiceGeneration) {
-          opts.speakFallback();
-        }
-      });
-  }
-
-  /**
-   * The old speechSynthesis path, kept as the fallback when a clip file is
-   * missing or fails to decode. Callers cancel any in-flight speech (and
-   * stop any playing clips) synchronously before invoking playVoiceClips,
-   * so this helper never cancels here — a stale fallback must not cut off
-   * a newer cue.
-   */
-  private speakTextFallback(
-    text: string,
-    voice: SpeechSynthesisVoice | null,
-    rate: number,
-    pitch: number,
-    volumeScale: number,
-    lang = 'en-US'
-  ): void {
-    if (
-      typeof window === 'undefined' ||
-      !('speechSynthesis' in window) ||
-      typeof SpeechSynthesisUtterance === 'undefined'
-    ) {
+  private speakWarning(id: WarningId): void {
+    if (this.disposed || amcAudio.getEffectiveVolume() <= 0) return;
+    if (typeof window === 'undefined' || !('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') {
       return;
     }
     try {
-      const utterance = new SpeechSynthesisUtterance(text);
-      utterance.lang = lang;
-      utterance.rate = rate;
-      utterance.pitch = pitch;
-      utterance.volume = clamp(amcAudio.getEffectiveVolume() * volumeScale, 0, 1);
-      if (voice) {
-        utterance.voice = voice;
-      }
-      window.speechSynthesis.speak(utterance);
-    } catch {
-      // Ignore speech synthesis errors on headless browsers.
-    }
-  }
+      const synth = window.speechSynthesis;
+      // Interrupt any lower-priority ATC or previous spoken callout immediately
+      synth.cancel();
 
-  private speakWarning(ctx: AudioContext, id: WarningId): void {
-    if (this.disposed || amcAudio.getEffectiveVolume() <= 0) return;
-    // Interrupt any lower-priority ATC or previous spoken callout immediately
-    this.stopVoiceClips();
-    this.cancelSpeech();
-    const spec = SPOKEN_WARNING_PHRASES[id];
-    this.playVoiceClips(ctx, [WARNING_CLIP_IDS[id]], {
-      volume: 0.92,
-      speakFallback: () =>
-        this.speakTextFallback(spec.text, this.preferredVoice, spec.rate, spec.pitch, 0.92),
-    });
+      const spec = SPOKEN_WARNING_PHRASES[id];
+      const utterance = new SpeechSynthesisUtterance(spec.text);
+      utterance.lang = 'en-US';
+      utterance.rate = spec.rate;
+      utterance.pitch = spec.pitch;
+      utterance.volume = clamp(amcAudio.getEffectiveVolume() * 0.92, 0, 1);
+      if (this.preferredVoice) {
+        utterance.voice = this.preferredVoice;
+      }
+      synth.speak(utterance);
+    } catch {
+      // Fallback Web Audio aviation alert is already active.
+    }
   }
 
   private createNoiseBuffer(ctx: AudioContext): AudioBuffer {
@@ -779,13 +609,27 @@ export class FlightAudioSystem {
     this.activeWarningNodes.push(primaryOsc, harmonicOsc, bp, harmGain, gain);
 
     // Layer 2: Clear local offline spoken voice callout "Autopilot disconnect!"
-    this.stopVoiceClips();
-    this.cancelSpeech();
-    this.playVoiceClips(ctx, ['cockpit_autopilot_disconnect'], {
-      volume: 0.96,
-      speakFallback: () =>
-        this.speakTextFallback('Autopilot disconnect!', this.preferredVoice, 1.12, 0.9, 0.96),
-    });
+    if (
+      typeof window !== 'undefined' &&
+      'speechSynthesis' in window &&
+      typeof SpeechSynthesisUtterance !== 'undefined'
+    ) {
+      try {
+        const synth = window.speechSynthesis;
+        synth.cancel();
+        const utterance = new SpeechSynthesisUtterance('Autopilot disconnect!');
+        utterance.lang = 'en-US';
+        utterance.rate = 1.12;
+        utterance.pitch = 0.90;
+        utterance.volume = clamp(amcAudio.getEffectiveVolume() * 0.96, 0, 1);
+        if (this.preferredVoice) {
+          utterance.voice = this.preferredVoice;
+        }
+        synth.speak(utterance);
+      } catch {
+        // Web Audio cavalry-charge alarm already played.
+      }
+    }
   }
 
   private stopActiveWarning(): void {
@@ -807,9 +651,6 @@ export class FlightAudioSystem {
       clearTimeout(this.activeAtcCloseTimer);
       this.activeAtcCloseTimer = null;
     }
-    // Stopping the radio also stops its voice (a new ATC cue, a warning, or
-    // a low-altitude RA callout all cut off the previous transmission).
-    this.stopVoiceClips();
     for (const node of this.activeAtcNodes) {
       try {
         if ('stop' in node && typeof (node as OscillatorNode).stop === 'function') {
@@ -872,47 +713,6 @@ export class FlightAudioSystem {
   }
 
   /**
-   * The old speechSynthesis path for an ATC transmission, kept as the
-   * fallback when a pre-recorded clip is missing or fails to decode.
-   */
-  private speakAtcFallback(msg: AtcMessage, closeTransmission: () => void): void {
-    if (
-      typeof window === 'undefined' ||
-      !('speechSynthesis' in window) ||
-      typeof SpeechSynthesisUtterance === 'undefined'
-    ) {
-      return;
-    }
-    try {
-      // The clip path armed a longer safety timer; the TTS fallback is
-      // shorter, so re-arm it to the old text-length estimate.
-      const estDurationMs = clamp(msg.spokenText.length * 64 + 450, 1400, 4200);
-      if (this.activeAtcCloseTimer !== null) {
-        clearTimeout(this.activeAtcCloseTimer);
-      }
-      this.activeAtcCloseTimer = setTimeout(closeTransmission, estDurationMs);
-      const synth = window.speechSynthesis;
-      const utterance = new SpeechSynthesisUtterance(msg.spokenText);
-      utterance.lang = 'en-US';
-      utterance.rate = 1.13;
-      utterance.pitch = 1.05;
-      utterance.volume = clamp(amcAudio.getEffectiveVolume() * 0.88, 0, 1);
-      if (this.atcVoice) {
-        utterance.voice = this.atcVoice;
-      }
-      utterance.onend = () => {
-        closeTransmission();
-      };
-      utterance.onerror = () => {
-        closeTransmission();
-      };
-      synth.speak(utterance);
-    } catch {
-      // Fallback timer closes VHF static bed cleanly.
-    }
-  }
-
-  /**
    * Plays an ATC Tower VHF radio transmission:
    * PTT open click + squelch -> bandpass VHF static carrier bed + spoken tower clearance -> PTT release squelch tail.
    */
@@ -921,7 +721,6 @@ export class FlightAudioSystem {
     if (this.warningSpeechLockTimer > 0) return; // Never talk over active cockpit warning
 
     this.stopActiveAtcRadio(false);
-    this.cancelSpeech();
     this.playVhfSquelchBurst(ctx, true);
 
     const now = ctx.currentTime;
@@ -971,20 +770,6 @@ export class FlightAudioSystem {
         this.stopActiveAtcRadio(true);
       }
     };
-
-    const clipIds = msg.clipIds;
-    if (clipIds && clipIds.length > 0) {
-      // Pre-recorded tower voice: the transmission closes when the last clip
-      // ends; the timer below is only a generous safety net in case the
-      // clips and the fallback both fail to speak.
-      this.activeAtcCloseTimer = setTimeout(closeTransmission, msg.duration * 1000 + 2500);
-      this.playVoiceClips(ctx, clipIds, {
-        volume: 0.88,
-        speakFallback: () => this.speakAtcFallback(msg, closeTransmission),
-        onEnd: closeTransmission,
-      });
-      return;
-    }
 
     // Fallback safety timer guarantees squelch closes cleanly even without OS speech voices
     this.activeAtcCloseTimer = setTimeout(closeTransmission, estDurationMs);
@@ -1080,17 +865,28 @@ export class FlightAudioSystem {
       osc.stop(now + 0.025);
     }
 
-    // The old speechSynthesis.cancel() also cut off any ATC voice in flight;
-    // stopping the clip sequence mirrors that, while the hiss bed above is
-    // only stopped for low-altitude callouts.
-    this.stopVoiceClips();
-    this.cancelSpeech();
-    const spec = SPOKEN_RA_PHRASES[id];
-    this.playVoiceClips(ctx, [RA_CLIP_IDS[id]], {
-      volume: 0.9,
-      speakFallback: () =>
-        this.speakTextFallback(spec.text, this.preferredVoice, spec.rate, spec.pitch, 0.9),
-    });
+    if (
+      typeof window !== 'undefined' &&
+      'speechSynthesis' in window &&
+      typeof SpeechSynthesisUtterance !== 'undefined'
+    ) {
+      try {
+        const synth = window.speechSynthesis;
+        synth.cancel();
+        const spec = SPOKEN_RA_PHRASES[id];
+        const utterance = new SpeechSynthesisUtterance(spec.text);
+        utterance.lang = 'en-US';
+        utterance.rate = spec.rate;
+        utterance.pitch = spec.pitch;
+        utterance.volume = clamp(amcAudio.getEffectiveVolume() * 0.90, 0, 1);
+        if (this.preferredVoice) {
+          utterance.voice = this.preferredVoice;
+        }
+        synth.speak(utterance);
+      } catch {
+        // Fallback Web Audio cockpit avionics tick already played.
+      }
+    }
   }
 
   /**
@@ -1104,7 +900,7 @@ export class FlightAudioSystem {
     this.warningSpeechLockTimer = 1.15;
 
     // Speak the real aviation callout ("STALL! STALL!", "OVERSPEED!", "PULL UP! PULL UP!", etc.)
-    this.speakWarning(ctx, id);
+    this.speakWarning(id);
 
     const now = ctx.currentTime;
     const osc = ctx.createOscillator();
@@ -1582,19 +1378,23 @@ export class FlightAudioSystem {
       osc.stop(t0 + 0.11);
     });
 
-    if (this.warningSpeechLockTimer <= 0 && amcAudio.getEffectiveVolume() > 0) {
-      const clipId = TCAS_CLIP_IDS[cue.phrase];
-      this.stopVoiceClips();
-      this.cancelSpeech();
-      const rate = cue.urgency === 'ra' ? 1.14 : 1.06;
-      const pitch = cue.urgency === 'ra' ? 0.94 : 0.88;
-      const lang = this.preferredVoice?.lang || 'en-US';
-      const speakFallback = () =>
-        this.speakTextFallback(cue.phrase, this.preferredVoice, rate, pitch, 0.95, lang);
-      if (clipId) {
-        this.playVoiceClips(ctx, [clipId], { volume: 0.95, speakFallback });
-      } else {
-        speakFallback();
+    if (
+      this.warningSpeechLockTimer <= 0 &&
+      amcAudio.getEffectiveVolume() > 0 &&
+      typeof window !== 'undefined' &&
+      'speechSynthesis' in window
+    ) {
+      try {
+        window.speechSynthesis.cancel();
+        const utt = new SpeechSynthesisUtterance(cue.phrase);
+        if (this.preferredVoice) utt.voice = this.preferredVoice;
+        utt.lang = this.preferredVoice?.lang || 'en-US';
+        utt.rate = cue.urgency === 'ra' ? 1.14 : 1.06;
+        utt.pitch = cue.urgency === 'ra' ? 0.94 : 0.88;
+        utt.volume = clamp(amcAudio.getEffectiveVolume() * 0.95, 0, 1);
+        window.speechSynthesis.speak(utt);
+      } catch {
+        // Ignore speech synthesis errors on headless browsers.
       }
     }
   }
