@@ -722,17 +722,17 @@ export type InfinityPlanetMap = {
   circumferenceM: number;         // total closed planetary circumference (180,000m)
   sampleStepM: number;            // exact uniform sampling pitch (20m)
   sampleCount: number;            // circumferenceM / sampleStepM
-  heights: Float32Array;          // pre-baked C1-continuous surface elevations
-  biomes: InfinityBiome[];        // pre-baked biomes per sample
+  heights: Float32Array;          // pre-baked surface elevations — flat green, exactly 0 m everywhere
+  biomes: InfinityBiome[];        // pre-baked biomes per sample — grasslands, except airport aprons
   latitudes: Float32Array;        // pre-baked periodic latitude (-1..+1) per sample
-  mountainStyles: InfinityMountainStyle[]; // pre-baked geological mountain type per sample
-  ultraFarRidge: Float32Array;    // pre-baked distant majestic peaks (alpine / volcanic / mesa / highland)
-  farRidge: Float32Array;         // pre-baked secondary mountain range height (px)
-  midRidge: Float32Array;         // pre-baked foreground rolling foothills height (px)
+  mountainStyles: InfinityMountainStyle[]; // neutral 'highland' for every sample (no mountains)
+  ultraFarRidge: Float32Array;    // zero-filled (no distant peaks on the flat planet)
+  farRidge: Float32Array;         // zero-filled (no secondary ranges on the flat planet)
+  midRidge: Float32Array;         // zero-filled (no foreground foothills on the flat planet)
   airports: InfinityAirport[];    // all fixed planetary airports in [0, circumferenceM)
-  props: InfinityPlanetProp[];    // all fixed planetary landmarks sorted by planetX
+  props: InfinityPlanetProp[];    // empty on the flat planet — no trees, buildings or lighthouses
   clouds: InfinityPlanetCloud[];  // all fixed planetary cloud banks (monotonic drift, zero pop-in)
-  landmarks: InfinityPlanetLandmark[]; // rare iconic world mountain Easter Eggs pre-baked on the globe
+  landmarks: InfinityPlanetLandmark[]; // empty on the flat planet — mountain Easter Eggs removed
 };
 
 export type TrafficAircraftType =

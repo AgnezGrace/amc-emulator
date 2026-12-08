@@ -81,28 +81,6 @@ export function wrappedDeltaX(
   return d;
 }
 
-/**
- * Truly periodic C-infinity harmonic noise evaluated on the closed planetary circle.
- * Guarantees seamless Earth wrap-around at 0 <-> 96,000m with ZERO discontinuity.
- */
-function periodicFbm(
-  angleRad: number,
-  seed: number,
-  harmonics: readonly number[]
-): number {
-  let sum = 0;
-  let norm = 0;
-  let amp = 1;
-  for (let i = 0; i < harmonics.length; i += 1) {
-    const k = harmonics[i];
-    const phase = hashInt(i * 37 + k * 13 + 5, seed) * Math.PI * 2;
-    sum += Math.sin(angleRad * k + phase) * amp;
-    norm += amp;
-    amp *= 0.54;
-  }
-  return norm > 0 ? clamp(0.5 + (sum / norm) * 0.5, 0, 1) : 0.5;
-}
-
 function valueNoise1D(x: number, seed: number): number {
   const i0 = Math.floor(x);
   const f = x - i0;
@@ -203,30 +181,26 @@ export function stepInfinityClock(clock: InfinityClockState, dt: number): void {
 }
 
 /**
- * Periodic planetary macro geography field on the closed 96 km Mini-Earth circle.
- * Guarantees smooth, geographically coherent biome regions around the globe with zero seams.
+ * Flat-green planetary geography field on the closed 180 km Mini-Earth circle.
+ * The Infinity planet is deliberately one biome everywhere — flat green grasslands —
+ * so the map stays clean and only airports break the green. Latitude is still
+ * sampled (polar zones drive aurora eligibility); the old continent/moisture/urban
+ * fields that used to carve oceans, mountains, deserts and cities are gone.
  */
 export function sampleMacroGeography(
   globalX: number,
   seed: number
 ): {
-  continent: number; // -1..+1 (< -0.20 ocean)
-  moisture: number;  // -1..+1
-  latitude: number;  // -1..+1 (> 0.46 arctic/snow, < -0.46 antarctic/snow)
-  urban: number;     // 0..1
+  latitude: number; // -1..+1 (> 0.68 polar, used for aurora eligibility)
   biome: InfinityBiome;
 } {
   const px = wrapPlanetX(globalX, INFINITY_PLANET_CIRCUMFERENCE_M);
   const angle = (px / INFINITY_PLANET_CIRCUMFERENCE_M) * Math.PI * 2;
 
-  // Welcoming coastal-grasslands basin around LNR0 (0..1080m) that wraps seamlessly
+  // Welcoming temperate basin around LNR0 (0..1080m) that wraps seamlessly
   const distFromHome = Math.abs(wrappedDeltaX(540, px, INFINITY_PLANET_CIRCUMFERENCE_M));
   const depBlend = smoothstep(1400, 4800, distFromHome);
 
-  const rawContinent = clamp((periodicFbm(angle, seed ^ 0x1a2b3c, [2, 3, 5, 9]) * 2 - 1) * 1.25, -1, 1);
-  const continent = 0.24 * (1 - depBlend) + rawContinent * depBlend;
-
-  const moisture = clamp((periodicFbm(angle, seed ^ 0x4d5e6f, [2, 4, 7]) * 2 - 1) * 1.45, -1, 1);
   const latPhase = hashInt(17, seed) * Math.PI * 2;
   const rawLat =
     Math.sin(angle * 2 + latPhase) * 0.78 +
@@ -234,62 +208,25 @@ export function sampleMacroGeography(
   // Keep home departure zone temperate (non-polar) so sunrise takeoff isn't polar aurora
   const latitude = rawLat * depBlend;
 
-  const urban = periodicFbm(angle, seed ^ 0x91a2b3, [5, 11, 17]);
-  const islandBump = periodicFbm(angle, seed ^ 0x334455, [9, 19, 29]);
-
-  let biome: InfinityBiome;
-  if (continent < -0.20) {
-    biome = islandBump > 0.72 ? 'island' : 'ocean';
-  } else if (continent < -0.04) {
-    biome = 'coastline';
-  } else if (Math.abs(latitude) > 0.68) {
-    biome = continent > 0.34 ? 'mountains' : 'snow';
-  } else if (moisture < -0.24 && continent < 0.46) {
-    biome = 'desert';
-  } else if (continent > 0.38) {
-    const valleyDip = periodicFbm(angle, seed ^ 0x667788, [7, 15, 23]);
-    biome = valleyDip < 0.34 ? 'valley' : 'mountains';
-  } else if (moisture < -0.14) {
-    biome = 'desert';
-  } else if (urban > 0.66 && continent < 0.28) {
-    biome = 'city';
-  } else if (urban > 0.56 && continent < 0.34) {
-    biome = 'settlement';
-  } else if (moisture > 0.12) {
-    biome = 'forest';
-  } else {
-    biome = 'grasslands';
-  }
-
-  return { continent, moisture, latitude, urban, biome };
+  return { latitude, biome: 'grasslands' };
 }
 
-function sampleRawPlanetHeight(planetX: number, seed: number): number {
-  const angle = (wrapPlanetX(planetX) / INFINITY_PLANET_CIRCUMFERENCE_M) * Math.PI * 2;
-  const geo = sampleMacroGeography(planetX, seed);
-
-  const landMask = smoothstep(-0.20, -0.02, geo.continent);
-  const islandNoise = periodicFbm(angle, seed ^ 0x334455, [9, 19, 29]);
-  const islandHeight = smoothstep(0.66, 0.88, islandNoise) * (1 - landMask) * 56;
-
-  const lowHills = periodicFbm(angle, seed ^ 0x55aa11, [11, 23, 41]) * 52;
-  const duneWaves = periodicFbm(angle, seed ^ 0x22cc44, [19, 37, 67]) * 30;
-  const alpineMask = smoothstep(0.26, 0.56, geo.continent);
-  const valleyCarve = smoothstep(0.24, 0.46, periodicFbm(angle, seed ^ 0x667788, [7, 15, 23]));
-  const ridgeDetail = Math.abs(periodicFbm(angle, seed ^ 0x998877, [17, 35, 61, 97]) * 2 - 1);
-  const mountainHeight = alpineMask * (0.28 + 0.72 * valleyCarve) * (118 + ridgeDetail * 225);
-
-  const desertBlend = (1 - smoothstep(-0.36, -0.16, geo.moisture)) * landMask * (1 - alpineMask);
-  const baseLand = landMask * (12 + lowHills * (1 - desertBlend * 0.45) + duneWaves * desertBlend);
-
-  return Math.max(0, islandHeight + baseLand + mountainHeight);
+/**
+ * Flat-green planet: the Infinity surface is exactly 0 m MSL everywhere.
+ * No hills, dunes, islands or mountains — airports sit on the same flat green
+ * ground as everything else, so no terrain blending or elevation math is needed.
+ * (Kept as a function so every height sampler still has one obvious source.)
+ */
+function sampleRawPlanetHeight(_planetX: number, _seed: number): number {
+  return 0;
 }
 
 /**
  * Builds the entire closed 180 km spherical Mini-Earth ONCE deterministically from `seed`.
- * Every elevation point, 3-layer geological mountain range (alpine / volcanic / mesa / highland),
- * airport, landmark prop, and cloud bank is pre-baked into fixed planetary coordinates so
- * ZERO objects ever jitter or pop.
+ * Flat-green by design: the surface is exactly 0 m everywhere, every biome is
+ * grasslands except airport aprons, and there are no mountains, ridges, props or
+ * landmark peaks. Airports and cloud banks are pre-baked into fixed planetary
+ * coordinates so ZERO objects ever jitter or pop.
  */
 export function buildInfinityPlanetMap(seed: number): InfinityPlanetMap {
   const circumferenceM = INFINITY_PLANET_CIRCUMFERENCE_M;
@@ -325,11 +262,8 @@ export function buildInfinityPlanetMap(seed: number): InfinityPlanetMap {
     const worldEndX = worldStartX + runwayLength;
     const midX = (worldStartX + worldEndX) * 0.5;
     const geo = sampleMacroGeography(midX, seed);
-    const rawElev = sampleRawPlanetHeight(midX, seed);
-    const elevation =
-      geo.biome === 'ocean' || geo.biome === 'island' || geo.biome === 'coastline'
-        ? Math.round(clamp(rawElev * 0.25, 0, 18))
-        : Math.round(clamp(rawElev * 0.38, 0, 90));
+    // Flat-green planet: every runway sits at 0 m MSL on the same flat ground.
+    const elevation = 0;
 
     const prefix = AIRPORT_PREFIXES[Math.floor(h3 * AIRPORT_PREFIXES.length) % AIRPORT_PREFIXES.length];
     const suffixNum = ((chunkIdx * 7 + Math.floor(h1 * 89)) % 90) + 10;
@@ -352,260 +286,42 @@ export function buildInfinityPlanetMap(seed: number): InfinityPlanetMap {
     });
   }
 
-  // 2. Pre-bake C1-continuous surface heights, biomes, latitudes, geological mountain styles & 3 ridge layers
+  // 2. Pre-bake the flat-green surface: heights are 0 m everywhere, biomes are
+  // grasslands except airport aprons, latitudes still vary (polar aurora zones).
+  // No mountains, no ridges: the ridge layers stay zero-filled and every sample
+  // reports the neutral 'highland' style so nothing draws a mountain silhouette.
   const heights = new Float32Array(sampleCount);
   const biomes: InfinityBiome[] = new Array(sampleCount);
   const latitudes = new Float32Array(sampleCount);
-  const mountainStyles: InfinityMountainStyle[] = new Array(sampleCount);
-  const rawUltraFarRidge = new Float32Array(sampleCount);
-  const rawFarRidge = new Float32Array(sampleCount);
-  const rawMidRidge = new Float32Array(sampleCount);
+  const mountainStyles: InfinityMountainStyle[] = new Array(sampleCount).fill('highland');
+  const ultraFarRidge = new Float32Array(sampleCount);
+  const farRidge = new Float32Array(sampleCount);
+  const midRidge = new Float32Array(sampleCount);
 
   for (let i = 0; i < sampleCount; i += 1) {
     const px = i * sampleStepM;
-    const angle = (px / circumferenceM) * Math.PI * 2;
     const geo = sampleMacroGeography(px, seed);
-    let h = sampleRawPlanetHeight(px, seed);
+    const h = sampleRawPlanetHeight(px, seed);
     let biome = geo.biome;
 
+    // Airport aprons are the only non-grasslands ground on the flat planet.
     for (let a = 0; a < airports.length; a += 1) {
       const apt = airports[a];
       const rel = wrappedDeltaX(apt.worldStartX, px, circumferenceM);
-      const apronStart = -50;
-      const apronEnd = apt.runwayLength + 50;
-      const blendLead = 620;
-      const blendTrail = 560;
-
-      if (rel >= apronStart && rel <= apronEnd) {
-        h = apt.elevation;
+      if (rel >= -50 && rel <= apt.runwayLength + 50) {
         biome = 'airport';
         break;
-      } else if (rel > apronStart - blendLead && rel < apronStart) {
-        const u = smoothstep(apronStart - blendLead, apronStart, rel);
-        const blended = h * (1 - u) + apt.elevation * u;
-        const distToThresh = Math.max(0, -rel);
-        const approachCap = apt.elevation + Math.max(0, distToThresh - 180) * 0.042;
-        h = Math.min(blended, approachCap);
-      } else if (rel > apronEnd && rel < apronEnd + blendTrail) {
-        const u = smoothstep(apronEnd, apronEnd + blendTrail, rel);
-        const blended = apt.elevation * (1 - u) + h * u;
-        const distPastEnd = rel - apt.runwayLength;
-        const climbCap = apt.elevation + Math.max(0, distPastEnd - 80) * 0.11;
-        h = Math.min(blended, climbCap);
-      } else if (rel > -1800 && rel <= apronStart - blendLead) {
-        const distToThresh = -rel;
-        const approachCap = apt.elevation + Math.max(0, distToThresh - 320) * 0.048;
-        h = Math.min(h, approachCap);
       }
     }
 
     heights[i] = Math.max(0, h);
     biomes[i] = biome;
     latitudes[i] = geo.latitude;
-
-    // Continuous geological style weights around the 180 km globe (guarantees all 4 styles & smooth blending)
-    const volcanicField = periodicFbm(angle, seed ^ 0x5c71e3, [3, 6, 11]);
-    const mesaRaw = (1 - smoothstep(-0.28, -0.06, geo.moisture)) * smoothstep(-0.18, 0.14, geo.continent);
-    const volcanicRaw =
-      smoothstep(0.56, 0.72, volcanicField) *
-      smoothstep(-0.24, 0.10, geo.continent) *
-      (1 - mesaRaw * 0.7);
-    const alpineRaw =
-      Math.max(
-        smoothstep(0.16, 0.44, geo.continent),
-        smoothstep(0.40, 0.62, Math.abs(geo.latitude))
-      ) *
-      (1 - mesaRaw * 0.6) *
-      (1 - volcanicRaw * 0.55);
-    const highlandRaw = Math.max(0.18, 1 - Math.min(1, mesaRaw + volcanicRaw + alpineRaw));
-
-    const wSum = mesaRaw + volcanicRaw + alpineRaw + highlandRaw;
-    const mesaW = mesaRaw / wSum;
-    const volcanicW = volcanicRaw / wSum;
-    const alpineW = alpineRaw / wSum;
-    const highlandW = highlandRaw / wSum;
-
-    if (volcanicW >= alpineW && volcanicW >= mesaW && volcanicW >= highlandW) {
-      mountainStyles[i] = 'volcanic';
-    } else if (mesaW >= alpineW && mesaW >= highlandW) {
-      mountainStyles[i] = 'mesa';
-    } else if (alpineW >= highlandW) {
-      mountainStyles[i] = 'alpine';
-    } else {
-      mountainStyles[i] = 'highland';
-    }
-
-    // Distinct geological silhouette curves blended continuously (ZERO biome-boundary jumps!)
-    const landEnvelope = smoothstep(-0.36, 0.34, geo.continent);
-    const continentLift = smoothstep(0.08, 0.54, geo.continent);
-
-    // 1) Alpine: sharp faceted jagged spires & serrated glacial ridges
-    const alpineHarmA = 1 - Math.abs(Math.sin(angle * 47 + 0.8));
-    const alpineHarmB = 1 - Math.abs(Math.cos(angle * 103 + 2.1));
-    const alpineHarmC = 1 - Math.abs(Math.sin(angle * 197 + 0.4));
-    const alpineShape =
-      Math.pow(alpineHarmA, 1.7) * 0.54 +
-      Math.pow(alpineHarmB, 1.5) * 0.31 +
-      Math.pow(alpineHarmC, 1.4) * 0.15;
-
-    // 2) Volcanic: sweeping symmetrical stratocones with subtle summit caldera notch
-    const coneWave = Math.max(0, Math.sin(angle * 23 + 1.4));
-    const coneBody = Math.pow(coneWave, 2.35);
-    const calderaNotch = smoothstep(0.89, 0.99, coneWave) * 0.14;
-    const secondaryCone = Math.pow(Math.max(0, Math.cos(angle * 41 + 2.7)), 2.8) * 0.48;
-    const volcanicShape = clamp(Math.max(coneBody - calderaNotch, secondaryCone), 0, 1);
-
-    // 3) Mesa: dramatic flat-topped desert canyon plateaus with terraced strata steps
-    const mesaBase =
-      0.5 +
-      0.34 * Math.sin(angle * 35 + 0.6) +
-      0.16 * Math.cos(angle * 79 + 1.9);
-    const tier1 = smoothstep(0.24, 0.32, mesaBase) * 0.34;
-    const tier2 = smoothstep(0.48, 0.56, mesaBase) * 0.38;
-    const tier3 = smoothstep(0.72, 0.79, mesaBase) * 0.24;
-    const mesaShape = tier1 + tier2 + tier3;
-
-    // 4) Highland: gentle sweeping rolling foothills
-    const highlandShape =
-      0.46 +
-      0.30 * Math.sin(angle * 29 + 2.2) +
-      0.16 * Math.cos(angle * 61 + 0.9) +
-      0.08 * Math.sin(angle * 127 + 1.3);
-
-    const ultraBlend =
-      alpineShape * alpineW * 1.18 +
-      volcanicShape * volcanicW * 1.24 +
-      mesaShape * mesaW * 0.92 +
-      highlandShape * highlandW * 0.76;
-
-    const farBlend =
-      (alpineShape * 0.78 + 0.14) * alpineW +
-      (volcanicShape * 0.72 + highlandShape * 0.24) * volcanicW +
-      (mesaShape * 0.82 + 0.08) * mesaW +
-      highlandShape * highlandW * 0.85;
-
-    const midRoll =
-      0.48 +
-      0.32 * Math.sin(angle * 53 + 3.1) +
-      0.14 * Math.sin(angle * 119 + 1.4) +
-      0.06 * Math.cos(angle * 211 + 0.5);
-
-    rawUltraFarRidge[i] = (14 + landEnvelope * 44 + continentLift * 46) * (0.26 + 0.74 * ultraBlend);
-    rawFarRidge[i] = (9 + landEnvelope * 30 + continentLift * 28) * (0.30 + 0.70 * farBlend);
-    rawMidRidge[i] = (5 + landEnvelope * 22 + continentLift * 14) * (0.34 + 0.66 * midRoll);
   }
 
-  const ultraFarRidge = new Float32Array(sampleCount);
-  const farRidge = new Float32Array(sampleCount);
-  const midRidge = new Float32Array(sampleCount);
-  for (let i = 0; i < sampleCount; i += 1) {
-    const iPrev = (i - 1 + sampleCount) % sampleCount;
-    const iNext = (i + 1) % sampleCount;
-    // Light 3-tap smoothing preserves crisp alpine & caldera peaks without shimmer
-    ultraFarRidge[i] =
-      rawUltraFarRidge[iPrev] * 0.22 + rawUltraFarRidge[i] * 0.56 + rawUltraFarRidge[iNext] * 0.22;
-    farRidge[i] =
-      rawFarRidge[iPrev] * 0.25 + rawFarRidge[i] * 0.50 + rawFarRidge[iNext] * 0.25;
-    midRidge[i] =
-      rawMidRidge[iPrev] * 0.25 + rawMidRidge[i] * 0.50 + rawMidRidge[iNext] * 0.25;
-  }
-
-  const sampleBakedH = (px: number): number => {
-    const wpx = wrapPlanetX(px, circumferenceM);
-    const scaled = wpx / sampleStepM;
-    const i0 = Math.floor(scaled) % sampleCount;
-    const i1 = (i0 + 1) % sampleCount;
-    const frac = scaled - Math.floor(scaled);
-    return heights[i0] + (heights[i1] - heights[i0]) * frac;
-  };
-
-  // 3. Pre-bake ALL fixed planetary landmarks/props sorted by planetX (NEVER shifts or floats!)
+  // 3. Flat-green planet: no props at all — no pines, palms, cacti, buildings,
+  // houses or lighthouses. Only airports break the green (drawn separately).
   const props: InfinityPlanetProp[] = [];
-  const rng = createSeededRng((seed ^ 0x6b91c4) >>> 0);
-  const nearAnyAirport = (px: number): boolean => {
-    for (let a = 0; a < airports.length; a += 1) {
-      const rel = wrappedDeltaX(airports[a].worldStartX, px, circumferenceM);
-      if (rel >= -260 && rel <= airports[a].runwayLength + 80) return true;
-    }
-    return false;
-  };
-
-  for (let px = 12; px < circumferenceM - 12; px += 22) {
-    if (nearAnyAirport(px)) continue;
-    const jitter = (rng() - 0.5) * 12;
-    const exactX = wrapPlanetX(px + jitter, circumferenceM);
-    if (nearAnyAirport(exactX)) continue;
-
-    const sampleIdx = Math.floor(exactX / sampleStepM) % sampleCount;
-    const biome = biomes[sampleIdx];
-    if (biome === 'ocean' || biome === 'airport') continue;
-
-    const r = rng();
-    const gy = sampleBakedH(exactX);
-
-    if (
-      biome === 'forest' ||
-      (biome === 'valley' && r > 0.42) ||
-      (biome === 'grasslands' && r > 0.74) ||
-      (biome === 'snow' && r > 0.70) ||
-      (biome === 'mountains' && gy < 115 && r > 0.62)
-    ) {
-      props.push({
-        planetX: exactX,
-        groundY: gy,
-        kind: 'pine',
-        width: 0.44 + rng() * 0.08,
-        height: 7.5 + rng() * 8.0,
-        shade: rng(),
-      });
-    } else if (biome === 'desert' && r > 0.68) {
-      props.push({
-        planetX: exactX,
-        groundY: gy,
-        kind: 'cactus',
-        width: 0.36 + rng() * 0.10,
-        height: 5.5 + rng() * 4.5,
-        shade: rng(),
-      });
-    } else if ((biome === 'coastline' || biome === 'island') && r > 0.56 && r <= 0.87) {
-      props.push({
-        planetX: exactX,
-        groundY: gy,
-        kind: 'palm',
-        width: 0.48 + rng() * 0.14,
-        height: 8.0 + rng() * 5.0,
-        shade: rng(),
-      });
-    } else if (biome === 'city' && r > 0.20) {
-      props.push({
-        planetX: exactX,
-        groundY: gy,
-        kind: 'building',
-        width: 7.5 + rng() * 8.5,
-        height: 13 + rng() * 24,
-        shade: rng(),
-      });
-    } else if (biome === 'settlement' && r > 0.45) {
-      props.push({
-        planetX: exactX,
-        groundY: gy,
-        kind: 'house',
-        width: 6.5 + rng() * 4.5,
-        height: 5.5 + rng() * 3.5,
-        shade: rng(),
-      });
-    } else if ((biome === 'island' || biome === 'coastline') && r > 0.90) {
-      props.push({
-        planetX: exactX,
-        groundY: gy,
-        kind: 'lighthouse',
-        width: 4.2,
-        height: 16.5,
-        shade: rng(),
-      });
-    }
-  }
-  props.sort((a, b) => a.planetX - b.planetX);
 
   // 4. Pre-bake fixed planetary cloud catalog evenly distributed around the 180 km Earth
   const clouds: InfinityPlanetCloud[] = [];
@@ -645,45 +361,9 @@ export function buildInfinityPlanetMap(seed: number): InfinityPlanetMap {
     });
   }
 
-  // 5. Pre-bake 5 iconic world mountain Easter Egg landmarks spaced gracefully around the 180 km globe
-  const landmarkRng = createSeededRng((seed ^ 0x4a7f21) >>> 0);
-  const landmarks: InfinityPlanetLandmark[] = [
-    {
-      kind: 'mount-fuji',
-      name: 'MOUNT FUJI',
-      planetX: wrapPlanetX(15_600 + landmarkRng() * 2_400, circumferenceM),
-      heightPx: 128,
-      widthPx: 290,
-    },
-    {
-      kind: 'anak-krakatau',
-      name: 'ANAK KRAKATAU',
-      planetX: wrapPlanetX(45_200 + landmarkRng() * 3_600, circumferenceM),
-      heightPx: 112,
-      widthPx: 265,
-    },
-    {
-      kind: 'matterhorn',
-      name: 'MATTERHORN',
-      planetX: wrapPlanetX(81_000 + landmarkRng() * 4_000, circumferenceM),
-      heightPx: 136,
-      widthPx: 245,
-    },
-    {
-      kind: 'bromo-tengger',
-      name: 'BROMO TENGGER',
-      planetX: wrapPlanetX(117_000 + landmarkRng() * 4_200, circumferenceM),
-      heightPx: 116,
-      widthPx: 310,
-    },
-    {
-      kind: 'kilimanjaro',
-      name: 'KILIMANJARO',
-      planetX: wrapPlanetX(151_500 + landmarkRng() * 4_000, circumferenceM),
-      heightPx: 120,
-      widthPx: 335,
-    },
-  ];
+  // 5. Flat-green planet: no mountain landmarks — Fuji, Krakatau, Matterhorn,
+  // Bromo-Tengger and Kilimanjaro are mountains, so they are all gone.
+  const landmarks: InfinityPlanetLandmark[] = [];
 
   return {
     circumferenceM,
