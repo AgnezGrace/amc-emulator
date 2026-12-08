@@ -304,6 +304,14 @@ export type AtcMessage = {
   frequency: string;
   bannerText: string;
   spokenText: string;
+  /**
+   * Pre-recorded voice clip ids for this message, in playback order
+   * (see atcVoiceClips.ts). Fixed phrases use one whole-phrase clip;
+   * slotted templates stitch fragment + word clips. Absent when the
+   * message has no spoken audio (or predates the clip system) — the audio
+   * system then falls back to speechSynthesis with `spokenText`.
+   */
+  clipIds?: string[];
   severity: 'info' | 'cleared' | 'advisory';
   duration: number;
 };
